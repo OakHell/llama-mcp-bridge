@@ -428,7 +428,7 @@ def clean_mcp_output(
         reasoning_detected=reasoning_detected,
     )
 
-    if audit.should_append_notice:
+    if include_audit_notice and audit.should_append_notice:
         return (
             f"{final_payload}\n\n"
             f"[System Notice: {audit.scrubbed_reasoning_chars} chars of internal "

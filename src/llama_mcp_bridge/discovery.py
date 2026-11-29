@@ -27,6 +27,7 @@ __all__ = [
     "_matches_any_pattern",
     "_standalone_rel_path",
     "_walk_dir_pruned",
+    "chunk_files_for_budget",
 ]
 
 DEFAULT_IGNORES: frozenset[str] = frozenset({
@@ -117,10 +118,11 @@ def _is_gitignored(
 def _matches_any_pattern(rel_path: str, patterns: set[str]) -> bool:
     """Checks if a relative file path, filename, or any relative path segment matches a pattern set."""
     rel_obj = Path(rel_path)
+    rel_posix = rel_obj.as_posix()
     name = rel_obj.name
     parts = rel_obj.parts
     for pat in patterns:
-        if fnmatch(name, pat) or fnmatch(rel_path, pat):
+        if fnmatch(name, pat) or fnmatch(rel_posix, pat):
             return True
         if any(fnmatch(part, pat) for part in parts):
             return True
@@ -156,7 +158,7 @@ def _walk_dir_pruned(
         kept_dirs: list[str] = []
         for d in sorted(dirnames):
             sub_path = cur_dir / d
-            sub_rel = str(rel_dir / d)
+            sub_rel = (rel_dir / d).as_posix()
             dir_specs_map[sub_path.resolve()] = active_specs
 
             if not include_set:
@@ -180,7 +182,7 @@ def _walk_dir_pruned(
             resolved = fpath.resolve()
             if resolved not in seen:
                 seen.add(resolved)
-                rel_str = str(fpath.relative_to(root_dir))
+                rel_str = fpath.relative_to(root_dir).as_posix()
                 git_ignored = (use_gitignore or bool(global_specs)) and _is_gitignored(
                     fpath,
                     rel_path=rel_str,
@@ -467,3 +469,78 @@ def _build_prompt_with_files(
     attached_block = "\n\n".join(sections)
     combined = f"Attached Files:\n\n{attached_block}\n\nTask:\n{prompt}"
     return combined, None
+
+
+def chunk_files_for_budget(
+    prompt: str,
+    file_paths: list[str] | None = None,
+    *,
+    max_total_chars: int = 100_000,
+    ignore: list[str] | None = None,
+    include: list[str] | None = None,
+    use_gitignore: bool = True,
+    gitignore_paths: list[str] | None = None,
+    token_budget: int | None = None,
+    server_url: str | None = None,
+    api_key: str = "",
+) -> tuple[list[str], str | None]:
+    """Split attached files into prompt chunks that each fit within token_budget."""
+    if not file_paths:
+        return [prompt], None
+
+    target_files, err = _expand_target_files(
+        file_paths,
+        ignore=ignore,
+        include=include,
+        use_gitignore=use_gitignore,
+        gitignore_paths=gitignore_paths,
+    )
+    if err:
+        return [], err
+    if not target_files:
+        return [], "Error: No files remained after applying ignore/include filters."
+
+    target_files = rank_files_bm25(target_files, prompt)
+    limit = token_budget if token_budget is not None else max(1, max_total_chars // 4)
+    prompt_toks = count_tokens_preflight(prompt, server_url=server_url, api_key=api_key)
+    avail_toks = max(64, limit - prompt_toks - 64)
+
+    chunks: list[list[str]] = []
+    current_sections: list[str] = []
+    current_toks = 0
+
+    for p in target_files:
+        escaped_path = html.escape(str(p), quote=True)
+        try:
+            with p.open("rb") as f:
+                raw_bytes = f.read(max_total_chars * 4 + 4)
+        except OSError as e:
+            return [], f"Error reading attached file {p}: {e}"
+
+        if b"\x00" in raw_bytes[:4096]:
+            continue
+
+        content = raw_bytes.decode("utf-8", errors="replace")
+        safe_content = re.sub(r"</file>", "&lt;/file&gt;", content, flags=re.IGNORECASE)
+        section = f'<file path="{escaped_path}">\n{safe_content}\n</file>'
+        sec_toks = count_tokens_preflight(section, server_url=server_url, api_key=api_key)
+
+        if current_sections and current_toks + sec_toks > avail_toks:
+            chunks.append(current_sections)
+            current_sections = []
+            current_toks = 0
+
+        current_sections.append(section)
+        current_toks += sec_toks
+
+    if current_sections:
+        chunks.append(current_sections)
+
+    if not chunks:
+        return [prompt], None
+
+    prompts = [
+        f"Attached Files (Chunk {idx}/{len(chunks)}):\n\n" + "\n\n".join(secs) + f"\n\nTask:\n{prompt}"
+        for idx, secs in enumerate(chunks, start=1)
+    ]
+    return prompts, None
