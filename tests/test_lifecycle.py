@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+from pathlib import Path
+
 from llama_mcp_bridge import bridge
 from llama_mcp_bridge.supervisor import ModelLeaseTracker
 
@@ -55,3 +57,19 @@ def test_f27_lifecycle_mcp_tools_have_annotations() -> None:
         assert ann is not None
         assert ann.idempotent_hint is True
         assert ann.open_world_hint is False
+
+
+def test_f27_lifecycle_tools_preserved_across_register_configured_tools(tmp_path: Path) -> None:
+    """warmup_model and unload_model must remain in local_provider._components after tool refresh."""
+    from unittest.mock import patch
+
+    from llama_mcp_bridge.config import _CONFIG_CACHE
+
+    _CONFIG_CACHE.clear()
+    (tmp_path / "bridge.ini").write_text("[bridge]\nschema_version = 1\n", encoding="utf-8")
+    with patch.dict("os.environ", {"LLAMA_MCP_HOME": str(tmp_path)}):
+        bridge._register_configured_tools()
+
+    components = bridge.mcp.local_provider._components
+    assert any(k.startswith("tool:warmup_model") for k in components)
+    assert any(k.startswith("tool:unload_model") for k in components)

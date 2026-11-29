@@ -951,7 +951,10 @@ def _register_configured_tools_unlocked(target_mcp: FastMCP | None = None) -> li
     for key in [
         k
         for k in list(components.keys())
-        if k.startswith("tool:") and not k.startswith(("tool:get_bridge_status", "tool:ask_preset", "tool:ask_batch"))
+        if k.startswith("tool:")
+        and not k.startswith(
+            ("tool:get_bridge_status", "tool:ask_preset", "tool:ask_batch", "tool:warmup_model", "tool:unload_model")
+        )
     ]:
         components.pop(key, None)
 
@@ -1103,10 +1106,6 @@ def main() -> None:
     mcp.run()
 
 
-if __name__ == "__main__":
-    main()
-
-
 _LIFECYCLE_ANNOTATIONS = ToolAnnotations(
     read_only_hint=False,
     idempotent_hint=True,
@@ -1197,3 +1196,7 @@ def unload_model(
         return json.dumps({"ok": r.status_code < 400, "preset": preset, "status_code": r.status_code})
     except requests.RequestException as exc:
         return json.dumps({"ok": False, "preset": preset, "error": str(exc)})
+
+
+if __name__ == "__main__":
+    main()
