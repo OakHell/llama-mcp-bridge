@@ -118,7 +118,10 @@ def test_config_home_posix_default_never_mnt_ai(monkeypatch, tmp_path: Path):
     from llama_mcp_bridge.config import get_config_home
 
     monkeypatch.delenv("LLAMA_MCP_HOME", raising=False)
+    monkeypatch.delenv("HOMEDRIVE", raising=False)
+    monkeypatch.delenv("HOMEPATH", raising=False)
     monkeypatch.setenv("HOME", str(tmp_path))
+    monkeypatch.setenv("USERPROFILE", str(tmp_path))
     monkeypatch.setenv("XDG_CONFIG_HOME", str(tmp_path / ".config"))
     with patch("llama_mcp_bridge.config.sys.platform", "linux"):
         home = get_config_home()
