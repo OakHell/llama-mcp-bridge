@@ -593,7 +593,12 @@ _READONLY_ANNOTATIONS = ToolAnnotations(
 
 @mcp.tool(annotations=_READONLY_ANNOTATIONS)
 def get_bridge_status() -> str:
-    """Return server health, hardware tier, and loaded/unloaded model status as JSON."""
+    """Return JSON server health, hardware tier/VRAM, residency profile, configured_presets, and per-preset status.
+
+    When to use: Discover available configured_presets before calling ask_preset/ask_batch, check warm models, or diagnose OOM/timeout issues.
+    When NOT to use: Not needed as a pre-flight check before routine queries (inference tools auto-start the server).
+    Behavior: Pure read-only probe; never spawns llama-server or loads models.
+    """
     supervisor = LlamaSupervisor(load_config())
     return json.dumps(supervisor.get_status(), indent=2)
 
@@ -825,7 +830,12 @@ def ask_preset(
     ] = "truncate",
     ctx: Context | None = None,
 ) -> str:
-    """Invoke any configured or custom [preset] section from models.ini by name."""
+    """Run a single prompt (with optional workspace files, images, JSON schema, or SSE streaming) against any configured [preset].
+
+    When to use: Any single-prompt inference task—file-grounded analysis (file_paths + overflow_strategy), vision queries (image_path/image_paths), structured JSON (json_schema), or custom [preset] calls.
+    When NOT to use: Running 2+ independent prompts against the same preset in parallel (use ask_batch), or preloading/unloading without inference (use warmup_model / unload_model).
+    Behavior: Ranks file_paths by BM25 relevance against prompt, budgets context via POST /tokenize (truncate, chunk, or error), auto-spawns llama-server if stopped, and returns an Error:-prefixed string (or falls back to digest on OOM if enabled) on failure.
+    """
     full_prompt, err = _build_prompt_with_files(
         prompt,
         file_paths,
@@ -868,7 +878,12 @@ async def ask_batch(
     timeout_s: Annotated[float | None, Field(description="Per-call HTTP timeout override in seconds.")] = None,
     ctx: Context | None = None,
 ) -> str:
-    """Run N prompts in parallel against a preset (bounded by its configured parallel slots)."""
+    """Execute N independent prompts concurrently against a single models.ini preset, bounded by its parallel slot count.
+
+    When to use: Fanning out 2+ independent prompts (classifications, per-item extractions, parallel checks) to the same preset in one round-trip.
+    When NOT to use: Single prompts or queries requiring file_paths or images (use ask_preset).
+    Behavior: Isolates per-prompt failures—returns JSON {"preset", "parallel", "results": [{"index", "ok", "output"}]} so one failing or timed-out item never aborts sibling prompts.
+    """
     config = load_config()
     if not _is_preset_allowed(preset, config):
         return json.dumps({"error": f"Access denied for preset '{preset}' (not in allowed_presets)."})
@@ -1131,7 +1146,12 @@ def warmup_model(
         Field(description="Optional in-memory idle lease override in seconds for this session."),
     ] = None,
 ) -> str:
-    """Warm up a preset via POST /models/load while enforcing models_max and idle leases."""
+    """Preload a preset into VRAM/RAM via POST /models/load and acquire or extend an in-memory idle lease (idle_timeout_seconds).
+
+    When to use: Before latency-sensitive interactive turns or multi-step loops where cold-load latency should be paid upfront.
+    When NOT to use: One-off queries or stingy residency setups where models unload immediately.
+    Behavior: Enforces models_max; skips reload and extends the active lease if already warm, evicts the oldest unleased idle model when full, or returns {"ok": false, "error": ...} if all slots hold unexpired leases.
+    """
     from llama_mcp_bridge.hardware import detect_hardware
     from llama_mcp_bridge.presets import resolve_residency_settings
 
@@ -1186,7 +1206,12 @@ def warmup_model(
 def unload_model(
     preset: Annotated[str, Field(description="Preset name from models.ini to unload.")],
 ) -> str:
-    """Cancel any active lease for preset and unload it via POST /models/unload."""
+    """Cancel any active idle lease on a preset and immediately evict it from VRAM/RAM via POST /models/unload.
+
+    When to use: Reclaiming GPU memory immediately for external workloads or before loading a larger model under tight models_max.
+    When NOT to use: Routine post-query cleanup (idle models unload automatically after sleep_idle_seconds).
+    Behavior: Idempotent; cancels the session lease and unloads the model if resident.
+    """
     cfg = load_config()
     _get_lease_tracker().release(preset)
     headers = {"Authorization": f"Bearer {cfg.api_key}"} if cfg.api_key else {}

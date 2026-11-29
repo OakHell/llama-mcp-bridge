@@ -25,3 +25,14 @@ def test_f23_mcp_tools_have_readonly_annotations_and_field_descriptions() -> Non
     props = by_name["ask_preset"].parameters.get("properties", {})
     assert "description" in props.get("preset", {})
     assert "description" in props.get("json_schema", {})
+
+
+def test_tdqs_static_tool_docstrings_have_usage_and_behavior() -> None:
+    """All 5 static MCP tools must document When to use / Behavior without unexposed ask_<preset> refs."""
+    tools = asyncio.run(bridge.mcp.list_tools())
+    by_name = {t.name: t for t in tools}
+    for name in ("get_bridge_status", "ask_preset", "ask_batch", "warmup_model", "unload_model"):
+        desc = by_name[name].description or ""
+        assert "When to use:" in desc
+        assert "Behavior:" in desc
+        assert "ask_<" not in desc
