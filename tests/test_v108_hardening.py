@@ -80,8 +80,15 @@ def test_hardware_intel_pci_filter_ignores_non_display(monkeypatch: pytest.Monke
 
 
 def test_client_config_refuses_jsonc_overwrite_and_supports_zed(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    import sys
+
     monkeypatch.setattr(Path, "home", lambda: tmp_path)
-    zed_dir = tmp_path / ".config" / "zed"
+    monkeypatch.setenv("APPDATA", str(tmp_path / "AppData" / "Roaming"))
+    zed_dir = (
+        tmp_path / "AppData" / "Roaming" / "Zed"
+        if sys.platform == "win32"
+        else tmp_path / ".config" / "zed"
+    )
     zed_dir.mkdir(parents=True)
     cfg_file = zed_dir / "settings.json"
     original = "// JSONC comment\n{ invalid json }\n"

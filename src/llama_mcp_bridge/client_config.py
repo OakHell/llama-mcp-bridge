@@ -58,7 +58,9 @@ def _resolve_bridge_command() -> str:
     return "llama-mcp-bridge"
 
 
-def _build_mcp_snippet(workspace: Path, workspace_name: str | None = None) -> str:
+def _build_mcp_snippet(
+    workspace: Path, workspace_name: str | None = None, top_key: str = "mcpServers"
+) -> str:
     """Build mcp_config.json snippet, omitting LLAMA_MCP_HOME when globally registered or default."""
     resolve_cmd = _inst_attr("_resolve_bridge_command", _resolve_bridge_command)
     server_cfg: dict[str, Any] = {"command": resolve_cmd()}
@@ -68,7 +70,7 @@ def _build_mcp_snippet(workspace: Path, workspace_name: str | None = None) -> st
     is_registered = registered is not None and resolved_ws == registered.expanduser().resolve()
     if workspace_name or (not is_default and not is_registered):
         server_cfg["env"] = {"LLAMA_MCP_HOME": str(workspace)}
-    return json.dumps({"mcpServers": {"local-ai": server_cfg}}, indent=2)
+    return json.dumps({top_key: {"local-ai": server_cfg}}, indent=2)
 
 
 def _resolve_harness_config_paths(harness: str, home_dir: Path | None = None) -> list[Path]:
@@ -125,8 +127,9 @@ def _configure_client(
     target_path, doc_url = _HARNESS_GUIDES.get(harness, _HARNESS_GUIDES["other"])
     if harness == "zed" and sys.platform == "win32":
         target_path = r"%APPDATA%\Zed\settings.json"
+    top_key = "context_servers" if harness == "zed" else "mcpServers"
     snippet = _inst_attr("_build_mcp_snippet", _build_mcp_snippet)(
-        Path(cfg.workspace), workspace_name=workspace_name
+        Path(cfg.workspace), workspace_name=workspace_name, top_key=top_key
     )
     console.print(
         Panel(
@@ -143,8 +146,7 @@ def _configure_client(
         if not targets:
             print(f"No automatic config file path known for harness '{harness}'; paste the JSON above manually.")
             return
-        entry = json.loads(snippet)["mcpServers"]["local-ai"]
-        top_key = "context_servers" if harness == "zed" else "mcpServers"
+        entry = json.loads(snippet)[top_key]["local-ai"]
         for cfg_file in targets:
             if dry_run:
                 print(f"[DRY-RUN] Would merge 'local-ai' into {cfg_file}")
