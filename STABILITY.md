@@ -2,7 +2,7 @@
 
 `llama-mcp-bridge` follows [Semantic Versioning 2.0.0](https://semver.org/).
 
-> **Stability Tiers:** The core bridge (`llama-mcp-bridge`, CLI entrypoints, `bridge.ini` / `models.ini` contracts, and core MCP tools) is **`v1.0.0`-stable** and covered by Semantic Versioning. The opt-in `[enterprise]` extra (`E3` rotating JSONL audit logs, `E7` `/livez` + `/readyz` + `systemd` watchdog probes, and `E11` multi-tenant shared-cache isolation) is **Pre-1.0 Provisional**—verified by automated unit and chaos tests, not yet validated in live multi-tenant production, and excluded from `1.0.0` SemVer stability guarantees until a later `1.x` release.
+> **Stability Tiers:** The core bridge (`llama-mcp-bridge`, CLI entrypoints, `bridge.ini` / `models.ini` contracts, and the 5 static MCP tools: `get_bridge_status`, `ask_preset`, `ask_batch`, `warmup_model`, `unload_model`) is **`v1.0.0`-stable** and covered by Semantic Versioning. Runtime enterprise flags (`--enterprise` / `enterprise_mode = true`: `E3` rotating JSONL audit logs, `E7` `/livez` + `/readyz` + `systemd` watchdog probes, and `E11` multi-tenant shared-cache isolation) are **Pre-1.0 Provisional**—verified by automated unit and chaos tests, not yet validated in live multi-tenant production, and excluded from `1.0.0` SemVer stability guarantees until a later `1.x` release.
 
 ## Version Lines
 
@@ -23,6 +23,6 @@
    - `bridge.ini` carries `schema_version` (`CURRENT_SCHEMA_VERSION = 1`). Backwards-incompatible `bridge.ini` changes require incrementing `schema_version` and providing an automated `llama-mcp-install --migrate-config` path.
    - `models.ini` delegates `llama-server` preset flags verbatim and is preserved across upgrades.
 4. **MCP Tool Signatures:**
-   - Core specialist tools (`ask_digest`, `ask_coder_fast`, `ask_coder`, `ask_coder_long`, `ask_vision`, `ask_vision_deep`, `ask_reasoner`, `ask_analyst`, `ask_generalist`, `ask_preset`, `ask_batch`, `get_bridge_status`) maintain backwards-compatible parameter names and defaults.
-5. **Opt-In `[enterprise]` Extra — Provisional (Unvalidated in Production):**
-   - The `[enterprise]` extra and its flags/endpoints (`--enterprise`, `--audit-log`, `/livez`, `/readyz`, `--shared-models-dir`, `--tenant`) are **Provisional (Unvalidated in Production)** until field deployment feedback is collected.
+   - The 5 static MCP tools (`get_bridge_status`, `ask_preset`, `ask_batch`, `warmup_model`, `unload_model`) maintain backwards-compatible parameter names and defaults.
+5. **Runtime Enterprise Mode — Provisional (Unvalidated in Production):**
+   - Runtime enterprise flags/endpoints (`--enterprise`, `enterprise_mode = true`, `--audit-log`, `/livez`, `/readyz`, `--shared-models-dir`, `--tenant`) are **Provisional (Unvalidated in Production)** until field deployment feedback is collected.

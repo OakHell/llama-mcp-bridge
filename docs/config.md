@@ -20,8 +20,8 @@ residency = moderate
 models_max = 0
 sleep_idle_seconds = -1
 fallback_on_oom = false
-health_timeout_s = 60
-request_timeout_s = 180
+health_timeout_s = 30
+request_timeout_s = 90
 log_format = text
 ```
 

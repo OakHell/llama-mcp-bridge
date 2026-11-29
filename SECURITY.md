@@ -30,6 +30,6 @@ We aim to acknowledge reports within 72 hours and provide a remediation timeline
 - **Multi-Tenant & Audit Hardening:** `resolve_tenant_workspace` rejects symlinks before `chmod 0o700` (`S7`), and `AuditLogger` stores 16-char SHA-256 hashes of `files_accessed` paths (`S9`).
 
 - **Local-only inference by default:** `llama-server` binds to `127.0.0.1` unless explicitly configured otherwise in `bridge.ini`.
-- **Agency-free specialist tools:** Specialist MCP tools (`ask_digest`, `ask_coder`, etc.) do not expose shell execution or function-calling to the local model; file and image access is brokered by the Python bridge within `.gitignore` and character budgets.
+- **Agency-free specialist tools:** MCP tools (`ask_preset`, `ask_batch`, etc.) do not expose shell execution or function-calling to the local model; file and image access is brokered by the Python bridge within `.gitignore` and character budgets.
 - **Archive & download verification:** Prebuilt `llama.cpp` archive extraction validates path traversal, symlink targets, uncompressed byte limits (`2 GiB`), and entry counts (`5,000`), and GGUF downloads verify Hugging Face `X-Linked-ETag` SHA-256 checksums when provided.
 - **Signed Releases & SBOMs:** Tagged releases (`.github/workflows/release.yml`) publish Sigstore-signed wheels, sdists, and CycloneDX 1.5 SBOMs (`dist/sbom.cdx.json`).

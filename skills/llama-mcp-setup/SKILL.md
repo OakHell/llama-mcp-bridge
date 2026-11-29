@@ -33,7 +33,7 @@ Non-login shells often omit `~/.local/bin` (POSIX) or `%USERPROFILE%\.local\bin`
 - **Custom directory / secondary drive** (registers globally or under a named profile with `--register-name` so `LLAMA_MCP_HOME` is not needed):
   ```bash
   # POSIX example:
-  llama-mcp-install --dir /mnt/ai --register --yes --download-models --install-service
+  llama-mcp-install --dir ~/.local/share/llama-mcp-bridge --register --yes --download-models --install-service
   # Named profile + warmup preloading:
   llama-mcp-install --dir /mnt/work-ai --register-name work --warmup digest,coder --yes
   # Windows example:
@@ -74,7 +74,7 @@ Non-login shells often omit `~/.local/bin` (POSIX) or `%USERPROFILE%\.local\bin`
 Always run black-box CLI diagnostics before inspecting source code or logs:
 
 1. **`llama-mcp-install --verify-all`** (or `--doctor`) — Checks Hugging Face URLs, `bridge.ini` & `models.ini`, `schema_version` (`--migrate-config` if outdated), `llama-server` binary, GGUF files (`--verify-sha` optional), and `/health` (`Standby` when `auto_spawn = true`). Use `--log-format json` on any CLI for machine-parseable logs.
-2. **`llama-mcp-install --selftest`** — Runs a live `ask_digest("ping")` smoke test against `llama-server`.
+2. **`llama-mcp-install --selftest`** — Runs a live `ask_preset(preset="digest", prompt="ping")` smoke test against `llama-server`.
 3. **`llama-mcp-ps`** — Shows `ONLINE` / `STANDBY (auto-spawn)` / `OFFLINE`, active `residency`, VRAM tier, and `LOADED` / `IDLE` presets.
 4. **`llama-mcp-install --verify-models`** — Checks Hugging Face starter-pack URLs and suggests live GGUF alternatives on 404.
 5. **Common Failures:**

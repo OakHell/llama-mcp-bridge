@@ -201,7 +201,7 @@
 - [x] **F13 — Prometheus `/metrics` sidecar endpoint:** Expose request counts, latency histograms, model load events, and OOM counts.
 - [x] **F14 — Per-preset access control (`allowed_presets`):** Allow restricting callable presets per `bridge.ini` profile.
 - [x] **F15 — Named multi-workspace support (`--register-name`):** Support multiple named workspace pointers alongside the default global workspace.
-- [x] **F16 — `--selftest` end-to-end inference probe:** Run a live `ask_digest("ping")` smoke test against `llama-server` and verify a non-empty reply.
+- [x] **F16 — `--selftest` end-to-end inference probe:** Run a live `ask_preset(preset="digest", prompt="ping")` smoke test against `llama-server` and verify a non-empty reply.
 - [x] **F17 — `--warmup` preset preloading:** Optionally preload configured presets on bridge/service startup.
 - [x] **F18 — `llama-mcp-config check <path>` CLI:** Validate `bridge.ini` and `models.ini` syntax/paths standalone.
 - [x] **F19 — `--model-info <preset>` CLI flag:** Display effective merged `llama-server` flags (`[*]` + `[preset]`) for a single preset.

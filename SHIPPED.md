@@ -79,5 +79,9 @@ Locked in the [STABILITY.md](STABILITY.md) `1.x` contract across all 5 CLI entry
 - **Code-Truth Parity:** Fixed `12gb` tier row in `README.md` (`24K / 40K`, `parallel = 1`), fixed `llama-mcp-models add <name> --hf ...` syntax across docs, updated `pyproject.toml` classifier to `Development Status :: 5 - Production/Stable`, and added `README.md` tier-table parity test in `tests/test_presets.py`.
 
 ### `v1.0.4` — PyPI Trusted Publishing, Official MCP Registry & 7-Model/9-Preset Clarification
-- **PyPI & MCP Registry:** Added [`.github/workflows/publish.yml`](.github/workflows/publish.yml) for PyPI Trusted Publishing (`release: [published]`) and [`server.json`](server.json) for the Official MCP Registry.
+- **PyPI & MCP Registry:** Consolidated PyPI Trusted Publishing into [`.github/workflows/release.yml`](.github/workflows/release.yml) alongside [`server.json`](server.json) for the Official MCP Registry.
 - **Docs:** Clarified across [`README.md`](README.md) and [`docs/models.md`](docs/models.md) that the curated starter pack uses **7 GGUF models acting as 9 specialist presets**.
+
+### `v1.0.8` — Core Hardening, 5-Static-Tool Surface & CLI Polish
+- **MCP Surface & Runtime:** Enforced the 5-static-tools-only surface (`get_bridge_status`, `ask_preset`, `ask_batch`, `warmup_model`, `unload_model`), wired `/tokenize` and `chunk_files_for_budget()` map-reduce, and fixed `ModelLeaseTracker` eviction and lease rollback.
+- **Config, Discovery & Hardware:** Switched all INI readers to `ConfigParser(interpolation=None)`, normalised POSIX globs in `discovery.py`, filtered Intel PCI display classes, sorted Windows WMI GPUs, and protected JSONC configs in `client_config.py`.
