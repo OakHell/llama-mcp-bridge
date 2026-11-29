@@ -104,7 +104,7 @@ def start_metrics_server(
     *,
     enterprise_mode: bool = False,
     readiness_check: Any = None,
-) -> ThreadingHTTPServer:
+) -> ThreadingHTTPServer | None:
     """Start a background daemon HTTP server exposing /metrics, /healthz, and (when enterprise) /livez + /readyz."""
     collector = metrics or METRICS
 
@@ -149,7 +149,13 @@ def start_metrics_server(
         def log_message(self, format: str, *args: Any) -> None:
             return
 
-    server = ThreadingHTTPServer((host, port), _MetricsHandler)
+    try:
+        server = ThreadingHTTPServer((host, port), _MetricsHandler)
+    except OSError as exc:
+        import logging
+
+        logging.getLogger(__name__).warning("Failed to bind metrics server on %s:%s: %s", host, port, exc)
+        return None
     thread = threading.Thread(target=server.serve_forever, daemon=True)
     thread.start()
     return server

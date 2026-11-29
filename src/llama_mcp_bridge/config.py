@@ -6,8 +6,10 @@ reference implementation.
 """
 
 import configparser
+import logging
 import os
 import sys
+import tempfile
 from dataclasses import dataclass, field, fields, replace
 from pathlib import Path
 
@@ -111,12 +113,14 @@ def _load_ini_config(config_path: Path) -> dict[str, str]:
         return config_dict
 
     try:
-        parser = configparser.ConfigParser()
+        parser = configparser.ConfigParser(interpolation=None)
         parser.read(config_path, encoding="utf-8")
-        for section in parser.sections():
+        sections = ["bridge"] if parser.has_section("bridge") else parser.sections()
+        for section in sections:
             for key, value in parser.items(section):
                 config_dict[key] = value
-    except (configparser.Error, OSError):
+    except (configparser.Error, OSError) as exc:
+        logging.getLogger(__name__).warning("Failed to parse %s: %s", config_path, exc)
         return {}
 
     return config_dict
@@ -153,6 +157,7 @@ def load_config(explicit_dir: Path | str | None = None) -> BridgeConfig:
 
     config = BridgeConfig()
     int_fields = {f.name for f in fields(BridgeConfig) if f.type in (int, "int")}
+    float_fields = {f.name for f in fields(BridgeConfig) if f.type in (float, "float")}
     bool_fields = {f.name for f in fields(BridgeConfig) if f.type in (bool, "bool")}
 
     for key, value in config_dict.items():
@@ -160,6 +165,8 @@ def load_config(explicit_dir: Path | str | None = None) -> BridgeConfig:
             try:
                 if key in int_fields:
                     setattr(config, key, int(value))
+                elif key in float_fields:
+                    setattr(config, key, float(value))
                 elif key in bool_fields:
                     setattr(config, key, value.strip().lower() in ("true", "1", "yes", "on"))
                 elif key in ("include", "ignore", "gitignore_paths"):
@@ -207,7 +214,11 @@ def load_config(explicit_dir: Path | str | None = None) -> BridgeConfig:
         resolve_path(config.server_log, workspace) if config.server_log else workspace / "llama-server.log"
     )
     if config.llama_server_bin:
-        bin_path = str(resolve_path(config.llama_server_bin, workspace))
+        raw_bin = config.llama_server_bin
+        if "/" in raw_bin or "\\" in raw_bin or raw_bin.startswith("~"):
+            bin_path = str(resolve_path(raw_bin, workspace))
+        else:
+            bin_path = raw_bin
         if sys.platform == "win32" and not bin_path.lower().endswith(".exe"):
             bin_path = f"{bin_path}.exe"
         config.llama_server_bin = bin_path
@@ -242,6 +253,10 @@ def migrate_bridge_ini(bridge_ini: Path, dry_run: bool = False) -> tuple[bool, s
     backup_path = bridge_ini.with_suffix(".ini.bak")
     backup_path.write_bytes(bridge_ini.read_bytes())
     cp["bridge"]["schema_version"] = str(CURRENT_SCHEMA_VERSION)
-    with bridge_ini.open("w", encoding="utf-8") as fh:
-        cp.write(fh)
+    with tempfile.NamedTemporaryFile(
+        "w", dir=bridge_ini.parent, encoding="utf-8", delete=False, prefix=".bridge-", suffix=".tmp"
+    ) as tf:
+        cp.write(tf)
+        tmp_path = Path(tf.name)
+    tmp_path.replace(bridge_ini)
     return True, f"Migrated {bridge_ini} (v{current_ver} -> v{CURRENT_SCHEMA_VERSION}); backup saved to {backup_path}."

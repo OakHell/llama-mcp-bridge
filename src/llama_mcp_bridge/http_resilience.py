@@ -112,12 +112,14 @@ class ResilientHttpClient:
     def _record_failure(self) -> None:
         with self._lock:
             self._failures += 1
-            if self._failures >= self.failure_threshold and self._opened_at is None:
+            if self._failures >= self.failure_threshold:
+                was_open = self._opened_at is not None
                 self._opened_at = time.monotonic()
-                _LOGGER.warning(
-                    "HTTP circuit breaker opened",
-                    extra={"event": "circuit_open", "failures": self._failures},
-                )
+                if not was_open:
+                    _LOGGER.warning(
+                        "HTTP circuit breaker opened",
+                        extra={"event": "circuit_open", "failures": self._failures},
+                    )
 
     def urlopen(self, url_or_req: str | urllib.request.Request, timeout: float = 10.0) -> Any:
         """Open a URL with retries on transient 429/5xx/network errors and circuit-breaker protection."""
