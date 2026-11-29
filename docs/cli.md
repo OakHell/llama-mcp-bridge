@@ -13,7 +13,7 @@ All entrypoints support `--version`, `--log-level {DEBUG,INFO,WARNING,ERROR}`, a
 | `--download-models [PRESET ...]` | Download curated GGUF models for the detected tier. |
 | `--verify-models` / `--verify-all` | Verify Hugging Face URLs (`--no-cache` bypasses 1h TTL; `--verify-all` also runs `--doctor`). |
 | `--doctor` / `--ps` | Run diagnostic checklist or show live server/preset status (supports `--json`, `--verify-sha`). |
-| `--profile` / `--selftest` | Benchmark presets or run live `ask_digest('ping')` smoke test (supports `--json`). |
+| `--profile` / `--selftest` | Benchmark presets or run live `ask_preset(preset="digest")` smoke test (supports `--json`). |
 | `--configure-client [HARNESS]` | Print MCP client JSON (`--apply` merges into target harness config). |
 | `--import-ollama` | Symlink Ollama GGUF blobs into `models.ini` (`--ollama-dir` to override). |
 | `--migrate-config` | Upgrade `bridge.ini` to `schema_version = 1` with `.ini.bak` backup. |

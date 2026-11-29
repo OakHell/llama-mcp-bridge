@@ -62,7 +62,7 @@ Verify your setup and wire it into your MCP client:
 
 ```bash
 llama-mcp-install --doctor      # Standby is normal when auto_spawn = true
-llama-mcp-install --selftest    # Live end-to-end ask_digest('ping') check
+llama-mcp-install --selftest    # Live end-to-end ask_preset(preset="digest") check
 ```
 
 Add to your MCP client's `mcpServers` config (then reload/restart the client; see [docs/config.md](docs/config.md) for `LLAMA_MCP_HOME` details):
@@ -88,14 +88,14 @@ Hit an issue? Jump to [Troubleshooting](docs/troubleshooting.md).
 
 | Tool | Role | Model Family |
 | :--- | :--- | :--- |
-| `ask_digest` | High-speed structured JSON/fact extraction | Liquid LFM3 |
-| `ask_coder_fast` | Rapid boilerplate and targeted edits | Qwen 2.5 Coder |
-| `ask_coder` | Standard code generation and refactoring | Qwen 3.5 |
-| `ask_coder_long` | Multi-file codebase analysis (16K–128K) | Qwen 3.5 |
-| `ask_vision` | Fast UI inspection, screenshots, and OCR | MiniCPM-V 4.6 |
-| `ask_vision_deep` | Complex visual reasoning and diagrams | Qwen 3.5 (VLM) |
-| `ask_reasoner` | Mathematical, algorithmic, and logical reasoning | IBM Granite 4.2 |
-| `ask_analyst` | Deep technical auditing and edge-case analysis | Mistral / Ministral 3 |
+| `digest` (`ask_preset`) | High-speed structured JSON/fact extraction | Liquid LFM3 |
+| `coder-fast` (`ask_preset`) | Rapid boilerplate and targeted edits | Qwen 2.5 Coder |
+| `coder` (`ask_preset`) | Standard code generation and refactoring | Qwen 3.5 |
+| `coder-long` (`ask_preset`) | Multi-file codebase analysis (16K–128K) | Qwen 3.5 |
+| `vision` (`ask_preset`) | Fast UI inspection, screenshots, and OCR | MiniCPM-V 4.6 |
+| `vision-deep` (`ask_preset`) | Complex visual reasoning and diagrams | Qwen 3.5 (VLM) |
+| `reasoner` (`ask_preset`) | Mathematical, algorithmic, and logical reasoning | IBM Granite 4.2 |
+| `analyst` (`ask_preset`) | Deep technical auditing and edge-case analysis | Mistral / Ministral 3 |
 | `ask_generalist` | General technical writing and synthesis | Google Gemma 4 |
 
 See [docs/tools.md](docs/tools.md) for dispatcher tools (`ask_preset`, `ask_batch`), `get_bridge_status`, `json_schema` grammar constraints, and the Reasoning Management stack.
