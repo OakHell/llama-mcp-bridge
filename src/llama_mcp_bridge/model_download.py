@@ -73,7 +73,8 @@ def _download_spec_list(
     dry_run: bool = False,
 ) -> None:
     """Download a list of model specs into models_dir with .part resume and SHA-256 verification."""
-    models_dir.mkdir(parents=True, exist_ok=True)
+    if not dry_run:
+        models_dir.mkdir(parents=True, exist_ok=True)
 
     for spec in specs:
         target = models_dir / spec["filename"]

@@ -151,7 +151,10 @@ def _probe_intel_or_vulkan() -> tuple[str, float] | None:
             timeout=5,
         )
         if result.returncode == 0 and result.stdout.strip():
-            return "Intel", 0.0
+            for line in result.stdout.splitlines():
+                low = line.lower()
+                if any(tok in low for tok in ("0300:", "0302:", "0380:", "vga", "3d controller", "display controller")):
+                    return "Intel", 0.0
     except (OSError, subprocess.SubprocessError, ValueError):
         return None
     return None
@@ -162,7 +165,8 @@ def _probe_windows_wmi() -> tuple[str, str, float] | None:
     ps_script = (
         "$reg = Get-ItemProperty -Path 'HKLM:\\SYSTEM\\CurrentControlSet\\Control\\Class\\{4d36e968-e325-11ce-bfc1-08002be10318}\\000*' "
         "-Name 'DriverDesc','HardwareInformation.qwMemorySize' -ErrorAction SilentlyContinue | "
-        "Where-Object { $_.'HardwareInformation.qwMemorySize' -gt 0 } | Select-Object -First 1; "
+        "Where-Object { $_.'HardwareInformation.qwMemorySize' -gt 0 } | "
+        "Sort-Object { [int64]$_.'HardwareInformation.qwMemorySize' } -Descending | Select-Object -First 1; "
         "if ($reg) { Write-Output \"$($reg.DriverDesc),$($reg.'HardwareInformation.qwMemorySize')\" } "
         "else { "
         "$wmi = Get-CimInstance Win32_VideoController | Select-Object -First 1 Name,AdapterRAM; "
@@ -183,10 +187,13 @@ def _probe_windows_wmi() -> tuple[str, str, float] | None:
             lines = [ln.strip() for ln in result.stdout.strip().splitlines() if ln.strip()]
             # Support both single-line "Name,Bytes" and legacy 2-line CSV output
             data_line = lines[-1]
-            parts = [p.strip().strip('"') for p in data_line.split(",")]
+            parts = [p.strip().strip('"') for p in data_line.rsplit(",", 1)]
             name = parts[0]
             ram_bytes = float(parts[1]) if len(parts) > 1 and parts[1].isdigit() else 0.0
-            vendor = "amd" if "amd" in name.lower() or "radeon" in name.lower() else "intel"
+            low_name = name.lower()
+            if "microsoft basic" in low_name or "vmware" in low_name or "virtualbox" in low_name:
+                return None
+            vendor = "amd" if "amd" in low_name or "radeon" in low_name else "intel"
             return vendor, name, ram_bytes / (1024**3)
     except (OSError, subprocess.SubprocessError, ValueError):
         return None

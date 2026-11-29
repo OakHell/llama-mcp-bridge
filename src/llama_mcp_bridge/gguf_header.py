@@ -104,6 +104,31 @@ def _read_string(fh: BinaryIO) -> str:
     return _read_exact(fh, length).decode("utf-8", errors="replace")
 
 
+def _skip_value(fh: BinaryIO, val_type: int) -> None:
+    if val_type in _SCALAR_FORMATS:
+        _, size = _SCALAR_FORMATS[val_type]
+        _read_exact(fh, size)
+        return
+    if val_type == _TYPE_STRING:
+        (length,) = struct.unpack("<Q", _read_exact(fh, 8))
+        if length > 16 * 1024 * 1024:
+            raise ValueError(f"GGUF string length exceeds safety bound: {length}")
+        fh.seek(length, 1)
+        return
+    if val_type == _TYPE_ARRAY:
+        elem_type, count = struct.unpack("<IQ", _read_exact(fh, 12))
+        if count > 1_000_000:
+            raise ValueError(f"GGUF array count exceeds safety bound: {count}")
+        if elem_type in _SCALAR_FORMATS:
+            _, size = _SCALAR_FORMATS[elem_type]
+            fh.seek(size * count, 1)
+            return
+        for _ in range(count):
+            _skip_value(fh, elem_type)
+        return
+    raise ValueError(f"Unsupported GGUF metadata value type: {val_type}")
+
+
 def _read_value(fh: BinaryIO, val_type: int) -> Any:
     if val_type in _SCALAR_FORMATS:
         fmt, size = _SCALAR_FORMATS[val_type]
@@ -168,6 +193,9 @@ def parse_gguf_header(path: Path | str) -> GgufMetadata:
         for _ in range(kv_count):
             key = _read_string(fh)
             (val_type,) = struct.unpack("<I", _read_exact(fh, 4))
+            if key.startswith("tokenizer."):
+                _skip_value(fh, val_type)
+                continue
             raw_kv[key] = _read_value(fh, val_type)
 
     arch = str(raw_kv.get("general.architecture") or "").strip()
@@ -192,7 +220,11 @@ def parse_gguf_header(path: Path | str) -> GgufMetadata:
     )
 
     raw_sw = raw_kv.get(f"{arch}.attention.sliding_window")
-    sliding_window = int(raw_sw) if raw_sw is not None and int(raw_sw) > 0 else None
+    if isinstance(raw_sw, list):
+        sw_vals = [int(v) for v in raw_sw if int(v) > 0]
+        sliding_window = max(sw_vals) if sw_vals else None
+    else:
+        sliding_window = int(raw_sw) if raw_sw is not None and int(raw_sw) > 0 else None
     swa_layers = _normalize_swa_layers(
         sliding_window, raw_kv.get(f"{arch}.attention.sliding_window_pattern"), n_layers
     )

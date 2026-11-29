@@ -10,6 +10,8 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
 
+from llama_mcp_bridge.http_resilience import DEFAULT_HTTP_CLIENT
+
 __all__ = [
     "SignatureVerificationResult",
     "verify_release_signature",
@@ -79,13 +81,34 @@ def verify_release_signature(
 
     with tempfile.TemporaryDirectory() as tmpdir:
         sig_path = Path(tmpdir) / str(sig_asset["name"])
-        with urllib.request.urlopen(sig_url, timeout=30) as resp:
+        req = urllib.request.Request(sig_url, headers={"User-Agent": "llama-mcp-bridge"})
+        with DEFAULT_HTTP_CLIENT.urlopen(req, timeout=30) as resp:
             sig_path.write_bytes(resp.read())
 
         if verifier == "cosign":
-            cmd = [cosign_bin or "cosign", "verify-blob", "--bundle", str(sig_path), str(archive_path)]
+            cmd = [
+                cosign_bin or "cosign",
+                "verify-blob",
+                "--bundle",
+                str(sig_path),
+                "--certificate-identity-regexp",
+                ".*",
+                "--certificate-oidc-issuer-regexp",
+                ".*",
+                str(archive_path),
+            ]
             if kind == "sig":
-                cmd = [cosign_bin or "cosign", "verify-blob", "--signature", str(sig_path), str(archive_path)]
+                cmd = [
+                    cosign_bin or "cosign",
+                    "verify-blob",
+                    "--signature",
+                    str(sig_path),
+                    "--certificate-identity-regexp",
+                    ".*",
+                    "--certificate-oidc-issuer-regexp",
+                    ".*",
+                    str(archive_path),
+                ]
         else:
             cmd = [gpg_bin or "gpg", "--verify", str(sig_path), str(archive_path)]
 

@@ -12,7 +12,7 @@ from pathlib import Path
 from typing import Any
 
 from .hardware import SystemProfile
-from .http_resilience import DEFAULT_HTTP_CLIENT
+from .http_resilience import DEFAULT_HTTP_CLIENT, CircuitBreakerOpenError
 
 __all__ = [
     "RESIDENCY_PROFILES",
@@ -429,7 +429,7 @@ def probe_model_metadata(
                     else None
                 )
                 return True, size_bytes, sha256
-    except (urllib.error.URLError, urllib.error.HTTPError, TimeoutError, ValueError):
+    except (urllib.error.URLError, urllib.error.HTTPError, TimeoutError, ValueError, CircuitBreakerOpenError):
         return False, None, None
     return False, None, None
 
@@ -454,7 +454,7 @@ def search_hf_gguf_models(
             data = json.loads(resp.read().decode("utf-8"))
             if isinstance(data, list):
                 return [{"id": item.get("id", ""), "downloads": item.get("downloads", 0)} for item in data]
-    except (urllib.error.URLError, urllib.error.HTTPError, ValueError):
+    except (urllib.error.URLError, urllib.error.HTTPError, ValueError, CircuitBreakerOpenError):
         return []
     return []
 
@@ -602,7 +602,7 @@ def remove_models_from_ini(
     if not existing_path.is_file():
         return []
 
-    cp = configparser.ConfigParser()
+    cp = configparser.ConfigParser(interpolation=None)
     cp.read(existing_path, encoding="utf-8")
 
     candidate_files: set[str] = set()
@@ -650,7 +650,7 @@ def prune_unreferenced_models(
 
     referenced: set[str] = set()
     if existing_path.is_file():
-        cp = configparser.ConfigParser()
+        cp = configparser.ConfigParser(interpolation=None)
         cp.read(existing_path, encoding="utf-8")
         for sec in cp.sections():
             for key in ("model", "mmproj"):
@@ -659,12 +659,12 @@ def prune_unreferenced_models(
 
     pruned: list[str] = []
     for candidate in sorted(models_dir.iterdir()):
-        if not candidate.is_file():
+        if not candidate.is_file() and not candidate.is_symlink():
             continue
         name_lower = candidate.name.lower()
         is_gguf = name_lower.endswith(".gguf")
-        is_partial = include_partials and name_lower.endswith((".part", ".gguf.tmp"))
-        if (is_gguf and name_lower not in referenced) or is_partial:
+        is_partial = include_partials and name_lower.endswith((".part", ".part.corrupt", ".gguf.tmp"))
+        if (is_gguf and (name_lower not in referenced or candidate.is_symlink() and not candidate.exists())) or is_partial:
             if not dry_run:
                 candidate.unlink(missing_ok=True)
             pruned.append(candidate.name)
@@ -686,7 +686,7 @@ def resolve_hf_gguf_repo(
     try:
         with DEFAULT_HTTP_CLIENT.urlopen(api_url, timeout=timeout) as resp:
             payload = json.loads(resp.read().decode("utf-8"))
-    except (urllib.error.HTTPError, urllib.error.URLError, json.JSONDecodeError, TimeoutError, OSError) as exc:
+    except (urllib.error.HTTPError, urllib.error.URLError, json.JSONDecodeError, TimeoutError, OSError, CircuitBreakerOpenError) as exc:
         raise RuntimeError(f"Failed to query Hugging Face repository '{repo_id}': {exc}") from exc
 
     siblings = [item.get("rfilename", "") for item in payload.get("siblings", []) if isinstance(item, dict)]
