@@ -139,14 +139,32 @@ def _free_disk_gb(path: Path) -> float | None:
 
 def ps_main(json_output: bool = False) -> None:
     """Render an Ollama-style live status table (or JSON) for server health and loaded presets."""
-    if not json_output and "--json" in sys.argv[1:]:
-        json_output = True
+    if not json_output:
+        import importlib.metadata
+
+        try:
+            ver = importlib.metadata.version("llama-mcp-bridge")
+        except importlib.metadata.PackageNotFoundError:
+            ver = "dev"
+
+        ps_parser = argparse.ArgumentParser(prog="llama-mcp-bridge-ps", add_help=True)
+        ps_parser.add_argument("--version", action="version", version=f"llama-mcp-ps {ver}")
+        ps_parser.add_argument("--dir", type=Path, default=None, help="Explicit workspace directory")
+        ps_parser.add_argument("--workspace-name", type=str, default=None, help="Named workspace")
+        ps_parser.add_argument("--log-level", type=str, default=None)
+        ps_parser.add_argument("--log-format", type=str, default=None)
+        ps_parser.add_argument("--json", action="store_true", help="Output JSON")
+        ps_args, _ = ps_parser.parse_known_args()
+        json_output = ps_args.json
+        if ps_args.dir or ps_args.workspace_name:
+            ws = resolve_workspace(explicit_dir=ps_args.dir, workspace_name=ps_args.workspace_name)
+            os.environ["LLAMA_MCP_HOME"] = str(ws)
     console = Console()
     cfg = load_config()
     env_active = bool(os.environ.get("LLAMA_MCP_HOME"))
     status = LlamaSupervisor(cfg).get_status()
     loaded_map = status.get("models", {})
-    preset_list = status.get("configured_presets") or list(loaded_map.keys()) or list(_VALID_PRESETS)
+    preset_list = status.get("configured_presets") or list(loaded_map.keys()) or []
 
     if json_output:
         payload = {
@@ -176,6 +194,9 @@ def ps_main(json_output: bool = False) -> None:
         f"Residency: [cyan]{status.get('residency', cfg.residency)}[/cyan] | "
         f"Tier: [cyan]{status['tier']}[/cyan]"
     )
+    if not preset_list:
+        console.print("No presets configured.")
+        return
     table = Table(title="Specialist Presets")
     table.add_column("Preset", style="bold")
     table.add_column("Status")
@@ -221,7 +242,7 @@ def _run_doctor(json_output: bool = False, verify_sha: bool = False) -> int:
             ini_ok = False
         else:
             try:
-                cp = configparser.ConfigParser()
+                cp = configparser.ConfigParser(interpolation=None)
                 cp.read(p, encoding="utf-8")
             except configparser.Error:
                 ini_ok = False
@@ -266,7 +287,7 @@ def _run_doctor(json_output: bool = False, verify_sha: bool = False) -> int:
     unregistered_presets: list[str] = []
     preset_tools: list[str] = []
     if models_ini.is_file():
-        cp = configparser.ConfigParser()
+        cp = configparser.ConfigParser(interpolation=None)
         cp.read(models_ini, encoding="utf-8")
         for sec in cp.sections():
             for key in ("model", "mmproj"):
@@ -309,7 +330,7 @@ def _run_doctor(json_output: bool = False, verify_sha: bool = False) -> int:
         sha_checked = 0
         sha_skipped = 0
         seen_paths: set[Path] = set()
-        cp = configparser.ConfigParser()
+        cp = configparser.ConfigParser(interpolation=None)
         cp.read(models_ini, encoding="utf-8")
         for sec in cp.sections():
             for key in ("model", "mmproj"):
@@ -531,7 +552,7 @@ def _rewrite_models_ini_dir(models_ini: Path, new_models_dir: Path) -> None:
     """Rewrite model/mmproj paths in an existing models.ini to point at new_models_dir."""
     if not models_ini.is_file():
         return
-    cp = configparser.ConfigParser()
+    cp = configparser.ConfigParser(interpolation=None)
     cp.read(models_ini, encoding="utf-8")
     for sec in cp.sections():
         for key in ("model", "mmproj"):
