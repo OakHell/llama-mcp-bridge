@@ -144,7 +144,7 @@ def select_presets_interactive(
 def _configured_presets(models_ini: Path, include_custom: bool = False) -> set[str]:
     if not models_ini.is_file():
         return set()
-    cp = configparser.ConfigParser()
+    cp = configparser.ConfigParser(interpolation=None)
     cp.read(models_ini, encoding="utf-8")
     if include_custom:
         return {s for s in cp.sections() if s != "*"}
@@ -177,7 +177,7 @@ def _print_models_list(profile: SystemProfile, models_ini: Path, models_dir: Pat
         table.add_row(name, cfg_badge, disk_badge, size_str, fname)
     custom_names = sorted(configured - set(_VALID_PRESETS))
     if custom_names and models_ini.is_file():
-        cp = configparser.ConfigParser()
+        cp = configparser.ConfigParser(interpolation=None)
         cp.read(models_ini, encoding="utf-8")
         for cname in custom_names:
             mpath = Path(cp.get(cname, "model", fallback=""))
@@ -230,7 +230,8 @@ def _handle_custom_add(
         src = Path(file_path or "").expanduser().resolve()
         if not src.is_file():
             raise FileNotFoundError(f"Local GGUF file not found: {src}")
-        models_dir.mkdir(parents=True, exist_ok=True)
+        if not dry_run:
+            models_dir.mkdir(parents=True, exist_ok=True)
         model_dest = models_dir / src.name
         if not dry_run and src != model_dest.resolve():
             shutil.copy2(src, model_dest)

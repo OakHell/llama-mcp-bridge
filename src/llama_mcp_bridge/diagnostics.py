@@ -47,13 +47,16 @@ def check_for_update(
     """Compare installed version against SemVer tags on the remote Git repository."""
     current = importlib.metadata.version("llama-mcp-bridge")
     cur_tuple = _parse_semver(current.split(".post")[0]) or (0, 0, 0)
-    res = subprocess.run(
-        ["git", "ls-remote", "--tags", repo_url],
-        capture_output=True,
-        text=True,
-        timeout=timeout,
-        check=False,
-    )
+    try:
+        res = subprocess.run(
+            ["git", "ls-remote", "--tags", repo_url],
+            capture_output=True,
+            text=True,
+            timeout=timeout,
+            check=False,
+        )
+    except (FileNotFoundError, subprocess.TimeoutExpired) as exc:
+        raise RuntimeError(f"git ls-remote unavailable or timed out: {exc}") from exc
     if res.returncode != 0:
         raise RuntimeError(f"git ls-remote failed (exit {res.returncode}): {res.stderr.strip()}")
 
@@ -79,7 +82,7 @@ def export_merged_config(models_ini: Path) -> str:
     """Return effective merged [*] + [preset] INI configuration."""
     if not models_ini.is_file():
         raise FileNotFoundError(f"models.ini not found at {models_ini}")
-    cp = configparser.ConfigParser()
+    cp = configparser.ConfigParser(interpolation=None)
     cp.read(models_ini, encoding="utf-8")
     defaults = dict(cp.items("*")) if cp.has_section("*") else {}
 
@@ -122,7 +125,7 @@ def get_model_info(models_ini: Path, preset: str) -> dict[str, Any]:
     """Return effective merged llama-server flags and parsed GGUF metadata for a preset."""
     if not models_ini.is_file():
         raise FileNotFoundError(f"models.ini not found at {models_ini}")
-    cp = configparser.ConfigParser()
+    cp = configparser.ConfigParser(interpolation=None)
     cp.read(models_ini, encoding="utf-8")
     if not cp.has_section(preset):
         raise KeyError(f"Preset '{preset}' not found in {models_ini}")
@@ -165,7 +168,7 @@ def run_profile_benchmark(cfg: BridgeConfig, json_output: bool = False) -> int:
     models_ini = Path(cfg.models_ini)
     if not models_ini.is_file():
         raise FileNotFoundError(f"models.ini not found at {models_ini}")
-    cp = configparser.ConfigParser()
+    cp = configparser.ConfigParser(interpolation=None)
     cp.read(models_ini, encoding="utf-8")
     presets = [s for s in cp.sections() if s != "*"]
     if not presets:
