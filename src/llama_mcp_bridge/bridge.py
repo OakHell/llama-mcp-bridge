@@ -304,7 +304,7 @@ def query_llama(
     if config.models_ini:
         ini_path = Path(config.models_ini)
         if ini_path.is_file():
-            cp = configparser.ConfigParser()
+            cp = configparser.ConfigParser(interpolation=None)
             try:
                 cp.read(ini_path, encoding="utf-8")
                 if model not in cp.sections():
@@ -836,17 +836,8 @@ def ask_preset(
     When NOT to use: Running 2+ independent prompts against the same preset in parallel (use ask_batch), or preloading/unloading without inference (use warmup_model / unload_model).
     Behavior: Ranks file_paths by BM25 relevance against prompt, budgets context via POST /tokenize (truncate, chunk, or error), auto-spawns llama-server if stopped, and returns an Error:-prefixed string (or falls back to digest on OOM if enabled) on failure.
     """
-    full_prompt, err = _build_prompt_with_files(
-        prompt,
-        file_paths,
-        ignore=ignore,
-        include=include,
-        use_gitignore=use_gitignore,
-        gitignore_paths=gitignore_paths,
-        overflow_strategy=overflow_strategy,
-    )
-    if err:
-        return err
+    cfg = load_config()
+    server_url = f"http://{cfg.host}:{cfg.port}"
 
     image_uris: list[str] | None = None
     if image_path or image_paths:
@@ -854,19 +845,86 @@ def ask_preset(
         if img_err:
             return img_err
 
+    if overflow_strategy == "chunk" and file_paths:
+        from llama_mcp_bridge.discovery import chunk_files_for_budget
+
+        chunk_prompts, err = chunk_files_for_budget(
+            prompt,
+            file_paths,
+            ignore=ignore,
+            include=include,
+            use_gitignore=use_gitignore,
+            gitignore_paths=gitignore_paths,
+            server_url=server_url,
+            api_key=cfg.api_key,
+        )
+        if err:
+            return err
+        if len(chunk_prompts) > 1:
+            chunk_outputs: list[str] = []
+            for idx, cp_prompt in enumerate(chunk_prompts, start=1):
+                raw_chunk = query_llama(
+                    model=preset,
+                    system_prompt=system_prompt,
+                    prompt=cp_prompt,
+                    max_tokens=max_tokens,
+                    timeout=int(cfg.request_timeout_s),
+                    image_data_uris=image_uris,
+                    json_schema=json_schema,
+                    stream=stream,
+                    timeout_s=timeout_s,
+                    ctx=ctx,
+                )
+                chunk_outputs.append(
+                    f"[Chunk {idx}/{len(chunk_prompts)}]\n"
+                    f"{clean_mcp_output(raw_chunk, include_audit_notice=False)}"
+                )
+            combined_prompt = (
+                f"Synthesise the following {len(chunk_outputs)} partial analyses into a single "
+                f"coherent answer for the original task.\n\nOriginal Task:\n{prompt}\n\n"
+                + "\n\n".join(chunk_outputs)
+            )
+            raw = query_llama(
+                model=preset,
+                system_prompt=system_prompt,
+                prompt=combined_prompt,
+                max_tokens=max_tokens,
+                timeout=int(cfg.request_timeout_s),
+                json_schema=json_schema,
+                stream=stream,
+                timeout_s=timeout_s,
+                ctx=ctx,
+            )
+            return clean_mcp_output(raw, include_audit_notice=getattr(cfg, "include_audit_notice", True))
+        full_prompt = chunk_prompts[0]
+    else:
+        full_prompt, err = _build_prompt_with_files(
+            prompt,
+            file_paths,
+            ignore=ignore,
+            include=include,
+            use_gitignore=use_gitignore,
+            gitignore_paths=gitignore_paths,
+            overflow_strategy=overflow_strategy,
+            server_url=server_url,
+            api_key=cfg.api_key,
+        )
+        if err:
+            return err
+
     raw = query_llama(
         model=preset,
         system_prompt=system_prompt,
         prompt=full_prompt,
         max_tokens=max_tokens,
-        timeout=180,
+        timeout=int(cfg.request_timeout_s),
         image_data_uris=image_uris,
         json_schema=json_schema,
         stream=stream,
         timeout_s=timeout_s,
         ctx=ctx,
     )
-    return clean_mcp_output(raw)
+    return clean_mcp_output(raw, include_audit_notice=getattr(cfg, "include_audit_notice", True))
 
 
 @mcp.tool(annotations=_READONLY_ANNOTATIONS)
@@ -1152,7 +1210,6 @@ def warmup_model(
     When NOT to use: One-off queries or stingy residency setups where models unload immediately.
     Behavior: Enforces models_max; skips reload and extends the active lease if already warm, evicts the oldest unleased idle model when full, or returns {"ok": false, "error": ...} if all slots hold unexpired leases.
     """
-    from llama_mcp_bridge.hardware import detect_hardware
     from llama_mcp_bridge.presets import resolve_residency_settings
 
     cfg = load_config()
@@ -1163,7 +1220,7 @@ def warmup_model(
     if not sup.ensure_running():
         return json.dumps({"ok": False, "error": "llama-server failed to start."})
 
-    tier = detect_hardware().tier
+    tier = _get_cached_hardware().tier
     default_idle, default_max = resolve_residency_settings(tier, cfg.residency)
     models_max = cfg.models_max if cfg.models_max > 0 else default_max
     idle_s = (
@@ -1196,8 +1253,10 @@ def warmup_model(
         try:
             r = requests.post(f"{base}/models/load", json={"model": preset}, headers=headers, timeout=30)
             if r.status_code >= 400:
+                _get_lease_tracker().release(preset)
                 return json.dumps({"ok": False, "error": f"HTTP {r.status_code}: {r.text}"})
         except requests.RequestException as exc:
+            _get_lease_tracker().release(preset)
             return json.dumps({"ok": False, "error": str(exc)})
     return json.dumps({"ok": True, "preset": preset, "message": msg, "idle_timeout_seconds": idle_s})
 
