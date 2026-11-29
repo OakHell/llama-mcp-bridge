@@ -36,7 +36,7 @@ jobs:
         run: uv export --frozen --no-dev --format cyclonedx1.5 --no-emit-project -o dist/sbom.cdx.json
 
       - name: Sign release artifacts with Sigstore
-        uses: sigstore/gh-action-sigstore-python@v3.0.0
+        uses: sigstore/gh-action-sigstore-python@v3.5.0
         with:
           inputs: >-
             dist/*.whl
