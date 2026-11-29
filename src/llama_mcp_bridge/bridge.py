@@ -20,7 +20,7 @@ import threading
 import time
 from collections.abc import Sequence
 from pathlib import Path
-from typing import Annotated, Any
+from typing import Annotated, Any, Literal
 
 import requests
 from fastmcp import Context, FastMCP
@@ -819,6 +819,10 @@ def ask_preset(
     json_schema: Annotated[dict[str, Any] | None, Field(description="Optional JSON Schema dict for structured output.")] = None,
     stream: Annotated[bool, Field(description="Accumulate SSE stream chunks if true.")] = False,
     timeout_s: Annotated[float | None, Field(description="Per-call HTTP timeout override in seconds.")] = None,
+    overflow_strategy: Annotated[
+        Literal["truncate", "chunk", "error"],
+        Field(description="Context overflow handling: truncate (default), chunk, or error."),
+    ] = "truncate",
     ctx: Context | None = None,
 ) -> str:
     """Invoke any configured or custom [preset] section from models.ini by name."""
@@ -829,6 +833,7 @@ def ask_preset(
         include=include,
         use_gitignore=use_gitignore,
         gitignore_paths=gitignore_paths,
+        overflow_strategy=overflow_strategy,
     )
     if err:
         return err

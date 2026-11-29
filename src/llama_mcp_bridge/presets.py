@@ -24,6 +24,7 @@ __all__ = [
     "merge_models_ini",
     "probe_model_metadata",
     "prune_unreferenced_models",
+    "rank_presets_by_heuristics",
     "remove_models_from_ini",
     "resolve_hf_gguf_repo",
     "resolve_residency_settings",
@@ -818,3 +819,27 @@ def merge_custom_preset_ini(
     existing_path.parent.mkdir(parents=True, exist_ok=True)
     existing_path.write_text(content, encoding="utf-8")
     return content
+
+
+def rank_presets_by_heuristics(
+    candidates: Sequence[str],
+    *,
+    gguf_meta: dict[str, dict[str, float]] | None = None,
+    loaded_models: set[str] | None = None,
+    residency: str = "moderate",
+) -> list[str]:
+    """Rank candidate presets using GGUF header geometry and live llama-server residency."""
+    warm = loaded_models or set()
+    meta_map = gguf_meta or {}
+    warm_bonus = 80.0 if residency == "stingy" else (50.0 if residency == "moderate" else 25.0)
+
+    def _score(name: str) -> tuple[float, str]:
+        score = warm_bonus if name in warm else 0.0
+        m = meta_map.get(name, {})
+        bpw = float(m.get("bpw", 4.5))
+        kv_bpt = float(m.get("kv_bytes_per_token", 0.0))
+        params_b = float(m.get("params_b", 7.0))
+        score -= (params_b * 0.5 + bpw * 0.2 + kv_bpt * 1e-6)
+        return (-score, name)
+
+    return sorted(candidates, key=_score)

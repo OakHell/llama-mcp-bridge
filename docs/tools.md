@@ -32,3 +32,8 @@ All specialist tools support `stream=True` (opt-in SSE accumulation) and `timeou
 ## Reasoning Management
 
 All presets use `reasoning-format = deepseek` with a shared `reasoning-budget-message` cutoff string so thinking models emit a final answer before hitting token limits, paired with deterministic tag stripping in [`hygiene.py`](../src/llama_mcp_bridge/hygiene.py). See [reasoning-management.md](reasoning-management.md).
+
+## Relevance Ranking & Context Overflow (`overflow_strategy`)
+
+- **Two-Tier File Ranking (`F25`):** `discovery.py` ranks candidate files against the prompt using a fast pure-Python BM25 + path/symbol scorer (tie-breaking smallest-first).
+- **Token Preflight & `overflow_strategy` (`F26`):** `count_tokens_preflight` queries `POST /tokenize` (falling back to `len(text) // 4`). `ask_preset` accepts `overflow_strategy`: `"truncate"` (default), `"chunk"`, or `"error"` (fails fast with a per-file token breakdown).

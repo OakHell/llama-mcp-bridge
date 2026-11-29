@@ -18,6 +18,16 @@ jobs:
         with:
           fetch-depth: 0
 
+      - name: Verify tag is on release branch
+        run: |
+          git fetch origin release
+          if ! git merge-base --is-ancestor "${{ github.sha }}" origin/release; then
+            echo "ERROR: Tag commit ${{ github.sha }} is not an ancestor of origin/release."
+            exit 1
+          fi
+        with:
+          fetch-depth: 0
+
       - name: Verify tagged commit is on release branch
         run: |
           git fetch origin release:refs/remotes/origin/release
@@ -86,6 +96,16 @@ jobs:
     steps:
       - name: Checkout code
         uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
+      - name: Verify tag is on release branch
+        run: |
+          git fetch origin release
+          if ! git merge-base --is-ancestor "${{ github.sha }}" origin/release; then
+            echo "ERROR: Tag commit ${{ github.sha }} is not an ancestor of origin/release."
+            exit 1
+          fi
 
       - name: Install mcp-publisher
         run: |
@@ -100,5 +120,24 @@ jobs:
 
       - name: Publish to Official MCP Registry via OIDC
         run: |
+          ./mcp-publisher login github-oidc
+          ./mcp-publisher publish
+
+  publish-mcp-registry:
+    runs-on: ubuntu-latest
+    needs: publish-pypi
+    permissions:
+      id-token: write
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Sync server.json version to tag
+        run: |
+          VER="${GITHUB_REF_NAME#v}"
+          python3 -c "import json; d=json.load(open('server.json')); d['version']='$VER'; d['packages'][0]['version']='$VER'; json.dump(d, open('server.json','w'), indent=2)"
+
+      - name: Publish to Official MCP Registry
+        run: |
+          curl -sSL https://github.com/modelcontextprotocol/registry/releases/latest/download/mcp-publisher_linux_amd64.tar.gz | tar -xz mcp-publisher
           ./mcp-publisher login github-oidc
           ./mcp-publisher publish

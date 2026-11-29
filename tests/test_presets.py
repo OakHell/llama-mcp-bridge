@@ -181,3 +181,19 @@ def test_readme_tier_table_matches_presets_py() -> None:
         assert cp["*"]["parallel"] == parallel
         assert int(cp["coder"]["ctx-size"]) // 1024 == int(coder_k)
         assert int(cp["coder-long"]["ctx-size"]) // 1024 == int(long_k)
+
+
+def test_f24_rank_presets_by_heuristics_prefers_warm_under_stingy() -> None:
+    """F24: rank_presets_by_heuristics prefers warm/loaded presets and lighter GGUF geometry."""
+    from llama_mcp_bridge.presets import rank_presets_by_heuristics
+
+    ranked = rank_presets_by_heuristics(
+        ["coder", "digest"],
+        gguf_meta={
+            "coder": {"params_b": 9.0, "bpw": 4.5, "kv_bytes_per_token": 1000.0},
+            "digest": {"params_b": 1.7, "bpw": 8.0, "kv_bytes_per_token": 500.0},
+        },
+        loaded_models={"coder"},
+        residency="stingy",
+    )
+    assert ranked[0] == "coder"

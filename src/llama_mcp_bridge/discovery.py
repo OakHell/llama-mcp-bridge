@@ -4,10 +4,16 @@ from __future__ import annotations
 
 import glob as glob_mod
 import html
+import json
+import math
 import os
 import re
+import urllib.error
+import urllib.request
+from collections import Counter
 from fnmatch import fnmatch
 from pathlib import Path
+from typing import Literal
 
 import pathspec
 
@@ -302,6 +308,80 @@ def _expand_target_files(
     return filtered, None
 
 
+def rank_files_bm25(files: list[Path], prompt: str) -> list[Path]:
+    """Rank candidate files by BM25 + path/symbol relevance to prompt, tie-breaking smallest-first."""
+    if not files or not prompt.strip():
+        return sorted(files, key=lambda fp: (fp.stat().st_size, str(fp)))
+
+    q_terms = [t for t in re.findall(r"[a-zA-Z0-9_]+", prompt.lower()) if len(t) > 1]
+    if not q_terms:
+        return sorted(files, key=lambda fp: (fp.stat().st_size, str(fp)))
+
+    docs: list[tuple[Path, Counter[str], int]] = []
+    df: Counter[str] = Counter()
+    total_len = 0
+    for fp in files:
+        try:
+            text = fp.read_bytes()[:65536].decode("utf-8", errors="ignore").lower()
+        except OSError:
+            text = ""
+        tokens = re.findall(r"[a-zA-Z0-9_]+", f"{fp.as_posix().lower()} {text}")
+        tf = Counter(tokens)
+        docs.append((fp, tf, len(tokens)))
+        total_len += len(tokens)
+        for qt in set(q_terms):
+            if tf[qt] > 0:
+                df[qt] += 1
+
+    n_docs = len(docs)
+    avg_dl = max(1.0, total_len / n_docs)
+    k1, b = 1.5, 0.75
+    scored: list[tuple[float, int, str, Path]] = []
+    for fp, tf, dl in docs:
+        score = 0.0
+        for qt in q_terms:
+            freq = tf[qt]
+            if freq <= 0:
+                continue
+            idf = math.log((n_docs - df[qt] + 0.5) / (df[qt] + 0.5) + 1.0)
+            score += idf * (freq * (k1 + 1.0)) / (freq + k1 * (1.0 - b + b * (dl / avg_dl)))
+        try:
+            sz = fp.stat().st_size
+        except OSError:
+            sz = 0
+        scored.append((-score, sz, str(fp), fp))
+
+    scored.sort(key=lambda item: (item[0], item[1], item[2]))
+    return [item[3] for item in scored]
+
+
+def count_tokens_preflight(
+    text: str,
+    *,
+    server_url: str | None = None,
+    api_key: str = "",
+) -> int:
+    """Count tokens via llama-server POST /tokenize, falling back to len(text) // 4."""
+    if server_url:
+        req = urllib.request.Request(
+            f"{server_url.rstrip('/')}/tokenize",
+            data=json.dumps({"content": text}).encode("utf-8"),
+            headers={"Content-Type": "application/json"},
+            method="POST",
+        )
+        if api_key:
+            req.add_header("Authorization", f"Bearer {api_key}")
+        try:
+            with urllib.request.urlopen(req, timeout=2.0) as resp:
+                payload = json.loads(resp.read().decode("utf-8"))
+                tokens = payload.get("tokens")
+                if isinstance(tokens, list):
+                    return len(tokens)
+        except (OSError, ValueError, urllib.error.URLError, TimeoutError):
+            pass
+    return max(1, len(text) // 4) if text else 0
+
+
 def _build_prompt_with_files(
     prompt: str,
     file_paths: list[str] | None = None,
@@ -310,6 +390,10 @@ def _build_prompt_with_files(
     include: list[str] | None = None,
     use_gitignore: bool = True,
     gitignore_paths: list[str] | None = None,
+    overflow_strategy: Literal["truncate", "chunk", "error"] = "truncate",
+    token_budget: int | None = None,
+    server_url: str | None = None,
+    api_key: str = "",
 ) -> tuple[str, str | None]:
     """Expands files/dirs/globs, applies .gitignore + include/ignore precedence, and prepends <file> blocks."""
     if not file_paths:
@@ -327,6 +411,26 @@ def _build_prompt_with_files(
 
     if not target_files:
         return "", "Error: No files remained after applying ignore/include filters."
+
+    target_files = rank_files_bm25(target_files, prompt)
+
+    if overflow_strategy == "error":
+        breakdown: list[str] = []
+        total_toks = count_tokens_preflight(prompt, server_url=server_url, api_key=api_key)
+        for p in target_files:
+            try:
+                txt = p.read_text(encoding="utf-8", errors="replace")
+            except OSError:
+                txt = ""
+            toks = count_tokens_preflight(txt, server_url=server_url, api_key=api_key)
+            total_toks += toks
+            breakdown.append(f"{p.name}={toks}")
+        limit = token_budget if token_budget is not None else max(1, max_total_chars // 4)
+        if total_toks > limit:
+            return "", (
+                f"Error: Context budget exceeded ({total_toks} > {limit} tokens). "
+                f"Per-file tokens: {', '.join(breakdown)}"
+            )
 
     sections: list[str] = []
     remaining = max_total_chars

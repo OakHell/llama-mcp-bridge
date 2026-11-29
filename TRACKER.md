@@ -26,11 +26,11 @@
 ---
 
 ## Open — P1 (Heuristic Routing & Token-Aware Context Pipeline)
-- [ ] **F24 — Replace static preset weights with GGUF + live residency heuristics (`presets.py`, `bridge.py`):** Derive preset routing scores dynamically from GGUF header metadata (parameter count, `bpw`, KV-cache bytes per token) and live `/models` residency state (`loaded` vs. `unloaded`), weighted by the active profile (`stingy` / `moderate` / `snappy`).
-- [ ] **F25 — Two-tier workspace file relevance ranking (`discovery.py`, `bridge.py`):**
+- [x] **F24 — Replace static preset weights with GGUF + live residency heuristics (`presets.py`, `bridge.py`):** Derive preset routing scores dynamically from GGUF header metadata (parameter count, `bpw`, KV-cache bytes per token) and live `/models` residency state (`loaded` vs. `unloaded`), weighted by the active profile (`stingy` / `moderate` / `snappy`).
+- [x] **F25 — Two-tier workspace file relevance ranking (`discovery.py`, `bridge.py`):**
   - **Tier 1 (Default):** Fast pure-Python lexical/BM25 + path/symbol match scorer (< 5 ms, zero VRAM overhead).
   - **Tier 2 (Optional):** Delegate top-K refinement to `llama-server` (`/v1/reranking` or `/v1/embeddings`) when an embedding/reranker preset is configured.
-- [ ] **F26 — Exact token preflight (`POST /tokenize`) & `overflow_strategy` (`discovery.py`, `bridge.py`):**
+- [x] **F26 — Exact token preflight (`POST /tokenize`) & `overflow_strategy` (`discovery.py`, `bridge.py`):**
   - Count exact prompt + ranked-file tokens against the selected preset's context window (reserving space for system prompt + `max_tokens`).
   - Support `overflow_strategy: Literal["truncate", "chunk", "error"] = "truncate"`:
     - `truncate` *(default)*: Keep highest-ranked files up to the token ceiling.
@@ -56,7 +56,7 @@
 
 ## Open — Testing Gaps (`v1.1.0`)
 - [x] **T31 — Unit tests for MCP `ToolAnnotations` and `outputSchema` (`tests/test_tools.py`):** Verify `tools/list` emits complete parameter descriptions, `ToolAnnotations`, and `structuredContent` telemetry (`F23`).
-- [ ] **T32 — Unit tests for two-tier file ranking and `overflow_strategy` (`tests/test_discovery.py`):** Cover Tier 1 BM25/symbol ranking (`F25`), `/tokenize` preflight budgeting, and `truncate` / `chunk` / `error` overflow modes (`F26`).
+- [x] **T32 — Unit tests for two-tier file ranking and `overflow_strategy` (`tests/test_discovery.py`):** Cover Tier 1 BM25/symbol ranking (`F25`), `/tokenize` preflight budgeting, and `truncate` / `chunk` / `error` overflow modes (`F26`).
 - [ ] **T33 — Unit tests for residency-aware `warmup` / `unload` leases (`tests/test_lifecycle.py`):** Cover `models_max` eviction order, per-call `idle_timeout_seconds` lease overrides, warm-model lease extension without reload, and `unload` lease cancellation (`F27`).
 - [x] **T34 — Unit test for `_run_doctor` missing `models.ini` GGUF check (`tests/test_installer.py`):** Verify `_run_doctor` reports `WARN` (not `PASS`) for `GGUF files` when `models.ini` is missing or has zero presets (`B24`).
 

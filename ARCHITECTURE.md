@@ -71,3 +71,5 @@ flowchart TD
    - **`bridge.py` ↔ `llama-server`:** Local HTTP (`/v1/chat/completions`, `/health`) on `127.0.0.1`.
    - **`installer.py` / `models_cli.py` ↔ Filesystem:** `bridge.ini`, `models.ini`, and GGUF weights under `LLAMA_MCP_HOME`.
    - **`bridge.py` ↔ `enterprise/`:** Opt-in lazy import gated by `--enterprise` / `enterprise_mode = true`.
+
+5. **Heuristic Preset Routing (`F24` — `presets.py`):** `rank_presets_by_heuristics()` scores candidate presets using GGUF header geometry (`bpw`, `kv_bytes_per_token`, `params_b`) and live `llama-server` residency (`GET /models`) to prefer warm presets under `stingy`/`moderate` residency.
