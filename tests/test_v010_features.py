@@ -237,12 +237,12 @@ def test_t22_configure_client_apply_and_mcp_tools_list(
     assert "local-ai" in claude_cfg["mcpServers"]
 
     registered = _register_configured_tools(mcp)
-    assert "ask_digest" in registered
-    assert "ask_my_custom" in registered
+    assert "digest" in registered
+    assert "my_custom" in registered
 
     tools = asyncio.run(mcp.list_tools())
     tool_names = {t.name for t in tools}
-    assert {"get_bridge_status", "ask_preset", "ask_digest", "ask_my_custom"}.issubset(tool_names)
+    assert tool_names == {"get_bridge_status", "ask_preset", "ask_batch", "warmup_model", "unload_model"}
 
 
 # --- M1, M2, M8: Harness cleanup across all 6 file harnesses & empty mcpServers removal ---

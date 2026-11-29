@@ -167,7 +167,7 @@ def test_ask_preset_and_dynamic_custom_tool_registration(mock_post, mock_ensure,
     mock_post.return_value = ok_resp
 
     registered = _register_custom_preset_tools()
-    assert "ask_custom_qwen" in registered
+    assert "custom-qwen" in registered
 
     out = ask_preset(preset="custom-qwen", prompt="Hello")
     assert out == "Custom OK"
@@ -194,6 +194,6 @@ def test_configured_tools_filtering_omits_unconfigured_builtins(monkeypatch, tmp
     _register_configured_tools(target_mcp=srv)
 
     tool_names = {t.name for t in asyncio.run(srv.list_tools())}
-    assert {"get_bridge_status", "ask_preset", "ask_digest", "ask_qwen_coder"} <= tool_names
+    assert tool_names == {"get_bridge_status", "ask_preset"}
     assert "ask_vision" not in tool_names
     assert "ask_coder_long" not in tool_names

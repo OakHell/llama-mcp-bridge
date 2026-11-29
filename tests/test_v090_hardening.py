@@ -114,7 +114,7 @@ def test_t8_register_configured_tools_idempotent(monkeypatch, tmp_path: Path):
     srv.tool()(ask_preset)
     first = _register_configured_tools(target_mcp=srv)
     second = _register_configured_tools(target_mcp=srv)
-    assert first == second == ["ask_digest"]
+    assert first == second == ["digest"]
 
 
 def test_t9_configure_client_apply_handles_list_json(monkeypatch, tmp_path: Path):

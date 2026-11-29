@@ -15,7 +15,6 @@ import json
 import logging
 import mimetypes
 import os
-import re
 import threading
 import time
 from collections.abc import Sequence
@@ -1039,68 +1038,17 @@ def _register_configured_tools_unlocked(target_mcp: FastMCP | None = None) -> li
         _LOGGER.warning("models.ini not found at %s; exposing only get_bridge_status and ask_preset.", ini_path)
         return []
 
-    cp = configparser.ConfigParser()
+    cp = configparser.ConfigParser(interpolation=None)
     try:
         cp.read(ini_path, encoding="utf-8")
     except configparser.Error:
         return []
 
-    registered = []
-    for section in cp.sections():
-        if section == "*":
-            continue
-        if not _is_preset_allowed(section, cfg):
-            continue
-        if section in _BUILTIN_TOOL_MAP:
-            fn = _BUILTIN_TOOL_MAP[section]
-            srv.tool(annotations=_READONLY_ANNOTATIONS)(fn)  # type: ignore[type-var]  # FastMCP tool() decorator TypeVar expects concrete callable
-            registered.append(fn.__name__)
-            continue
-        safe_suffix = re.sub(r"[^a-zA-Z0-9_]", "_", section).strip("_")
-        if not safe_suffix:
-            continue
-        tool_name = f"ask_{safe_suffix}"
-
-        def _make_tool(preset_name: str, fn_name: str) -> None:
-            def _dynamic_tool(
-                prompt: str,
-                system_prompt: str = "You are a helpful local specialist assistant.",
-                file_paths: list[str] | None = None,
-                image_path: str | None = None,
-                image_paths: list[str] | None = None,
-                ignore: list[str] | None = None,
-                include: list[str] | None = None,
-                use_gitignore: bool = True,
-                gitignore_paths: list[str] | None = None,
-                max_tokens: int = 4096,
-                stream: bool = False,
-                timeout_s: float | None = None,
-                ctx: Context | None = None,
-            ) -> str:
-                return ask_preset(
-                    preset=preset_name,
-                    prompt=prompt,
-                    system_prompt=system_prompt,
-                    file_paths=file_paths,
-                    image_path=image_path,
-                    image_paths=image_paths,
-                    ignore=ignore,
-                    include=include,
-                    use_gitignore=use_gitignore,
-                    gitignore_paths=gitignore_paths,
-                    max_tokens=max_tokens,
-                    stream=stream,
-                    timeout_s=timeout_s,
-                    ctx=ctx,
-                )
-
-            _dynamic_tool.__name__ = fn_name
-            _dynamic_tool.__doc__ = f"Invoke custom models.ini preset '{preset_name}'."
-            srv.tool()(_dynamic_tool)
-
-        _make_tool(section, tool_name)
-        registered.append(tool_name)
-    return registered
+    return [
+        section
+        for section in cp.sections()
+        if section != "*" and _is_preset_allowed(section, cfg)
+    ]
 
 
 def _register_custom_preset_tools() -> list[str]:

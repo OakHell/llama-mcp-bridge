@@ -104,7 +104,13 @@ def test_f2_hot_reload_models_ini_emits_list_changed(tmp_path: Path, monkeypatch
     assert reloaded is True
     mock_session.send_tool_list_changed.assert_called_once()
     tools = asyncio.run(mcp.list_tools())
-    assert "ask_extra_tool" in {t.name for t in tools}
+    assert {t.name for t in tools} == {
+        "get_bridge_status",
+        "ask_preset",
+        "ask_batch",
+        "warmup_model",
+        "unload_model",
+    }
 
 
 # --- F6: ask_batch bounded concurrency and per-item error isolation ---
@@ -199,7 +205,7 @@ def test_f14_allowed_presets_filtering(tmp_path: Path, monkeypatch: pytest.Monke
     monkeypatch.setenv("LLAMA_MCP_HOME", str(ws))
 
     registered = _register_configured_tools(mcp)
-    assert "ask_digest" in registered
+    assert registered == ["digest"]
     assert "ask_coder" not in registered
 
     denied = ask_preset("coder", "hello")
