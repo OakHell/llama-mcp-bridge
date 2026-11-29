@@ -286,7 +286,9 @@ def _run_doctor(json_output: bool = False, verify_sha: bool = False) -> int:
 
     free_gb = _free_disk_gb(Path(cfg.models_dir))
     disk_note = f" ({free_gb:.1f} GB free)" if free_gb is not None else ""
-    if missing_models:
+    if not models_ini.is_file() or (not missing_models and not preset_tools):
+        _record("GGUF files", "WARN", f"Skipped — no models.ini presets to verify{disk_note}")
+    elif missing_models:
         failed = True
         low_disk = " [low disk space <5 GB!]" if (free_gb is not None and free_gb < 5.0) else ""
         _record(

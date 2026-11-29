@@ -1,0 +1,27 @@
+"""Tests for MCP tool schema enrichment, ToolAnnotations, and json_schema (T31, F23, N20)."""
+
+from __future__ import annotations
+
+import asyncio
+
+from llama_mcp_bridge import bridge
+
+
+def test_f23_mcp_tools_have_readonly_annotations_and_field_descriptions() -> None:
+    """F23: Registered MCP tools carry ToolAnnotations and Field parameter descriptions."""
+    tools = asyncio.run(bridge.mcp.list_tools())
+    by_name = {t.name: t for t in tools}
+    assert "get_bridge_status" in by_name
+    assert "ask_preset" in by_name
+    assert "ask_batch" in by_name
+
+    for name in ("get_bridge_status", "ask_preset", "ask_batch"):
+        ann = by_name[name].annotations
+        assert ann is not None
+        assert ann.read_only_hint is True
+        assert ann.idempotent_hint is True
+        assert ann.open_world_hint is False
+
+    props = by_name["ask_preset"].parameters.get("properties", {})
+    assert "description" in props.get("preset", {})
+    assert "description" in props.get("json_schema", {})

@@ -7,7 +7,7 @@
 Running `llama-mcp-install` with no flags launches the interactive `rich` TUI wizard:
 
 ```bash
-uv tool install git+https://github.com/OakHell/llama-mcp-bridge
+uv tool install llama-mcp-bridge
 llama-mcp-install
 ```
 

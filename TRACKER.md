@@ -1,106 +1,106 @@
 # Issue & Feature Tracker — `llama-mcp-bridge`
 
-> **Release Ledger:** Items marked `[x]` shipped in `v1.0.0` / `v1.0.1` (see `SHIPPED.md` and `CHANGELOG.md`). Open `[ ]` items below represent the unified code, test, and documentation backlog.
+> **Release Ledger:** Items shipped in `v1.0.0`–`v1.0.4.post1` are summarized in [`SHIPPED.md`](SHIPPED.md) and archived by tracker code in the collapsible sections at the bottom of this file. Open `[ ]` items below represent the active `v1.1.0` code, CI, test, and documentation backlog.
 
 ---
 
 ## Manual / Human-Only Action Items
 - [ ] **D43 — Record and embed a 30-second terminal demo (`README.md`, D-13):** Capture a clean `asciinema` recording of `llama-mcp-install` running on a fresh 8 GB setup and link/embed it near Quick Start.
-- [ ] **N18:** Verify `llama.cpp` runtime handling of `reasoning-budget-message = ""` for `coder-fast` and `6 GB` CPU prefill latency for `digest` at `65536` ctx (`presets.py`).
+- [ ] **N18 — Verify `coder-fast` empty reasoning message & `6 GB` CPU `digest` latency (`presets.py`):** Verify `llama.cpp` runtime handling of `reasoning-budget-message = ""` for `coder-fast` and `6 GB` CPU prefill latency for `digest` at `65536` ctx.
 
 ---
 
-## Open — P0 (Critical Security, User-Path Breakage & README First-Screen)
-- [x] **B13 — 24 GB+ `--presets coder` / `--presets coder-long` download vs. `models.ini` mismatch (`presets.py`):**
-- [x] **S6 — `include` patterns bypass `DEFAULT_IGNORES` (`discovery.py`):**
-- [x] **S7 — Symlink target `chmod` traversal in `resolve_tenant_workspace` (`enterprise/tenant.py`):**
-- [x] **D31 — Rewrite README opening pitch (`README.md`, D-01):** Replace the three-clause technical opening with a two-sentence elevator pitch naming the target user ("Ollama users who've outgrown Ollama's opinionated defaults without wanting to hand-edit `llama-server` flags").
-- [x] **D32 — Add first-person origin story section (`README.md`, D-02):** Add the "Why I built this" narrative (~250 words covering Ollama token savings, conservative reasoning-block stripping, `.gitignore`-brokered file attachment, and GGUF-header-derived tuning) right after the pitch, replacing the abstract "Design Stance" prose.
-- [x] **D33 — Hoist Quick Start install commands to the first screen (`README.md`, D-03):** Move the 3-command Quick Start immediately after the pitch + origin story so visitors don't scroll past ~1,200 words of orientation before seeing how to install.
-- [x] **D34 — Add condensed "Who this is for / not for" section (`README.md`, D-04):** Move "Tradeoffs & Non-Goals" from position 15 to position 4–5, condensed to 3–4 crisp bullets each.
-- [x] **D35 — Document the pinned release-wheel / offline install path (`README.md`, `docs/install-wheel.md`, D-05):** Add the reproducible release-wheel install path as a fourth parallel installation option and link `docs/install-wheel.md` from Quick Start.
+## Open — P0 (Branching, Release Automation, Docs & MCP Protocol Quality)
+- [x] **C23 — Configure `main` → `release` branching, rulesets, and automated MCP Registry publishing (`.github/workflows/`):**
+  - Keep `main` as the default branch for active development, PRs, and CI (`push` / `pull_request` to `main`).
+  - Create a protected `release` branch strictly for shipping versions (promoted from `main` plus minor non-code hotfixes), with GitHub rulesets locking `release` and `v*` against unauthorized pushes.
+  - Update `.github/workflows/ci.yml` to trigger only on `main`.
+  - Guard `.github/workflows/release.yml` (`v*` tags) with a `git merge-base --is-ancestor "${{ github.sha }}" origin/release` check, set `make_latest: true` on `softprops/action-gh-release@v2`, and chain a `publish-mcp-registry` job (`needs: publish-pypi`) using `mcp-publisher login github-oidc` + `server.json` version sync.
+- [x] **D60 — Update `README.md` installation commands to PyPI (`README.md`):** Replace `uvx --from git+https://github.com/OakHell/llama-mcp-bridge ...` examples with PyPI commands (`uvx llama-mcp-bridge` / `uv tool install llama-mcp-bridge`), keeping git-based installation only as an optional dev/nightly footnote.
+- [x] **F23 — Enrich MCP tool schemas, docstrings, and `ToolAnnotations` for TDQS `A` (`bridge.py`):**
+  - Add explicit `Field(description=...)` metadata to every tool parameter across all MCP tools so `inputSchema` properties are 100% documented.
+  - Sharpen tool docstrings to clearly disambiguate when an orchestrator should pick each tool.
+  - Attach `ToolAnnotations` (`readOnlyHint`, `idempotentHint`, `openWorldHint`) to every tool.
+  - Add typed return schemas (`outputSchema` + `structuredContent`) exposing telemetry (`model`, `residency_status`, `prompt_tokens`, `tokens_per_sec`, `context_remaining`).
 
 ---
 
-## Open — P1 (High-Impact Reliability, Concurrency, Downloads & README De-Bloating)
-
-- [x] **B23 — Fresh `bridge.ini` generation omits `llama_server_bin` and commented defaults (`installer.py`):** Always write `llama_server_bin` when a binary is resolved (including `system-bin` and `--tui`), stamp `schema_version = 1`, and include commented defaults aligned with `bridge.example.ini`.
-- [x] **B14 — Disk preflight uses stale registry `size_gb` (`model_download.py`):** `_download_spec_list` computes required disk space from static `spec["size_gb"]` (skipping the check entirely when `size_gb == 0` on custom `--hf`/`--file` models) instead of using `size_bytes` returned by `probe_model_metadata`. Prefer HEAD `Content-Length` `size_bytes`, falling back to `size_gb` only when HEAD size is unavailable.
-- [x] **B15 — HTTP 416 treated unconditionally as download complete (`model_download.py`):** `_download_spec_list` treats any HTTP `416 Range Not Satisfiable` on an existing `.part` file as completion without checking `Content-Range: bytes */<total>`, which can finalize an oversized `.part` if an upstream file shrank and lacks a SHA-256 ETag. Verify `offset == total` from `Content-Range` before finalizing.
-- [x] **B16 — No per-chunk retry/resume inside GGUF download loop (`model_download.py`):** A single transient socket read failure in `resp.read(1024 * 1024)` aborts multi-gigabyte downloads instead of retrying from the current `.part` byte offset with backoff.
-- [x] **B17 — Unhandled HTTP/JSON exceptions in `resolve_hf_gguf_repo` (`presets.py`):** Unlike sibling helpers (`probe_model_metadata`, `search_hf_gguf_models`, `verify_model_url`), `resolve_hf_gguf_repo` does not catch `URLError`, `HTTPError`, `JSONDecodeError`, or `TimeoutError`, leaking raw tracebacks on `llama-mcp-models add --hf`.
-- [x] **B18 — `ensure_running()` holds `self._lock` across 30s health polling (`supervisor.py`):** Holding `self._lock` during `_poll_until_healthy()` blocks concurrent `stop()`, `is_healthy()`, `get_health_status()`, and `atexit` cleanup for up to 30 seconds. Release `self._lock` after spawning the subprocess and poll outside the lock.
-- [x] **B19 — Broad `"metal"` substring in `_OOM_SIGNATURES` (`supervisor.py`):** Bare `"metal"` matches non-OOM Metal shader compilation or device-init errors on macOS, misclassifying them as OOM. Narrow to explicit allocation failures (e.g., `"metal: out of memory"`).
-- [x] **B20 — Unsynchronized `_MODELS_INI_STATE` and per-call disk reads (`bridge.py`):** Guard snapshot-compare-swap in `check_and_reload_models_ini` with `_TOOL_REG_LOCK` and cache by `(st_mtime_ns, st_size)` before reading `models.ini` bytes on every `query_llama` call.
-- [x] **B21 — `check_readiness` does not catch `health_check` exceptions (`enterprise/probes.py`):** Wrap `health_check()` in `try/except` so supervisor or config errors return `(503, {"status": "error", "reason": ...})` instead of an unhandled exception.
-- [x] **B22 — Windows `msvcrt.locking` on zero-byte lock files (`enterprise/tenant.py`):** `msvcrt.locking(fd, msvcrt.LK_LOCK, 1)` can raise `PermissionError` / `Errno 13` on an empty newly created file and times out after ~10s unlike blocking POSIX `flock`. Ensure at least 1 byte exists before locking and document/handle retry semantics.
-- [x] **D36 — Extract 25-row CLI flag table to `docs/cli.md` (`README.md`, `docs/cli.md`, D-06):** Move the ~600-word CLI reference table to `docs/cli.md`, leaving a 3-line pointer to `llama-mcp-install --help` and `docs/cli.md`.
-- [x] **D37 — Extract full MCP tool tables & reasoning stack to `docs/tools.md` (`README.md`, `docs/tools.md`, D-07):** Move the Specialist, Dispatcher, and Diagnostics tables plus Reasoning Management to `docs/tools.md`; keep a compact 9-row specialist summary table (`name` + one-line role) in `README.md`.
-- [x] **D38 — Extract 15-bullet "Advanced Runtime & Multi-Workspace" section to `docs/advanced.md` (`README.md`, `docs/advanced.md`, D-08):** Move auth headers, named workspaces, warmup, and signature verification reference details to `docs/advanced.md`.
-- [x] **D39 — Restructure Installation into four parallel paths (`README.md`, `docs/install.md`, `docs/install-agent.md`, D-09):** Present TUI wizard, agent self-bootstrap (`SKILL.md`), non-interactive CLI, and release wheel as parallel installation paths rather than sequential steps, moving full multi-option install steps into `docs/install.md` and `docs/install-agent.md`.
-- [x] **D40 — Deduplicate Enterprise warning (`README.md`, `docs/enterprise.md`, D-10):** Keep a single two-sentence provisional warning in `README.md` and move E3/E7/E11 operational details to `docs/enterprise.md`.
-- [x] **D41 — Add top-of-README status badges (`README.md`, D-11):** Add Python `>=3.11`, GitHub Actions CI status, latest release tag, and license badges under the title.
-- [x] **D42 — Hoist Troubleshooting FAQ and link from Quick Start (`README.md`, `docs/troubleshooting.md`, D-12):** Move condensed 5-item Troubleshooting FAQ higher in `README.md` (with a direct link from Quick Start) and expand full troubleshooting in `docs/troubleshooting.md`.
+## Open — P1 (Heuristic Routing & Token-Aware Context Pipeline)
+- [ ] **F24 — Replace static preset weights with GGUF + live residency heuristics (`presets.py`, `bridge.py`):** Derive preset routing scores dynamically from GGUF header metadata (parameter count, `bpw`, KV-cache bytes per token) and live `/models` residency state (`loaded` vs. `unloaded`), weighted by the active profile (`stingy` / `moderate` / `snappy`).
+- [ ] **F25 — Two-tier workspace file relevance ranking (`discovery.py`, `bridge.py`):**
+  - **Tier 1 (Default):** Fast pure-Python lexical/BM25 + path/symbol match scorer (< 5 ms, zero VRAM overhead).
+  - **Tier 2 (Optional):** Delegate top-K refinement to `llama-server` (`/v1/reranking` or `/v1/embeddings`) when an embedding/reranker preset is configured.
+- [ ] **F26 — Exact token preflight (`POST /tokenize`) & `overflow_strategy` (`discovery.py`, `bridge.py`):**
+  - Count exact prompt + ranked-file tokens against the selected preset's context window (reserving space for system prompt + `max_tokens`).
+  - Support `overflow_strategy: Literal["truncate", "chunk", "error"] = "truncate"`:
+    - `truncate` *(default)*: Keep highest-ranked files up to the token ceiling.
+    - `chunk`: Bin-pack ranked files along file/line boundaries and run map-reduce synthesis across chunks.
+    - `error`: Fail fast and return a per-file token breakdown.
 
 ---
 
-## Open — P2 (Medium Edge Cases, Security Hardening & Docs Accuracy)
-- [x] **S8 — Unescaped `</file>` delimiters in `_build_prompt_with_files` (`discovery.py`):** File contents containing literal `</file>` break the `<file path="...">...</file>` prompt framing, and paths containing `<`/`>` are unescaped. Escape `<`/`>` in paths and escape or neutralize closing `</file>` tags inside file content.
-- [x] **S9 — Raw `files_accessed` paths logged in `AuditLogger.record` (`enterprise/audit.py`):** `input_text` is hashed to prevent payload leakage, but `files_accessed` stores full filesystem paths verbatim. Hash file paths (or store basenames only) to prevent directory-structure leakage.
-- [x] **M21 — Paths containing glob metacharacters (`[`, `?`, `*`) fail literal lookup (`discovery.py`):** `_expand_target_files` runs `glob_mod.has_magic()` before checking `Path(expanded_str).exists()`, causing literal paths like `/home/user/[draft]/notes.md` to fail with `"Glob pattern matched no files"`. Check literal existence first.
-- [x] **M22 — Byte-read vs. character-count budget mismatch in `_build_prompt_with_files` (`discovery.py`):** Reading `remaining + 1` bytes per file while subtracting `len(content)` Unicode characters allows multibyte UTF-8 text to exceed `max_total_chars` (and token budgets on smaller context models). Align read/slice budgeting in characters (and verify callers size `max_total_chars` from preset `ctx-size`).
-- [x] **M23 — `models.ini` mutations strip comments and blank lines (`presets.py`):** `merge_models_ini`, `merge_custom_preset_ini`, and `remove_models_from_ini` re-serialize via `ConfigParser`, discarding user comments (`#`, `;`). Either preserve untouched sections/comments via line-preserving edits or document the behavior explicitly in `docs/config.md`.
-- [x] **M24 — `merge_custom_preset_ini` allows reserved section name `"DEFAULT"` (`presets.py`):** Reject `"DEFAULT"` (case-insensitive) alongside `""` and `"*"` so `llama-mcp-models add DEFAULT` cannot silently inject `ConfigParser` section defaults.
-- [x] **M25 — `prune_unreferenced_models` ignores `.part`, `.gguf.tmp`, and uppercase `.GGUF` (`presets.py`):** Extend cleanup matching (or add `--include-partials`) so crashed downloads and case-insensitive filenames are pruned cleanly.
-- [x] **M26 — Non-atomic cache write in `verify_tier_models` (`presets.py`):** Write JSON cache updates to a sibling `.tmp` file and atomically replace via `Path.replace()` to avoid torn reads under concurrent runs.
-- [x] **M27 — `llama-mcp-install` omits `schema_version = 1` on fresh `bridge.ini` generation (`installer.py`, `bridge.example.ini`):**
-- [x] **M28 — `_stderr_tail` never populated in `LlamaSupervisor` (`supervisor.py`):** Because `Popen` redirects `stderr=subprocess.STDOUT` to the log file, `proc.stderr` is `None` and `_start_stderr_reader()` returns immediately, leaving `get_stderr_tail()` to read the merged log file. Either capture `stderr` via pipe + tee to log, or align `README.md` / `docs/failure-classification.md` wording to `"server-log tail"`.
-- [x] **D44 — Footnote `24gb+` model family swap in Hardware Tiers table (`README.md`, D-14):** Add a footnote explaining that `24gb+` swaps `coder`, `coder-fast`, and `coder-long` to `Qwen 2.5-Coder-14B` rather than keeping the smaller coder models.
-- [x] **D45 — Verify & document `24gb+` `coder-long` 131K VRAM headroom (`README.md`, `presets.py`, D-15, N-18):** Benchmark `[coder-long]` at `131072` ctx with `q4_0` V-cache on 24 GB VRAM (`--model-info` + `--profile`); reduce to `98304` or annotate headroom caveats if OOM occurs.
-- [x] **D46 — Hoist `uvx` zero-install dry-run into Quick Start (`README.md`, D-16):** Move `uvx --from git+... llama-mcp-install --dry-run` out of a buried blockquote into Quick Start as the "try without installing" one-liner.
-- [x] **D47 — Promote "Agency-Free Specialist Boundary" to top-level Security Model section (`README.md`, D-17, D-18):** Elevate the zero-agency / `.gitignore`-brokered access guarantee into a dedicated two-paragraph **Security Model** section and link directly to `SECURITY.md`.
-- [x] **D48 — Align version & stability metadata across `README.md`, `STABILITY.md`, and `pyproject.toml` (`README.md`, `pyproject.toml`, D-19, D-20):** Collapse the two-paragraph stability callout into a concise pointer to `STABILITY.md`, update `pyproject.toml` classifier from `Development Status :: 4 - Beta` to `Development Status :: 5 - Production/Stable`, and align version strings (`v1.0.1`+).
-- [x] **D49 — Expand `ARCHITECTURE.md` and `docs/` deep dives or soften links (`ARCHITECTURE.md`, `docs/*.md`, D-21, D-22):** Expand `ARCHITECTURE.md` (module map, spawn lifecycle, hot-reload sequence, OOM fallback flow) and either flesh out `failure-classification.md`, `gguf-auto-tuning.md`, and `reasoning-management.md` or fold them into `docs/tools.md` / `docs/config.md` so no link points to a thin stub.
-- [x] **D50 — Populate or retire `ROADMAP.md` and link `TRACKER.md` + `SHIPPED.md` from `README.md` (`README.md`, `ROADMAP.md`, D-23, D-24):** Either populate `ROADMAP.md` with concrete milestone themes or replace it with a pointer to `TRACKER.md`, and surface `TRACKER.md` and `SHIPPED.md` in the `README.md` Documentation footer.
-- [x] **D51 — Document CPU fallback tier (`6gb`) and RAM recommendation (`README.md`, D-25):** Explicitly state that `llama-mcp-install` falls back to the `6gb`/CPU tier when no supported GPU is detected and recommends ≥16 GB system RAM.
-- [x] **D52 — Extract Configuration reference (`LLAMA_MCP_HOME`, `bridge.ini`, `models.ini`) to `docs/config.md` (`README.md`, `docs/config.md`):** Move the ~500-word configuration reference from `README.md` into `docs/config.md` and keep a concise 100-word overview + link in `README.md`.
-- [x] **D53 — Extract Model Management reference (6 subsections) to `docs/models.md` (`README.md`, `docs/models.md`):** Move full add/remove/import/prune/custom model management sections to `docs/models.md`, keeping common one-liner commands in `README.md`.
-- [x] **D54 — Extract Service Installation reference (4 bullets) to `docs/services.md` (`README.md`, `docs/services.md`):** Move `systemd`, `launchd`, Windows `schtasks`, `crontab`, and BSD `rc.d` details to `docs/services.md`.
+## Open — P2 (Residency-Aware Model Lifecycle Control & Doctor Fixes)
+- [ ] **F27 — Residency-aware `warmup` / `load` and `unload` lifecycle controls (`bridge.py`, `supervisor.py`):**
+  - Enforce the resolved `models_max` concurrency cap (`stingy`: 1, `moderate`: 1–2, `snappy`: 2–3, or `bridge.ini` override) before calling `POST /models/load`.
+  - Support optional `idle_timeout_seconds: int | None = None` to override a preset's resolved `sleep_idle_seconds` (`15s` / `120s` / `600s` or `bridge.ini` override) in-memory without mutating `bridge.ini` on disk.
+  - Allow calling `warmup` on an already-warm model to extend or reset its idle lease without reloading; evict the oldest non-leased idle model first if `models_max` is reached.
+  - Ensure `unload` immediately clears any active lease on that preset and calls `POST /models/unload`.
+- [x] **B24 — False-positive `GGUF files: PASS` in `_run_doctor` when `models.ini` is missing or empty (`installer.py`):** When `models.ini` does not exist or defines zero referenced model/mmproj paths, `_run_doctor` vacuously reports `PASS ("All referenced files present")`. Emit `WARN ("Skipped — no models.ini presets to verify")` instead.
 
 ---
 
-## Open — P3 (Polish, Packaging, Style & Hygiene)
-- [x] **N13:** Rename corrupted `.part` files to `.part.corrupt` (or keep behind a flag) on SHA-256 mismatch in `_download_spec_list` (`model_download.py`) for post-mortem diagnosis.
-- [x] **N14:** Export `audit`, `probes`, and `tenant` submodules in `src/llama_mcp_bridge/enterprise/__init__.py` so `llama_mcp_bridge.enterprise.audit` and `from llama_mcp_bridge.enterprise import *` match `__all__`.
-- [x] **N15:** Source Hugging Face `User-Agent` version dynamically from `importlib.metadata.version("llama-mcp-bridge")` instead of hardcoded `llama-mcp-bridge/0.1.0`.
-- [x] **N16:** Clarify or remove the empty `enterprise = []` optional extra in `pyproject.toml` and document that `--enterprise` is a runtime flag (`README.md`, `docs/enterprise.md`).
-- [x] **N17:** Verify `.gitignore` excludes `__pycache__/` and confirm `git ls-files | grep __pycache__` is empty.
-- [x] **N19:** Add a `--doctor --verify-models` size-drift warning when HEAD `X-Linked-Size` diverges by >20% from registry `size_gb` (`presets.py`).
-- [x] **D55 — Tighten prose style and reduce em-dash/abstraction density (`README.md`, D-26, D-27):** Edit section intros for direct, concrete phrasing (~1,200-word landing page budget).
-- [x] **D56 — Clarify TUI wizard auto-launch behaviour in Quick Start (`README.md`, D-28):** State explicitly whether `llama-mcp-install` with no flags launches the interactive TUI wizard, matching the section heading.
-- [x] **D57 — Extract BSD installation notes to `docs/install-bsd.md` (`README.md`, `docs/install-bsd.md`, D-29):** Move platform-specific BSD install details out of `README.md` into `docs/install-bsd.md` with a one-line pointer in Installation.
-- [x] **D58 — Replace GitHub-only `[!WARNING]` admonition with portable Markdown blockquote (`README.md`, D-30):** Use standard `> **Warning:** ...` syntax so PyPI and non-GitHub renderers display warnings cleanly.
-- [x] **D59 — Surface `CONTRIBUTING.md` link and `Python >= 3.11` requirement near top of `README.md` (`README.md`, D-31, D-32):** Add a top-level links bar (`Docs` · `Architecture` · `Contributing` · `Security`) and state `Python >= 3.11` right above Quick Start.
+## Open — P3 (Audit & Hygiene)
+- [x] **N20 — Audit `json_schema` structured output support (`bridge.py`, `docs/tools.md`):** Verify whether grammar-constrained `response_format: { type: "json_schema" }` is already exposed and tested on the query tool; wire and document it if incomplete.
 
 ---
 
-## Open — Testing & Tooling Gaps
-- [x] **T26 — Add `tests/test_presets.py` with tier × preset invariant:**
-- [x] **T27 — Expand `tests/test_discovery.py` (`discovery.py`):**
-- [x] **T28 — Add `tests/test_model_download.py` & `tests/test_enterprise.py`:** Cover HEAD `size_bytes` preflight (`B14`), HTTP 416 `Content-Range` validation (`B15`), chunk retry/resume (`B16`), tenant symlink rejection (`S7`), Windows empty-file `msvcrt.locking` (`B22`), and `check_readiness` error handling (`B21`).
-- [x] **T29 — Audit `service_install.py` coverage & refactor test suite structure:** Verify `test_cross_platform.py` covers all 5 service targets (`systemd`, `launchd`, `schtasks`, `crontab`, BSD `rc.d`), split `test_cross_platform.py` by platform/subsystem, group version-tagged tests (`test_v010`…`test_v090`) by feature, and centralize shared fixtures in `tests/conftest.py`.
-- [x] **T30 — Verify `Makefile` parity with CI and add `make verify-all` (`Makefile`):** Ensure `make test`, `make lint`, and `make typecheck` mirror `.github/workflows/` and add `make verify-all` (`--doctor` + `--selftest`).
+## Open — Testing Gaps (`v1.1.0`)
+- [x] **T31 — Unit tests for MCP `ToolAnnotations` and `outputSchema` (`tests/test_tools.py`):** Verify `tools/list` emits complete parameter descriptions, `ToolAnnotations`, and `structuredContent` telemetry (`F23`).
+- [ ] **T32 — Unit tests for two-tier file ranking and `overflow_strategy` (`tests/test_discovery.py`):** Cover Tier 1 BM25/symbol ranking (`F25`), `/tokenize` preflight budgeting, and `truncate` / `chunk` / `error` overflow modes (`F26`).
+- [ ] **T33 — Unit tests for residency-aware `warmup` / `unload` leases (`tests/test_lifecycle.py`):** Cover `models_max` eviction order, per-call `idle_timeout_seconds` lease overrides, warm-model lease extension without reload, and `unload` lease cancellation (`F27`).
+- [x] **T34 — Unit test for `_run_doctor` missing `models.ini` GGUF check (`tests/test_installer.py`):** Verify `_run_doctor` reports `WARN` (not `PASS`) for `GGUF files` when `models.ini` is missing or has zero presets (`B24`).
 
 ---
 
-## Completed — P0 — Security & Correctness (`v1.0.0` / `v1.0.1`)
+## Deferred / Out of Scope
+- **Native PDF, Office document, audio, and video parsing:** Delegated to dedicated document MCP servers; multimodal remains scoped to `mmproj` images.
+- **External skill registry publishing:** Keep `SKILL.md` bundled in-repo until `v1.1.0` tool signatures stabilize.
+
+---
+
+## ID Registry & Next Available Codes
+
+| Prefix | Category | Shipped (`v1.0.x`) | Active (`v1.1.0`) | Next Free ID |
+| :--- | :--- | :--- | :--- | :--- |
+| **B** | Bugs | `B0`–`B23` *(B5 retracted)* | `B24` | **`B25`** |
+| **S** | Security | `S1`–`S9` | — | **`S10`** |
+| **M** | Medium Edge Cases | `M1`–`M28` | — | **`M29`** |
+| **N** | Nits & Audits | `N1`–`N19` *(N18 open)* | `N20` | **`N21`** |
+| **F** | Features | `F1`–`F22` | `F23`–`F27` | **`F28`** |
+| **C** | Chores & CI | `C1`–`C22` *(C22 retracted)* | `C23` | **`C24`** |
+| **T** | Testing Gaps | `T0`–`T30` | `T31`–`T34` | **`T35`** |
+| **D** | Documentation | `D1`–`D59` *(D43 open)* | `D60` | **`D61`** |
+| **E** | Enterprise | `E1`–`E12` | — | **`E13`** |
+
+---
+
+## Completed Archive (`v1.0.0` – `v1.0.4.post1`)
+
+<details>
+<summary><strong>Security & Bugs (<code>S1</code>–<code>S9</code>, <code>B0</code>–<code>B23</code>)</strong> — 32 completed</summary>
+
+### Security (`S1`–`S9`)
 - [x] **S1 — Archive extraction path-traversal defense (`installer.py`):** `_extract_archive` uses `zipfile.extractall` and `tarfile.extractall`, which will write outside `dest_dir` if an archive contains `../` entries or absolute paths. Validate every archive member's resolved target path stays strictly inside `dest_dir` before extraction.
 - [x] **S2 — Archive extraction size and entry-count bounds (`installer.py`):** Enforce configurable ceilings on total extracted bytes (e.g. `2 GiB`) and total file count (e.g. `5,000` entries) inside `_extract_archive` to prevent zip bombs or corrupted release archives from exhausting disk/inodes.
 - [x] **S3 — Windows WMI `AdapterRAM` >4 GB overflow (`installer.py`):** `_probe_windows_wmi` reads `Win32_VideoController.AdapterRAM` (`uint32`), which overflows/wraps at 4 GB and misclassifies 8 GB–24 GB AMD/Intel GPUs as `6gb`. Query 64-bit `HardwareInformation.qwMemorySize` from the Windows display adapter registry (`HKLM:\SYSTEM\CurrentControlSet\Control\Class\{4d36e968-e325-11ce-bfc1-08002be10318}\000*`) when `nvidia-smi` is absent, falling back to `AdapterRAM` only if unavailable.
 - [x] **S4 — Make `--apply` opt-in in `SKILL.md` (`skills/llama-mcp-setup/SKILL.md`):** Step 3 currently instructs agents to run `--configure-client <harness> --apply` by default. Restate Step 3 so the agent prints the `mcpServers` JSON snippet (`llama-mcp-install --configure-client <harness>`) by default and only runs `--apply` when the user explicitly authorizes modifying their harness config.
 - [x] **S5 — Require absolute binary path for `@reboot` crontab (`installer.py`):** `_install_reboot_crontab` currently falls back to bare `"llama-server"` if `cfg.llama_server_bin` is unset. Cron runs with a minimal `PATH`, so a bare binary name can resolve to the wrong binary or fail silently. Refuse to install the `@reboot` cron entry unless `server_bin` resolves to an existing absolute path.
+- [x] **S6 — `include` patterns bypass `DEFAULT_IGNORES` (`discovery.py`):** Ensure explicit `include` patterns take precedence over `DEFAULT_IGNORES` as specified by `include > gitignore > ignore > defaults`.
+- [x] **S7 — Symlink target `chmod` traversal in `resolve_tenant_workspace` (`enterprise/tenant.py`):** Reject symlinks or symlinked parent components in tenant workspace resolution before calling `chmod`.
+- [x] **S8 — Unescaped `</file>` delimiters in `_build_prompt_with_files` (`discovery.py`):** File contents containing literal `</file>` break the `<file path="...">...</file>` prompt framing, and paths containing `<`/`>` are unescaped. Escape `<`/`>` in paths and escape or neutralize closing `</file>` tags inside file content.
+- [x] **S9 — Raw `files_accessed` paths logged in `AuditLogger.record` (`enterprise/audit.py`):** `input_text` is hashed to prevent payload leakage, but `files_accessed` stores full filesystem paths verbatim. Hash file paths (or store basenames only) to prevent directory-structure leakage.
 
-## Completed — P1 — User-Affecting Bugs (`v1.0.0` / `v1.0.1`)
+### Bugs (`B0`–`B23`)
 - [x] **B0 — Pass `--host`, `--port`, `--models-preset`, `--models-dir`, and tier-resolved residency flags on auto-spawn (`supervisor.py`, `config.py` — shipped in `v1.0.1`):** `LlamaSupervisor._start_server()` now forwards `--host`, `--port`, `--models-preset`, `--models-dir`, and tier+residency `--models-max` / `--sleep-idle-seconds` (with `bridge.ini` overrides) to `llama-server`.
 - [x] **B1 — Parenthesize `_select_llama_release_asset` operator precedence (`installer.py`):** Explicitly parenthesize `(profile.gpu_vendor == "nvidia" and "cuda" in name) or (profile.gpu_vendor in ("amd", "intel") and "vulkan" in name)` so future scoring additions cannot silently break precedence.
 - [x] **B2 — Add AMD ROCm scoring branch (`installer.py`):** Add `rocm` / `hip` token scoring in `_select_llama_release_asset` for `profile.gpu_vendor == "amd"` alongside `vulkan` so AMD users get ROCm prebuilt assets when `llama.cpp` ships them.
@@ -113,8 +113,24 @@
 - [x] **B10 — Guard FastMCP internal tool-clearing (`bridge.py`):** Guard `getattr(srv, "local_provider", None)._components` clearing in `_register_configured_tools` with an explicit check and comment so FastMCP internal API changes fail loudly rather than silently duplicating tools.
 - [x] **B11 — Explicit image-drop notice on vision OOM fallback (`bridge.py`):** When an image request falls back to text-only `digest` on OOM, update the notice string to explicitly state `"(text-only; images dropped)"`.
 - [x] **B12 — Clear error when `cmake` and `uvx` are both missing (`installer.py`):** Raise `RuntimeError("cmake not found; install cmake or uvx, or use --mode prebuilt")` before `subprocess.run` instead of letting `["cmake"]` fail with an opaque `FileNotFoundError`.
+- [x] **B13 — 24 GB+ `--presets coder` / `--presets coder-long` download vs. `models.ini` mismatch (`presets.py`):** Align selective preset filtering with `24gb+` model family overrides.
+- [x] **B14 — Disk preflight uses stale registry `size_gb` (`model_download.py`):** Prefer HEAD `Content-Length` `size_bytes` returned by `probe_model_metadata`, falling back to `size_gb` only when HEAD size is unavailable.
+- [x] **B15 — HTTP 416 treated unconditionally as download complete (`model_download.py`):** Verify `offset == total` from `Content-Range` before finalizing `.part` files on HTTP `416`.
+- [x] **B16 — No per-chunk retry/resume inside GGUF download loop (`model_download.py`):** Retry transient socket read failures from the current `.part` byte offset with backoff.
+- [x] **B17 — Unhandled HTTP/JSON exceptions in `resolve_hf_gguf_repo` (`presets.py`):** Catch `URLError`, `HTTPError`, `JSONDecodeError`, and `TimeoutError` cleanly like sibling helpers.
+- [x] **B18 — `ensure_running()` holds `self._lock` across 30s health polling (`supervisor.py`):** Release `self._lock` after spawning the subprocess and poll `_poll_until_healthy()` outside the lock.
+- [x] **B19 — Broad `"metal"` substring in `_OOM_SIGNATURES` (`supervisor.py`):** Narrow to explicit allocation failures (e.g., `"metal: out of memory"`).
+- [x] **B20 — Unsynchronized `_MODELS_INI_STATE` and per-call disk reads (`bridge.py`):** Guard snapshot-compare-swap in `check_and_reload_models_ini` with `_TOOL_REG_LOCK` and cache by `(st_mtime_ns, st_size)`.
+- [x] **B21 — `check_readiness` does not catch `health_check` exceptions (`enterprise/probes.py`):** Wrap `health_check()` in `try/except` so supervisor or config errors return `(503, {"status": "error", "reason": ...})`.
+- [x] **B22 — Windows `msvcrt.locking` on zero-byte lock files (`enterprise/tenant.py`):** Ensure at least 1 byte exists before locking and document/handle retry semantics.
+- [x] **B23 — Fresh `bridge.ini` generation omits `llama_server_bin` and commented defaults (`installer.py`):** Always write `llama_server_bin` when a binary is resolved (including `system-bin` and `--tui`), stamp `schema_version = 1`, and include commented defaults aligned with `bridge.example.ini`.
 
-## Completed — P2 — Medium Edge Cases (`v1.0.0`)
+</details>
+
+<details>
+<summary><strong>Medium Edge Cases & Nits (<code>M1</code>–<code>M28</code>, <code>N1</code>–<code>N19</code>)</strong> — 46 completed</summary>
+
+### Medium Edge Cases (`M1`–`M28`)
 - [x] **M1 — Expand `_cleanup_harness_mcp_configs` to all 7 harnesses (`installer.py`):** Mirror `_resolve_harness_config_paths` so `cline`, `windsurf`, and `zed` are cleaned up on `--uninstall` alongside `antigravity`, `claude-code`, and `cursor`.
 - [x] **M2 — Delete empty `mcpServers` object on cleanup (`installer.py`):** Remove the parent `"mcpServers"` key from harness JSON configs when removing `"local-ai"` leaves `"mcpServers": {}` empty.
 - [x] **M3 — Consolidate duplicate image data-URI encoders (`bridge.py`):** Merge `_encode_image_data_uri` and `_encode_image_to_data_uri` into a single helper.
@@ -135,8 +151,16 @@
 - [x] **M18 — Restore `LLAMA_MCP_HOME` env state after TUI wizard (`installer.py`):** Avoid mutating `os.environ["LLAMA_MCP_HOME"]` permanently in-process after `_run_tui_wizard` exits.
 - [x] **M19 — Preserve key case in `_persist_server_bin` (`installer.py`):** Use `ConfigParser(default_section=None, interpolation=None)` with `optionxform = str` so mixed-case keys in `bridge.ini` round-trip intact.
 - [x] **M20 — Print change summary in `_run_tui_wizard` (`installer.py`):** Log what changed vs. what was preserved when re-running the TUI wizard on an existing workspace.
+- [x] **M21 — Paths containing glob metacharacters (`[`, `?`, `*`) fail literal lookup (`discovery.py`):** Check literal existence before calling `glob_mod.has_magic()` in `_expand_target_files`.
+- [x] **M22 — Byte-read vs. character-count budget mismatch in `_build_prompt_with_files` (`discovery.py`):** Align read/slice budgeting in Unicode characters so multibyte UTF-8 text cannot exceed `max_total_chars`.
+- [x] **M23 — `models.ini` mutations strip comments and blank lines (`presets.py`):** Document or preserve comments across `ConfigParser` mutations (`docs/config.md`).
+- [x] **M24 — `merge_custom_preset_ini` allows reserved section name `"DEFAULT"` (`presets.py`):** Reject `"DEFAULT"` (case-insensitive) alongside `""` and `"*"`.
+- [x] **M25 — `prune_unreferenced_models` ignores `.part`, `.gguf.tmp`, and uppercase `.GGUF` (`presets.py`):** Extend cleanup matching so crashed downloads and case-insensitive filenames are pruned cleanly.
+- [x] **M26 — Non-atomic cache write in `verify_tier_models` (`presets.py`):** Write JSON cache updates to a sibling `.tmp` file and atomically replace via `Path.replace()`.
+- [x] **M27 — `llama-mcp-install` omits `schema_version = 1` on fresh `bridge.ini` generation (`installer.py`, `bridge.example.ini`).**
+- [x] **M28 — `_stderr_tail` never populated in `LlamaSupervisor` (`supervisor.py`):** Align `README.md` / `docs/failure-classification.md` wording to `"server-log tail"` or capture `stderr` via pipe + tee to log.
 
-## Completed — P3 — Polish & Nits (`v1.0.0`)
+### Nits (`N1`–`N19`, excluding open `N18`)
 - [x] **N1:** Remove redundant `os.X_OK` check alongside `sys.platform == "win32"` in `_run_doctor` (`installer.py`).
 - [x] **N2:** Remove unused `server_url` field from `BridgeConfig` (`bridge.py`) or wire it up.
 - [x] **N3:** Remove unused `distro_family` field from `SystemProfile` (`installer.py`) or wire it up.
@@ -149,8 +173,19 @@
 - [x] **N10:** Add `[project.urls]` (`Homepage`, `Repository`, `Issues`) to `pyproject.toml`.
 - [x] **N11:** Add PyPI `classifiers` to `pyproject.toml`.
 - [x] **N12:** Remove dead `_MODEL_LOCK` and unused `import threading` in `bridge.py`.
+- [x] **N13:** Rename corrupted `.part` files to `.part.corrupt` (or keep behind a flag) on SHA-256 mismatch in `_download_spec_list` (`model_download.py`) for post-mortem diagnosis.
+- [x] **N14:** Export `audit`, `probes`, and `tenant` submodules in `src/llama_mcp_bridge/enterprise/__init__.py` so `llama_mcp_bridge.enterprise.audit` and `from llama_mcp_bridge.enterprise import *` match `__all__`.
+- [x] **N15:** Source Hugging Face `User-Agent` version dynamically from `importlib.metadata.version("llama-mcp-bridge")` instead of hardcoded `llama-mcp-bridge/0.1.0`.
+- [x] **N16:** Clarify or remove the empty `enterprise = []` optional extra in `pyproject.toml` and document that `--enterprise` is a runtime flag (`README.md`, `docs/enterprise.md`).
+- [x] **N17:** Verify `.gitignore` excludes `__pycache__/` and confirm `git ls-files | grep __pycache__` is empty.
+- [x] **N19:** Add a `--doctor --verify-models` size-drift warning when HEAD `X-Linked-Size` diverges by >20% from registry `size_gb` (`presets.py`).
 
-## Completed — Features (`v1.0.0`)
+</details>
+
+<details>
+<summary><strong>Features & Enterprise (<code>F1</code>–<code>F22</code>, <code>E1</code>–<code>E12</code>)</strong> — 34 completed</summary>
+
+### Features (`F1`–`F22`)
 - [x] **F1 — Optional streaming support:** Add opt-in streaming in `query_llama` and MCP tool handlers (`"stream": True`).
 - [x] **F2 — Hot-reload `models.ini` via `notifications/tools/list_changed`:** Emit MCP tool-list change notifications when `models.ini` updates without requiring a client restart.
 - [x] **F3 — `--verify-all` CLI flag:** Combine `--verify-models` and `--doctor` into a single deployment check.
@@ -174,7 +209,26 @@
 - [x] **F21 — `--check-update` via Git tags:** Query `git ls-remote --tags https://github.com/OakHell/llama-mcp-bridge`, parse SemVer tags, and compare against installed `pyproject.toml` version.
 - [x] **F22 — Optional per-call `timeout_s` override** on MCP tool invocations.
 
-## Completed — Chores (`v1.0.0`)
+### Enterprise Positioning (`E1`–`E12`)
+- [x] **E1:** Structured JSON logging mode (`--log-format json`).
+- [x] **E2:** Prometheus `/metrics` sidecar endpoint (`--metrics`).
+- [x] **E3:** Rotating JSONL audit log of tool invocations.
+- [x] **E4:** Config schema versioning and `--migrate-config`.
+- [x] **E5:** CycloneDX SBOM generation (`uv export`) per release tag.
+- [x] **E6:** Sigstore / cosign release artifact signing.
+- [x] **E7:** Readiness vs. liveness healthcheck probes (`systemd` `WatchdogSec` / Kubernetes).
+- [x] **E8:** Formal SemVer CLI/tool stability policy.
+- [x] **E9:** Exponential backoff and circuit breaker for transient GitHub/Hugging Face `5xx` errors.
+- [x] **E10:** Explicit resource-exhaustion handling (`EMFILE`, disk-full `ENOSPC`, thread limits).
+- [x] **E11:** Multi-user / multi-tenant shared workspace isolation.
+- [x] **E12:** Fault-injection chaos suite (network partition, disk full, port conflict, mid-download kill).
+
+</details>
+
+<details>
+<summary><strong>Chores, Testing & Docs (<code>C1</code>–<code>C21</code>, <code>T0</code>–<code>T30</code>, <code>D1</code>–<code>D59</code>)</strong> — 110 completed</summary>
+
+### Chores (`C1`–`C21`)
 - [x] **C1:** Consolidate `_encode_image_data_uri` and `_encode_image_to_data_uri` (`bridge.py`).
 - [x] **C2:** Add `src/llama_mcp_bridge/py.typed` PEP 561 marker.
 - [x] **C3:** Add `mypy` (or `pyright`) static type-checking job to `.github/workflows/`.
@@ -197,7 +251,7 @@
 - [x] **C20:** Add `ARCHITECTURE.md` (or module call-graph diagram in `README.md`).
 - [x] **C21:** Add `docs/` deep-dive guides (reasoning-budget stack, GGUF header auto-tuning, stderr failure classifier).
 
-## Completed — Testing Gaps (`v1.0.0` / `v1.0.1`)
+### Testing Gaps (`T0`–`T30`)
 - [x] **T0:** Unit tests in `tests/test_supervisor_spawn_args.py` verifying `--host`, `--port`, `--models-preset`, `--models-dir`, and tier+residency `--models-max` / `--sleep-idle-seconds` (`v1.0.1`).
 - [x] **T1:** Unit test `_select_llama_release_asset` with AMD ROCm release assets.
 - [x] **T2:** Unit test `detect_hardware` on BSD (`sys.platform = "freebsd14"`).
@@ -224,26 +278,31 @@
 - [x] **T23:** Optional end-to-end test against a real `llama-server` binary.
 - [x] **T24:** Add real FreeBSD VM CI job (`vmactions/freebsd-vm` on `ubuntu-latest` with `cache-after-prepare: true`) running full `pytest` suite and `llama-mcp-install` dry-runs.
 - [x] **T25:** Optional end-to-end `--selftest` on FreeBSD VM against pkg-installed `llama.cpp` (`system-bin` mode).
+- [x] **T26:** Add `tests/test_presets.py` with tier × preset invariant.
+- [x] **T27:** Expand `tests/test_discovery.py` (`discovery.py`).
+- [x] **T28:** Add `tests/test_model_download.py` & `tests/test_enterprise.py` covering `B14`, `B15`, `B16`, `S7`, `B22`, and `B21`.
+- [x] **T29:** Audit `service_install.py` coverage & refactor test suite structure (`conftest.py`, subsystem splits).
+- [x] **T30:** Verify `Makefile` parity with CI and add `make verify-all` (`--doctor` + `--selftest`).
 
-## Completed — Documentation Gaps (`v1.0.0`)
-- [x] **D1:** Add a 3–4 sentence **Design Stance** paragraph in `README.md` right after the intro (Ollama ease + `llama.cpp` transparency; hardware/geometry-derived tuning; agency-free specialist boundary; small composable primitives).
-- [x] **D2:** Add an explicit **Tradeoffs & Non-Goals** section in `README.md` (no streaming, reload required for new `ask_<name>` discovery in `tools/list`, HF-only curated set, AMD prebuilt Vulkan default, single `llama-server` process, CPU-only `6gb` tier latency).
-- [x] **D3:** State in `README.md` that `models.ini` is `llama-server`'s native router-mode preset file (full `llama-server` flag surface delegated verbatim).
+### Documentation Gaps (`D1`–`D59`, excluding open `D43`)
+- [x] **D1:** Add a 3–4 sentence **Design Stance** paragraph in `README.md` right after the intro.
+- [x] **D2:** Add an explicit **Tradeoffs & Non-Goals** section in `README.md`.
+- [x] **D3:** State in `README.md` that `models.ini` is `llama-server`'s native router-mode preset file.
 - [x] **D4:** Distinguish `models.ini` (`llama.cpp`'s preset contract) from `bridge.ini` (the bridge's orchestration contract) in `README.md`.
-- [x] **D5:** Document the **Reasoning Management** stack in `README.md` (`reasoning-format = deepseek`, per-role `reasoning-budget` table verified from `presets.py`, `reasoning-budget-message` + deterministic stripping in `hygiene.py`).
-- [x] **D6:** Document in `README.md` that `gguf_header.py` parses six attention layouts (MHA/GQA, per-layer GQA variance, SWA-alternating, hybrid SSM state overhead, DeepSeek MLA, and KV-shared layers).
-- [x] **D7:** State in `README.md` that specialist tools are **agency-free** (no function calling, no subprocesses, no network egress; file/image access is brokered by the bridge within `.gitignore` and context budgets).
-- [x] **D8:** State in `README.md` that OOM vs. timeout classification is **server-side** from captured `llama-server` `stderr`, not HTTP error bodies.
-- [x] **D9:** Describe `fallback_on_oom` in `README.md` as a structured degradation loop (retry text prompt on `digest` + prepend fallback notice).
-- [x] **D10:** Document the **Config-as-Contract / Tinkerability** guarantees in `README.md` (hand-edited sections preserved across re-installs and `--install-service`, reference-counted GGUF removal, `--uninstall` preserves `.ini`/`.gguf`, `--dry-run`, `--doctor`).
+- [x] **D5:** Document the **Reasoning Management** stack in `README.md` (`reasoning-format = deepseek`, per-role `reasoning-budget` table, deterministic stripping in `hygiene.py`).
+- [x] **D6:** Document in `README.md` that `gguf_header.py` parses six attention layouts.
+- [x] **D7:** State in `README.md` that specialist tools are **agency-free**.
+- [x] **D8:** State in `README.md` that OOM vs. timeout classification is **server-side** from captured `llama-server` output.
+- [x] **D9:** Describe `fallback_on_oom` in `README.md` as a structured degradation loop.
+- [x] **D10:** Document the **Config-as-Contract / Tinkerability** guarantees in `README.md`.
 - [x] **D11:** Document the 3-OS GitHub Actions CI matrix (`ubuntu-latest`, `macos-latest`, `windows-latest`) in `README.md` Development.
 - [x] **D12:** State the Python `>=3.11` requirement in `README.md`.
 - [x] **D13:** Document `--verify-models` self-healing Hugging Face search suggestions on 404 in `README.md`.
 - [x] **D14:** Mention Hugging Face `X-Linked-ETag` SHA-256 checksum verification in `README.md` Model Management.
 - [x] **D15:** Document in `README.md` that `ask_preset` and custom `ask_<name>` tools also support `json_schema` grammar constraints.
-- [x] **D16:** Add a **Model Family** column to the Specialist Tools table in `README.md` (noting cross-family diversity decorrelates role failures).
+- [x] **D16:** Add a **Model Family** column to the Specialist Tools table in `README.md`.
 - [x] **D17:** Clarify in `README.md` that client reload is only for `tools/list` discoverability, while `ask_preset` can call newly added presets immediately.
-- [x] **D18:** Expand custom model auto-tuning description in `README.md` (`resolve_hf_gguf_repo` `mmproj` selection + GGUF header geometry tuning via `--tune-mode`).
+- [x] **D18:** Expand custom model auto-tuning description in `README.md`.
 - [x] **D19:** Surface `LLAMA_MCP_HOME` as a first-class environment variable option in `README.md` Configuration.
 - [x] **D20:** Add a **Contributing** section in `README.md` linking to `CONTRIBUTING.md`.
 - [x] **D21:** Add a concise **Troubleshooting / FAQ** section in `README.md`.
@@ -256,25 +315,45 @@
 - [x] **D28:** Create `CODE_OF_CONDUCT.md`.
 - [x] **D29:** Create `.github/ISSUE_TEMPLATE/` (bug report, feature request) and `.github/PULL_REQUEST_TEMPLATE.md`.
 - [x] **D30:** Create `ARCHITECTURE.md` with module call graph and data-flow diagram.
+- [x] **D31:** Rewrite README opening pitch (`README.md`, D-01).
+- [x] **D32:** Add first-person origin story section (`README.md`, D-02).
+- [x] **D33:** Hoist Quick Start install commands to the first screen (`README.md`, D-03).
+- [x] **D34:** Add condensed "Who this is for / not for" section (`README.md`, D-04).
+- [x] **D35:** Document the pinned release-wheel / offline install path (`README.md`, `docs/install-wheel.md`, D-05).
+- [x] **D36:** Extract 25-row CLI flag table to `docs/cli.md` (`README.md`, `docs/cli.md`, D-06).
+- [x] **D37:** Extract full MCP tool tables & reasoning stack to `docs/tools.md` (`README.md`, `docs/tools.md`, D-07).
+- [x] **D38:** Extract 15-bullet "Advanced Runtime & Multi-Workspace" section to `docs/advanced.md` (`README.md`, `docs/advanced.md`, D-08).
+- [x] **D39:** Restructure Installation into four parallel paths (`README.md`, `docs/install.md`, `docs/install-agent.md`, D-09).
+- [x] **D40:** Deduplicate Enterprise warning (`README.md`, `docs/enterprise.md`, D-10).
+- [x] **D41:** Add top-of-README status badges (`README.md`, D-11).
+- [x] **D42:** Hoist Troubleshooting FAQ and link from Quick Start (`README.md`, `docs/troubleshooting.md`, D-12).
+- [x] **D44:** Footnote `24gb+` model family swap in Hardware Tiers table (`README.md`, D-14).
+- [x] **D45:** Verify & document `24gb+` `coder-long` 131K VRAM headroom (`README.md`, `presets.py`, D-15, N-18).
+- [x] **D46:** Hoist `uvx` zero-install dry-run into Quick Start (`README.md`, D-16).
+- [x] **D47:** Promote "Agency-Free Specialist Boundary" to top-level Security Model section (`README.md`, D-17, D-18).
+- [x] **D48:** Align version & stability metadata across `README.md`, `STABILITY.md`, and `pyproject.toml` (`README.md`, `pyproject.toml`, D-19, D-20).
+- [x] **D49:** Expand `ARCHITECTURE.md` and `docs/` deep dives or soften links (`ARCHITECTURE.md`, `docs/*.md`, D-21, D-22).
+- [x] **D50:** Populate or retire `ROADMAP.md` and link `TRACKER.md` + `SHIPPED.md` from `README.md` (`README.md`, `ROADMAP.md`, D-23, D-24).
+- [x] **D51:** Document CPU fallback tier (`6gb`) and RAM recommendation (`README.md`, D-25).
+- [x] **D52:** Extract Configuration reference (`LLAMA_MCP_HOME`, `bridge.ini`, `models.ini`) to `docs/config.md` (`README.md`, `docs/config.md`).
+- [x] **D53:** Extract Model Management reference (6 subsections) to `docs/models.md` (`README.md`, `docs/models.md`).
+- [x] **D54:** Extract Service Installation reference (4 bullets) to `docs/services.md` (`README.md`, `docs/services.md`).
+- [x] **D55:** Tighten prose style and reduce em-dash/abstraction density (`README.md`, D-26, D-27).
+- [x] **D56:** Clarify TUI wizard auto-launch behaviour in Quick Start (`README.md`, D-28).
+- [x] **D57:** Extract BSD installation notes to `docs/install-bsd.md` (`README.md`, `docs/install-bsd.md`, D-29).
+- [x] **D58:** Replace GitHub-only `[!WARNING]` admonition with portable Markdown blockquote (`README.md`, D-30).
+- [x] **D59:** Surface `CONTRIBUTING.md` link and `Python >= 3.11` requirement near top of `README.md` (`README.md`, D-31, D-32).
 
-## Completed — Enterprise Positioning (`v1.0.0`)
-- [x] **E1:** Structured JSON logging mode (`--log-format json`).
-- [x] **E2:** Prometheus `/metrics` sidecar endpoint (`--metrics`).
-- [x] **E3:** Rotating JSONL audit log of tool invocations.
-- [x] **E4:** Config schema versioning and `--migrate-config`.
-- [x] **E5:** CycloneDX SBOM generation (`uv export`) per release tag.
-- [x] **E6:** Sigstore / cosign release artifact signing.
-- [x] **E7:** Readiness vs. liveness healthcheck probes (`systemd` `WatchdogSec` / Kubernetes).
-- [x] **E8:** Formal SemVer CLI/tool stability policy.
-- [x] **E9:** Exponential backoff and circuit breaker for transient GitHub/Hugging Face `5xx` errors.
-- [x] **E10:** Explicit resource-exhaustion handling (`EMFILE`, disk-full `ENOSPC`, thread limits).
-- [x] **E11:** Multi-user / multi-tenant shared workspace isolation.
-- [x] **E12:** Fault-injection chaos suite (network partition, disk full, port conflict, mid-download kill).
+</details>
 
-## Retracted / Not-a-Bug Ledger (Reference Only)
+<details>
+<summary><strong>Retracted / Not-a-Bug Ledger</strong> — 6 items</summary>
+
 - **B5 (Retracted):** `_MODEL_LOCK` in `bridge.py` is never acquired in `query_llama` (dead variable tracked as `N12`); `parallel = N` is not serialized by the bridge.
 - **C22 (Retracted):** Project runs under `uv`, which already enforces `requires-python = ">=3.11"`.
 - **Windows `os.access(..., os.X_OK)` (Not a bug):** Works on Windows; redundant check tracked as `N1`.
 - **`remove_models_from_ini` path traversal (Not a bug):** `.name` strips directories; documentation tracked as `M6`.
 - **`_install_reboot_crontab` line filter (Not a bug):** Properly scoped to `# llama-mcp-bridge` (uninstall bug is tracked separately as `B6`).
 - **T-001 Orphaned 9B at `24gb+` (Corrected):** Full `--download-models` at `24gb+` still uses the 9B model for `[vision-deep]`; only selective `--presets coder` / `--presets coder-long` breaks (tracked as `B13`).
+
+</details>

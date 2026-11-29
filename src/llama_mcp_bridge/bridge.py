@@ -20,10 +20,12 @@ import threading
 import time
 from collections.abc import Sequence
 from pathlib import Path
-from typing import Any
+from typing import Annotated, Any
 
 import requests
 from fastmcp import Context, FastMCP
+from mcp.types import ToolAnnotations
+from pydantic import Field
 
 from llama_mcp_bridge.config import BridgeConfig, load_config
 from llama_mcp_bridge.discovery import (
@@ -582,7 +584,14 @@ def ask_coder(
     return clean_mcp_output(raw)
 
 
-@mcp.tool()
+_READONLY_ANNOTATIONS = ToolAnnotations(
+    read_only_hint=True,
+    idempotent_hint=True,
+    open_world_hint=False,
+)
+
+
+@mcp.tool(annotations=_READONLY_ANNOTATIONS)
 def get_bridge_status() -> str:
     """Return server health, hardware tier, and loaded/unloaded model status as JSON."""
     supervisor = LlamaSupervisor(load_config())
@@ -794,22 +803,22 @@ def ask_generalist(
     return clean_mcp_output(raw)
 
 
-@mcp.tool()
+@mcp.tool(annotations=_READONLY_ANNOTATIONS)
 def ask_preset(
-    preset: str,
-    prompt: str,
-    system_prompt: str = "You are a helpful local specialist assistant.",
-    file_paths: list[str] | None = None,
-    image_path: str | None = None,
-    image_paths: list[str] | None = None,
-    ignore: list[str] | None = None,
-    include: list[str] | None = None,
-    use_gitignore: bool = True,
-    gitignore_paths: list[str] | None = None,
-    max_tokens: int = 4096,
-    json_schema: dict[str, Any] | None = None,
-    stream: bool = False,
-    timeout_s: float | None = None,
+    preset: Annotated[str, Field(description="Target [preset] section name from models.ini.")],
+    prompt: Annotated[str, Field(description="User prompt to send to the preset.")],
+    system_prompt: Annotated[str, Field(description="System prompt framing the specialist role.")] = "You are a helpful local specialist assistant.",
+    file_paths: Annotated[list[str] | None, Field(description="Optional files, directories, or globs to attach.")] = None,
+    image_path: Annotated[str | None, Field(description="Optional single image path for vision presets.")] = None,
+    image_paths: Annotated[list[str] | None, Field(description="Optional list of image paths for vision presets.")] = None,
+    ignore: Annotated[list[str] | None, Field(description="Additional glob patterns to ignore.")] = None,
+    include: Annotated[list[str] | None, Field(description="Glob patterns overriding .gitignore and ignore.")] = None,
+    use_gitignore: Annotated[bool, Field(description="Respect .gitignore rules when expanding directories.")] = True,
+    gitignore_paths: Annotated[list[str] | None, Field(description="Extra .gitignore file paths.")] = None,
+    max_tokens: Annotated[int, Field(description="Maximum tokens to generate.")] = 4096,
+    json_schema: Annotated[dict[str, Any] | None, Field(description="Optional JSON Schema dict for structured output.")] = None,
+    stream: Annotated[bool, Field(description="Accumulate SSE stream chunks if true.")] = False,
+    timeout_s: Annotated[float | None, Field(description="Per-call HTTP timeout override in seconds.")] = None,
     ctx: Context | None = None,
 ) -> str:
     """Invoke any configured or custom [preset] section from models.ini by name."""
@@ -845,13 +854,13 @@ def ask_preset(
     return clean_mcp_output(raw)
 
 
-@mcp.tool()
+@mcp.tool(annotations=_READONLY_ANNOTATIONS)
 async def ask_batch(
-    preset: str,
-    prompts: list[str],
-    system_prompt: str = "",
-    json_schema: str = "",
-    timeout_s: float | None = None,
+    preset: Annotated[str, Field(description="Target [preset] section name from models.ini.")],
+    prompts: Annotated[list[str], Field(description="List of prompts to execute in parallel.")],
+    system_prompt: Annotated[str, Field(description="Optional shared system prompt.")] = "",
+    json_schema: Annotated[str, Field(description="Optional JSON Schema string for structured output.")] = "",
+    timeout_s: Annotated[float | None, Field(description="Per-call HTTP timeout override in seconds.")] = None,
     ctx: Context | None = None,
 ) -> str:
     """Run N prompts in parallel against a preset (bounded by its configured parallel slots)."""
@@ -963,7 +972,7 @@ def _register_configured_tools_unlocked(target_mcp: FastMCP | None = None) -> li
             continue
         if section in _BUILTIN_TOOL_MAP:
             fn = _BUILTIN_TOOL_MAP[section]
-            srv.tool()(fn)  # type: ignore[type-var]  # FastMCP tool() decorator TypeVar expects concrete callable
+            srv.tool(annotations=_READONLY_ANNOTATIONS)(fn)  # type: ignore[type-var]  # FastMCP tool() decorator TypeVar expects concrete callable
             registered.append(fn.__name__)
             continue
         safe_suffix = re.sub(r"[^a-zA-Z0-9_]", "_", section).strip("_")
