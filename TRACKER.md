@@ -40,7 +40,7 @@
 ---
 
 ## Open — P2 (Residency-Aware Model Lifecycle Control & Doctor Fixes)
-- [ ] **F27 — Residency-aware `warmup` / `load` and `unload` lifecycle controls (`bridge.py`, `supervisor.py`):**
+- [x] **F27 — Residency-aware `warmup` / `load` and `unload` lifecycle controls (`bridge.py`, `supervisor.py`):**
   - Enforce the resolved `models_max` concurrency cap (`stingy`: 1, `moderate`: 1–2, `snappy`: 2–3, or `bridge.ini` override) before calling `POST /models/load`.
   - Support optional `idle_timeout_seconds: int | None = None` to override a preset's resolved `sleep_idle_seconds` (`15s` / `120s` / `600s` or `bridge.ini` override) in-memory without mutating `bridge.ini` on disk.
   - Allow calling `warmup` on an already-warm model to extend or reset its idle lease without reloading; evict the oldest non-leased idle model first if `models_max` is reached.
@@ -57,7 +57,7 @@
 ## Open — Testing Gaps (`v1.1.0`)
 - [x] **T31 — Unit tests for MCP `ToolAnnotations` and `outputSchema` (`tests/test_tools.py`):** Verify `tools/list` emits complete parameter descriptions, `ToolAnnotations`, and `structuredContent` telemetry (`F23`).
 - [x] **T32 — Unit tests for two-tier file ranking and `overflow_strategy` (`tests/test_discovery.py`):** Cover Tier 1 BM25/symbol ranking (`F25`), `/tokenize` preflight budgeting, and `truncate` / `chunk` / `error` overflow modes (`F26`).
-- [ ] **T33 — Unit tests for residency-aware `warmup` / `unload` leases (`tests/test_lifecycle.py`):** Cover `models_max` eviction order, per-call `idle_timeout_seconds` lease overrides, warm-model lease extension without reload, and `unload` lease cancellation (`F27`).
+- [x] **T33 — Unit tests for residency-aware `warmup` / `unload` leases (`tests/test_lifecycle.py`):** Cover `models_max` eviction order, per-call `idle_timeout_seconds` lease overrides, warm-model lease extension without reload, and `unload` lease cancellation (`F27`).
 - [x] **T34 — Unit test for `_run_doctor` missing `models.ini` GGUF check (`tests/test_installer.py`):** Verify `_run_doctor` reports `WARN` (not `PASS`) for `GGUF files` when `models.ini` is missing or has zero presets (`B24`).
 
 ---

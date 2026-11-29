@@ -1105,3 +1105,95 @@ def main() -> None:
 
 if __name__ == "__main__":
     main()
+
+
+_LIFECYCLE_ANNOTATIONS = ToolAnnotations(
+    read_only_hint=False,
+    idempotent_hint=True,
+    open_world_hint=False,
+)
+_LEASE_TRACKER = None
+
+
+def _get_lease_tracker() -> Any:
+    global _LEASE_TRACKER
+    if _LEASE_TRACKER is None:
+        from llama_mcp_bridge.supervisor import ModelLeaseTracker
+
+        _LEASE_TRACKER = ModelLeaseTracker()
+    return _LEASE_TRACKER
+
+
+@mcp.tool(annotations=_LIFECYCLE_ANNOTATIONS)
+def warmup_model(
+    preset: Annotated[str, Field(description="Preset name from models.ini to warm up.")],
+    idle_timeout_seconds: Annotated[
+        int | None,
+        Field(description="Optional in-memory idle lease override in seconds for this session."),
+    ] = None,
+) -> str:
+    """Warm up a preset via POST /models/load while enforcing models_max and idle leases."""
+    from llama_mcp_bridge.hardware import detect_hardware
+    from llama_mcp_bridge.presets import resolve_residency_settings
+
+    cfg = load_config()
+    if not _is_preset_allowed(preset, cfg):
+        return json.dumps({"ok": False, "error": f"Access denied for preset '{preset}'."})
+
+    sup = LlamaSupervisor(cfg)
+    if not sup.ensure_running():
+        return json.dumps({"ok": False, "error": "llama-server failed to start."})
+
+    tier = detect_hardware().tier
+    default_idle, default_max = resolve_residency_settings(tier, cfg.residency)
+    models_max = cfg.models_max if cfg.models_max > 0 else default_max
+    idle_s = (
+        idle_timeout_seconds
+        if idle_timeout_seconds is not None
+        else (cfg.sleep_idle_seconds if cfg.sleep_idle_seconds >= 0 else default_idle)
+    )
+    status = sup.get_status()
+    loaded = set(status.get("loaded_models", []))
+    headers = {"Authorization": f"Bearer {cfg.api_key}"} if cfg.api_key else {}
+    base = f"http://{cfg.host}:{cfg.port}"
+
+    def _unload(name: str) -> bool:
+        try:
+            r = requests.post(f"{base}/models/unload", json={"model": name}, headers=headers, timeout=10)
+            return r.status_code < 400
+        except requests.RequestException:
+            return False
+
+    ok, msg = _get_lease_tracker().acquire_or_extend(
+        preset,
+        models_max=models_max,
+        idle_timeout_s=idle_s,
+        loaded_models=loaded,
+        unload_fn=_unload,
+    )
+    if not ok:
+        return json.dumps({"ok": False, "error": msg})
+    if preset not in loaded:
+        try:
+            r = requests.post(f"{base}/models/load", json={"model": preset}, headers=headers, timeout=30)
+            if r.status_code >= 400:
+                return json.dumps({"ok": False, "error": f"HTTP {r.status_code}: {r.text}"})
+        except requests.RequestException as exc:
+            return json.dumps({"ok": False, "error": str(exc)})
+    return json.dumps({"ok": True, "preset": preset, "message": msg, "idle_timeout_seconds": idle_s})
+
+
+@mcp.tool(annotations=_LIFECYCLE_ANNOTATIONS)
+def unload_model(
+    preset: Annotated[str, Field(description="Preset name from models.ini to unload.")],
+) -> str:
+    """Cancel any active lease for preset and unload it via POST /models/unload."""
+    cfg = load_config()
+    _get_lease_tracker().release(preset)
+    headers = {"Authorization": f"Bearer {cfg.api_key}"} if cfg.api_key else {}
+    base = f"http://{cfg.host}:{cfg.port}"
+    try:
+        r = requests.post(f"{base}/models/unload", json={"model": preset}, headers=headers, timeout=10)
+        return json.dumps({"ok": r.status_code < 400, "preset": preset, "status_code": r.status_code})
+    except requests.RequestException as exc:
+        return json.dumps({"ok": False, "preset": preset, "error": str(exc)})

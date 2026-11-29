@@ -7,6 +7,7 @@ import sys
 import threading
 import time
 from collections import deque
+from collections.abc import Callable
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any, Self
@@ -590,3 +591,57 @@ def classify_inference_error(
         return False, msg
 
     return False, f"Error communicating with llama-server for preset '{preset}': {exc!s}"
+
+
+class ModelLeaseTracker:
+    """Thread-safe in-memory lease tracker for models_max concurrency and idle eviction."""
+
+    def __init__(self) -> None:
+        self._lock = threading.Lock()
+        self._leases: dict[str, float] = {}
+        self._loaded_order: dict[str, float] = {}
+
+    def acquire_or_extend(
+        self,
+        preset: str,
+        *,
+        models_max: int,
+        idle_timeout_s: int,
+        loaded_models: set[str],
+        unload_fn: Callable[[str], bool],
+    ) -> tuple[bool, str]:
+        """Extend lease if warm, or evict oldest non-leased idle model before loading."""
+        now = time.monotonic()
+        with self._lock:
+            if preset in loaded_models:
+                self._leases[preset] = now + max(0, idle_timeout_s)
+                self._loaded_order[preset] = now
+                return True, f"Extended lease for warm preset '{preset}' ({idle_timeout_s}s)."
+
+            if len(loaded_models) >= max(1, models_max):
+                idle_candidates = [
+                    (self._loaded_order.get(m, 0.0), m)
+                    for m in loaded_models
+                    if self._leases.get(m, 0.0) <= now
+                ]
+                if not idle_candidates:
+                    return (
+                        False,
+                        f"Cannot load '{preset}': all {len(loaded_models)}/{models_max} slots hold active unexpired leases.",
+                    )
+                idle_candidates.sort()
+                _, victim = idle_candidates[0]
+                if not unload_fn(victim):
+                    return False, f"Failed to evict idle preset '{victim}' to free a slot."
+                self._leases.pop(victim, None)
+                self._loaded_order.pop(victim, None)
+
+            self._leases[preset] = now + max(0, idle_timeout_s)
+            self._loaded_order[preset] = now
+            return True, f"Acquired slot for '{preset}' (lease={idle_timeout_s}s)."
+
+    def release(self, preset: str) -> None:
+        """Cancel any active lease for preset."""
+        with self._lock:
+            self._leases.pop(preset, None)
+            self._loaded_order.pop(preset, None)

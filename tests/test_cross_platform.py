@@ -114,13 +114,15 @@ def test_supervisor_posix_popen(tmp_path: Path):
         assert (tmp_path / "llama-server.log").exists()
 
 
-def test_config_home_posix_default_never_mnt_ai(monkeypatch):
+def test_config_home_posix_default_never_mnt_ai(monkeypatch, tmp_path: Path):
     from llama_mcp_bridge.config import get_config_home
 
     monkeypatch.delenv("LLAMA_MCP_HOME", raising=False)
+    monkeypatch.setenv("HOME", str(tmp_path))
+    monkeypatch.setenv("XDG_CONFIG_HOME", str(tmp_path / ".config"))
     with patch("llama_mcp_bridge.config.sys.platform", "linux"):
         home = get_config_home()
-    assert home == Path.home() / ".llama-mcp-bridge"
+    assert home == tmp_path / ".llama-mcp-bridge"
     assert "/mnt/ai" not in str(home)
 
 

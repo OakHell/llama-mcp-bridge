@@ -37,3 +37,8 @@ All presets use `reasoning-format = deepseek` with a shared `reasoning-budget-me
 
 - **Two-Tier File Ranking (`F25`):** `discovery.py` ranks candidate files against the prompt using a fast pure-Python BM25 + path/symbol scorer (tie-breaking smallest-first).
 - **Token Preflight & `overflow_strategy` (`F26`):** `count_tokens_preflight` queries `POST /tokenize` (falling back to `len(text) // 4`). `ask_preset` accepts `overflow_strategy`: `"truncate"` (default), `"chunk"`, or `"error"` (fails fast with a per-file token breakdown).
+
+## Model Lifecycle Tools (`warmup_model`, `unload_model`)
+
+- `warmup_model(preset, idle_timeout_seconds=None)`: Enforces `models_max` concurrency, extends warm leases without reloading, evicts the oldest unleased idle model when full, and calls `POST /models/load` (`idle_timeout_seconds` overrides `sleep_idle_seconds` in-memory for the session).
+- `unload_model(preset)`: Cancels any active lease for `preset` and calls `POST /models/unload`.
