@@ -144,6 +144,7 @@ def _configure_client(
             print(f"No automatic config file path known for harness '{harness}'; paste the JSON above manually.")
             return
         entry = json.loads(snippet)["mcpServers"]["local-ai"]
+        top_key = "context_servers" if harness == "zed" else "mcpServers"
         for cfg_file in targets:
             if dry_run:
                 print(f"[DRY-RUN] Would merge 'local-ai' into {cfg_file}")
@@ -152,14 +153,21 @@ def _configure_client(
             if cfg_file.is_file():
                 try:
                     existing = json.loads(cfg_file.read_text(encoding="utf-8"))
-                except (json.JSONDecodeError, OSError):
-                    existing = {}
+                except json.JSONDecodeError as exc:
+                    print(
+                        f"Refusing to overwrite {cfg_file}: invalid JSON/JSONC ({exc}). "
+                        "Please merge 'local-ai' manually."
+                    )
+                    continue
+                except OSError as exc:
+                    print(f"Warning: could not read {cfg_file}: {exc}")
+                    continue
             if not isinstance(existing, dict):
                 existing = {}
-            servers = existing.get("mcpServers")
+            servers = existing.get(top_key)
             if not isinstance(servers, dict):
                 servers = {}
-                existing["mcpServers"] = servers
+                existing[top_key] = servers
             servers["local-ai"] = entry
             cfg_file.parent.mkdir(parents=True, exist_ok=True)
             cfg_file.write_text(json.dumps(existing, indent=2) + "\n", encoding="utf-8")
@@ -185,17 +193,19 @@ def _cleanup_harness_mcp_configs(dry_run: bool = False) -> list[Path]:
             continue
         if not isinstance(data, dict):
             continue
-        servers = data.get("mcpServers")
-        if not isinstance(servers, dict) or "local-ai" not in servers:
-            continue
-        if dry_run:
-            print(f"[DRY-RUN] Would remove 'local-ai' from {cfg_file}")
+        for top_key in ("mcpServers", "context_servers"):
+            servers = data.get(top_key)
+            if not isinstance(servers, dict) or "local-ai" not in servers:
+                continue
+            if dry_run:
+                print(f"[DRY-RUN] Would remove 'local-ai' from {cfg_file}")
+                updated.append(cfg_file)
+                break
+            del servers["local-ai"]
+            if not servers:
+                del data[top_key]
+            cfg_file.write_text(json.dumps(data, indent=2) + "\n", encoding="utf-8")
+            print(f"Removed 'local-ai' from {cfg_file}")
             updated.append(cfg_file)
-            continue
-        del servers["local-ai"]
-        if not servers:
-            del data["mcpServers"]
-        cfg_file.write_text(json.dumps(data, indent=2) + "\n", encoding="utf-8")
-        print(f"Removed 'local-ai' from {cfg_file}")
-        updated.append(cfg_file)
+            break
     return updated

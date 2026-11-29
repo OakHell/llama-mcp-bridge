@@ -1,6 +1,7 @@
 """Centralised workspace resolution and global registration helpers."""
 
 import os
+import re
 import sys
 from pathlib import Path
 
@@ -56,8 +57,11 @@ def register_global_workspace(workspace: Path | str, platform_name: str | None =
     """Persist a user-level workspace pointer and return the pointer file path."""
     ws = Path(os.path.expandvars(str(workspace))).expanduser().resolve()
     pointer = get_pointer_file(platform_name)
-    pointer.parent.mkdir(parents=True, exist_ok=True)
-    pointer.write_text(f"{ws}\n", encoding="utf-8")
+    try:
+        pointer.parent.mkdir(parents=True, exist_ok=True)
+        pointer.write_text(f"{ws}\n", encoding="utf-8")
+    except OSError as exc:
+        raise RuntimeError(f"Failed to write workspace pointer {pointer}: {exc}") from exc
     return pointer
 
 
@@ -83,29 +87,38 @@ def get_named_workspaces_dir(platform_name: str | None = None) -> Path:
     return get_default_workspace(platform_name) / "workspaces"
 
 
+_WORKSPACE_NAME_RE = re.compile(r"^[A-Za-z0-9._-]+$")
+
+
 def register_named_workspace(
     name: str, workspace: Path | str, platform_name: str | None = None
 ) -> Path:
     """Persist a named workspace pointer under workspaces/<name>.path."""
     clean = name.strip()
-    if not clean or "/" in clean or "\\" in clean or ".." in clean:
+    if not clean or clean in (".", "..") or not _WORKSPACE_NAME_RE.match(clean):
         raise ValueError(f"Invalid workspace name: {name!r}")
     ws = Path(os.path.expandvars(str(workspace))).expanduser().resolve()
     ptr = get_named_workspaces_dir(platform_name) / f"{clean}.path"
-    ptr.parent.mkdir(parents=True, exist_ok=True)
-    ptr.write_text(f"{ws}\n", encoding="utf-8")
+    try:
+        ptr.parent.mkdir(parents=True, exist_ok=True)
+        ptr.write_text(f"{ws}\n", encoding="utf-8")
+    except OSError as exc:
+        raise RuntimeError(f"Failed to write named workspace pointer {ptr}: {exc}") from exc
     return ptr
 
 
 def read_named_workspace(name: str, platform_name: str | None = None) -> Path | None:
     """Read a named workspace pointer if it exists and is non-empty."""
     clean = name.strip()
-    if not clean:
+    if not clean or clean in (".", "..") or not _WORKSPACE_NAME_RE.match(clean):
         return None
     ptr = get_named_workspaces_dir(platform_name) / f"{clean}.path"
     if not ptr.is_file():
         return None
-    raw = ptr.read_text(encoding="utf-8").strip()
+    try:
+        raw = ptr.read_text(encoding="utf-8").strip()
+    except OSError:
+        return None
     return Path(os.path.expandvars(raw)).expanduser() if raw else None
 
 
@@ -116,7 +129,10 @@ def list_named_workspaces(platform_name: str | None = None) -> dict[str, Path]:
         return {}
     result: dict[str, Path] = {}
     for ptr in sorted(ws_dir.glob("*.path")):
-        raw = ptr.read_text(encoding="utf-8").strip()
+        try:
+            raw = ptr.read_text(encoding="utf-8").strip()
+        except OSError:
+            continue
         if raw:
             result[ptr.stem] = Path(os.path.expandvars(raw)).expanduser()
     return result

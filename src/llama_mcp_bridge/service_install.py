@@ -132,7 +132,7 @@ def _check_hardware_prerequisites(profile: SystemProfile, mode: str) -> list[str
         print(
             "NOTICE: No supported GPU detected; using lightweight 'cpu' (6gb) presets in system RAM. "
             ">= 16 GB system RAM is recommended. Vision and long-context tools will be slower than "
-            "ask_digest and ask_coder_fast."
+            "ask_preset and ask_coder_fast."
         )
 
     if mode in ("source-hermetic", "source-system") and not shutil.which("cmake"):
@@ -281,6 +281,7 @@ def _auto_install_llama_server(
             "debian": "sudo apt install llama.cpp  # or build from source",
             "ubuntu": "sudo apt install llama.cpp  # or build from source",
             "fedora": "sudo dnf install llama.cpp",
+            "rhel": "sudo dnf install llama.cpp",
             "arch": "sudo pacman -S llama.cpp",
         }
         pkg_hints = {
@@ -375,10 +376,7 @@ def _auto_install_llama_server(
             build_env = {k: v for k, v in os.environ.items() if k not in scrub}
             if profile.os_name == "windows" and not (shutil.which("cl") or shutil.which("g++") or shutil.which("clang")):
                 print("Warning: No C/C++ compiler (cl.exe/g++/clang) detected on PATH; source-hermetic build may fail.")
-            if not shutil.which("ninja") and shutil.which("uvx"):
-                cmake_flags_extra = ["-DCMAKE_MAKE_PROGRAM=ninja"]
-            else:
-                cmake_flags_extra = []
+            cmake_flags_extra: list[str] = []
         else:
             cmake_flags_extra = []
         cmake_flags = [
