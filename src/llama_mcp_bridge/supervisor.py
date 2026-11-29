@@ -27,6 +27,7 @@ __all__ = [
     "DEFAULT_TIMEOUT_SECONDS",
     "LlamaServerConfig",
     "LlamaSupervisor",
+    "ModelLeaseTracker",
     "ServerHealthStatus",
     "classify_inference_error",
     "create_supervisor",
@@ -97,7 +98,13 @@ class LlamaSupervisor:
         self._atexit_registered = False
         self._stderr_tail: deque[str] = deque(maxlen=40)
         self._stderr_thread: threading.Thread | None = None
-        self._log_path: Path | None = None
+        server_log = getattr(self.config, "server_log", "")
+        if server_log:
+            self._log_path: Path | None = Path(server_log)
+        else:
+            workspace = getattr(self.config, "workspace", "")
+            self._log_path = Path(workspace) / "llama-server.log" if workspace else None
+        self._hardware_profile: Any = None
 
     def _get_server_url(self) -> str:
         """Construct the server URL from configuration."""
@@ -202,24 +209,6 @@ class LlamaSupervisor:
             self._health_status.error_message = error_msg
             return False
 
-    def _start_stderr_reader(self) -> None:
-        """Start a daemon thread draining process stderr into a bounded deque."""
-        proc = self._process
-        if proc is None or proc.stderr is None:
-            return
-        stderr = proc.stderr
-
-        def _drain() -> None:
-            try:
-                for line in stderr:
-                    text = line.decode("utf-8", errors="replace") if isinstance(line, bytes) else str(line)
-                    self._stderr_tail.append(text.rstrip())
-            except (OSError, ValueError):
-                pass
-
-        self._stderr_thread = threading.Thread(target=_drain, daemon=True)
-        self._stderr_thread.start()
-
     def get_stderr_tail(self) -> str:
         """Return recent stderr lines from the managed llama-server subprocess."""
         if self._stderr_tail:
@@ -271,19 +260,37 @@ class LlamaSupervisor:
         retries = 0
         max_retries = int(getattr(self.config, "max_retries", DEFAULT_MAX_RETRIES))
         poll_interval = float(getattr(self.config, "poll_interval_seconds", DEFAULT_POLL_INTERVAL_SECONDS))
-        while retries < max_retries:
-            time.sleep(poll_interval)
-            if self._check_health():
-                self._health_status.is_healthy = True
-                self._health_status.last_check_time = time.time()
-                self._health_status.error_message = ""
-                return True
-            retries += 1
-
-        self._health_status.is_healthy = False
-        self._health_status.error_message = (
-            f"Server failed to become healthy after {max_retries} attempts"
+        timeout_s = float(
+            getattr(self.config, "health_timeout_s", None)
+            or getattr(self.config, "startup_timeout_seconds", 0.0)
+            or (max_retries * poll_interval)
         )
+        deadline = time.monotonic() + max(0.0, timeout_s)
+
+        while True:
+            if self._check_health():
+                with self._lock:
+                    self._health_status.is_healthy = True
+                    self._health_status.last_check_time = time.time()
+                    self._health_status.error_message = ""
+                return True
+
+            if self._process is not None and not self._is_process_running():
+                with self._lock:
+                    self._health_status.is_healthy = False
+                    self._health_status.error_message = "Server process exited before becoming healthy"
+                return False
+
+            retries += 1
+            if retries >= max_retries or time.monotonic() >= deadline:
+                break
+            time.sleep(poll_interval)
+
+        with self._lock:
+            self._health_status.is_healthy = False
+            self._health_status.error_message = (
+                f"Server failed to become healthy after {max_retries} attempts"
+            )
         return False
 
     def _ensure_process_exists(self) -> bool:
@@ -303,7 +310,15 @@ class LlamaSupervisor:
             True if server is healthy and ready, False otherwise.
         """
         with self._lock:
-            if self._health_status.is_healthy:
+            if self._health_status.is_healthy and (
+                self._process is None or self._is_process_running()
+            ):
+                return True
+
+            if self._check_health():
+                self._health_status.is_healthy = True
+                self._health_status.last_check_time = time.time()
+                self._health_status.error_message = ""
                 return True
 
             if not self.config.auto_spawn:
@@ -326,7 +341,7 @@ class LlamaSupervisor:
         if raw_ini:
             ini_path = Path(raw_ini)
             if ini_path.is_file():
-                cp = configparser.ConfigParser()
+                cp = configparser.ConfigParser(interpolation=None)
                 try:
                     cp.read(ini_path, encoding="utf-8")
                     return [sec for sec in cp.sections() if sec != "*"]
@@ -338,7 +353,9 @@ class LlamaSupervisor:
         """Return server health, hardware tier, and loaded/unloaded model status."""
         from llama_mcp_bridge.hardware import detect_hardware
 
-        profile = detect_hardware()
+        if self._hardware_profile is None:
+            self._hardware_profile = detect_hardware()
+        profile = self._hardware_profile
         healthy = self._check_health()
         configured = self._configured_presets()
         models: dict[str, str] = {}
@@ -367,6 +384,7 @@ class LlamaSupervisor:
             "vram_gb": profile.vram_gb,
             "gpu_vendor": profile.gpu_vendor,
             "configured_presets": configured,
+            "loaded_models": [k for k, v in models.items() if v == "loaded"],
             "models": filtered_models,
         }
 
@@ -543,16 +561,6 @@ def create_supervisor(
     return LlamaSupervisor(config)
 
 
-# Ensure cleanup on module exit
-def _module_cleanup() -> None:
-    """Cleanup function for module-level supervisor."""
-    # Cleanup handled by instance methods
-
-
-# Register module-level cleanup (optional, can be overridden)
-# atexit.register(_module_cleanup)
-
-
 _OOM_SIGNATURES = (
     "out of memory",
     "failed to allocate",
@@ -578,7 +586,7 @@ def classify_inference_error(
         msg = (
             f"Error: Preset '{preset}' ran out of memory on tier '{profile.tier}' "
             f"(residency='{residency}'). Recovery: set residency = stingy in bridge.ini, "
-            f"close GPU-heavy applications, or use ask_digest."
+            f"close GPU-heavy applications, or use ask_preset with preset='digest'."
         )
         return True, msg
 
@@ -610,15 +618,22 @@ class ModelLeaseTracker:
         loaded_models: set[str],
         unload_fn: Callable[[str], bool],
     ) -> tuple[bool, str]:
-        """Extend lease if warm, or evict oldest non-leased idle model before loading."""
-        now = time.monotonic()
-        with self._lock:
-            if preset in loaded_models:
-                self._leases[preset] = now + max(0, idle_timeout_s)
-                self._loaded_order[preset] = now
-                return True, f"Extended lease for warm preset '{preset}' ({idle_timeout_s}s)."
+        """Extend lease if warm, or evict oldest non-leased idle models before loading."""
+        cap = max(1, models_max)
+        while True:
+            now = time.monotonic()
+            victim: str | None = None
+            with self._lock:
+                if preset in loaded_models:
+                    self._leases[preset] = now + max(0, idle_timeout_s)
+                    self._loaded_order[preset] = now
+                    return True, f"Extended lease for warm preset '{preset}' ({idle_timeout_s}s)."
 
-            if len(loaded_models) >= max(1, models_max):
+                if len(loaded_models) < cap:
+                    self._leases[preset] = now + max(0, idle_timeout_s)
+                    self._loaded_order[preset] = now
+                    return True, f"Acquired slot for '{preset}' (lease={idle_timeout_s}s)."
+
                 idle_candidates = [
                     (self._loaded_order.get(m, 0.0), m)
                     for m in loaded_models
@@ -631,14 +646,14 @@ class ModelLeaseTracker:
                     )
                 idle_candidates.sort()
                 _, victim = idle_candidates[0]
-                if not unload_fn(victim):
-                    return False, f"Failed to evict idle preset '{victim}' to free a slot."
+
+            if not unload_fn(victim):
+                return False, f"Failed to evict idle preset '{victim}' to free a slot."
+
+            with self._lock:
                 self._leases.pop(victim, None)
                 self._loaded_order.pop(victim, None)
-
-            self._leases[preset] = now + max(0, idle_timeout_s)
-            self._loaded_order[preset] = now
-            return True, f"Acquired slot for '{preset}' (lease={idle_timeout_s}s)."
+                loaded_models.discard(victim)
 
     def release(self, preset: str) -> None:
         """Cancel any active lease for preset."""
