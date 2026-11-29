@@ -117,8 +117,8 @@ def _is_gitignored(
 
 def _matches_any_pattern(rel_path: str, patterns: set[str]) -> bool:
     """Checks if a relative file path, filename, or any relative path segment matches a pattern set."""
-    rel_obj = Path(rel_path)
-    rel_posix = rel_obj.as_posix()
+    rel_posix = rel_path.replace("\\", "/")
+    rel_obj = Path(rel_posix)
     name = rel_obj.name
     parts = rel_obj.parts
     for pat in patterns:
