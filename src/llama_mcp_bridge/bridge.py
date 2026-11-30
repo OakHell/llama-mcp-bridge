@@ -1141,7 +1141,9 @@ def main() -> None:
         metavar="PRESETS",
         help="Comma-separated presets to preload asynchronously on startup.",
     )
-    args, _ = parser.parse_known_args()
+    parser.add_argument("--stop", action="store_true", help="Stop the managed llama-server instance and exit.")
+    parser.add_argument("--status", action="store_true", help="Print current llama-server status and exit.")
+    args = parser.parse_args()
     if args.enterprise:
         os.environ["LLAMA_MCP_ENTERPRISE"] = "1"
     if args.tenant:
@@ -1156,6 +1158,19 @@ def main() -> None:
     ):
         parser.error("Enterprise flags (--audit-log, --watchdog, --shared-models-dir, --tenant) require --enterprise or enterprise_mode = true.")
     configure_logging(args.log_level, args.log_format or cfg.log_format)
+    if args.stop:
+        sup = LlamaSupervisor(cfg)
+        sup.stop()
+        print(f"Stopped managed llama-server ({cfg.host}:{cfg.port}).")
+        return
+    if args.status:
+        st = LlamaSupervisor(cfg).get_status()
+        state = "ONLINE" if st.get("healthy") else ("STANDBY" if cfg.auto_spawn else "OFFLINE")
+        print(
+            f"State: {state} | Server: {cfg.host}:{cfg.port} | "
+            f"Residency: {st.get('residency', cfg.residency)} | Tier: {st.get('tier', 'unknown')}"
+        )
+        return
     _register_configured_tools()
     metrics_port = args.metrics_port or cfg.metrics_port or (9090 if args.metrics else 0)
     if metrics_port > 0:

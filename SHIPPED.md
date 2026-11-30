@@ -82,6 +82,10 @@ Locked in the [STABILITY.md](STABILITY.md) `1.x` contract across all 5 CLI entry
 - **PyPI & MCP Registry:** Consolidated PyPI Trusted Publishing into [`.github/workflows/release.yml`](.github/workflows/release.yml) alongside [`server.json`](server.json) for the Official MCP Registry.
 - **Docs:** Clarified across [`README.md`](README.md) and [`docs/models.md`](docs/models.md) that the curated starter pack uses **7 GGUF models acting as 9 specialist presets**.
 
+### `v1.1.1` — Shared Tier Migration & Server Lifecycle Flags
+- **Layout Migration:** `migrate_models_layout()` now checks `ONLINE` first and migrates shared flat weights into canonical `models/<slug>/` directories with relative symlinks (hardlink/copy fallback on Windows).
+- **CLI Lifecycle:** Added `llama-mcp-bridge --stop` and `--status` with strict `parse_args()`.
+
 ### `v1.1.0` — Transparency, `mmproj` Subfolders & Multimodal Metadata
 - **Transparency & Controls (`F28`):** Added `system_prompt` and `show_thinking` in `models.ini` and `ask_preset` / `ask_batch` (`json_schema` forces `show_thinking = False`), direct `models.ini` pass-through with `WARNING` -> `INFO` log reclassification, and `preset_metadata` in `get_bridge_status()`.
 - **Subfolder Layout & Migration (`F29`, `F30`, `B26`):** Isolated new downloads/Ollama imports into `models/<slug>/`, added recursive `prune_unreferenced_models()`, added `llama-mcp-models migrate-layout [--dry-run]`, and added case-folded `mmproj` collision warnings in `_run_doctor()`.

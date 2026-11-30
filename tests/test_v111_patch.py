@@ -1,0 +1,110 @@
+"""Regression tests for v1.1.1 patch: shared _shared/ layout migration and bridge CLI flags."""
+
+from __future__ import annotations
+
+import configparser
+from pathlib import Path
+from unittest.mock import patch
+
+import pytest
+
+from llama_mcp_bridge import bridge, models_cli, presets
+from llama_mcp_bridge.supervisor import LlamaSupervisor
+
+
+def test_v111_migrate_layout_moves_shared_to_underscore_shared_and_refuses_online_first(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    models_dir = tmp_path / "models"
+    models_dir.mkdir()
+    shared_gguf = models_dir / "shared.gguf"
+    shared_gguf.write_bytes(b"GGUF")
+    solo_gguf = models_dir / "digest.gguf"
+    solo_gguf.write_bytes(b"GGUF")
+    ini = tmp_path / "models.ini"
+    ini.write_text(
+        f"[coder]\nmodel = {shared_gguf}\n\n[coder-long]\nmodel = {shared_gguf}\n\n[digest]\nmodel = {solo_gguf}\n",
+        encoding="utf-8",
+    )
+    (tmp_path / "bridge.ini").write_text(
+        f"[bridge]\nworkspace = {tmp_path}\nmodels_dir = {models_dir}\nmodels_ini = {ini}\n",
+        encoding="utf-8",
+    )
+    monkeypatch.setenv("LLAMA_MCP_HOME", str(tmp_path))
+
+    with (
+        patch.object(LlamaSupervisor, "_check_health", return_value=True),
+        patch("sys.argv", ["llama-mcp-models", "migrate-layout", "--dry-run"]),
+        pytest.raises(SystemExit) as exc_info,
+    ):
+        models_cli.main()
+    assert exc_info.value.code == 1
+    assert "ONLINE" in capsys.readouterr().out
+
+    moves = presets.migrate_models_layout(ini, models_dir, dry_run=False)
+    assert len(moves) == 3
+    assert (models_dir / "coder" / "shared.gguf").is_file()
+    assert (models_dir / "coder-long" / "shared.gguf").is_symlink()
+    assert (models_dir / "digest" / "digest.gguf").is_file()
+    cp = configparser.ConfigParser(interpolation=None)
+    cp.read(ini, encoding="utf-8")
+    assert cp.get("coder", "model") == str(models_dir / "coder" / "shared.gguf")
+    assert cp.get("coder-long", "model") == str(models_dir / "coder-long" / "shared.gguf")
+    assert cp.get("digest", "model") == str(models_dir / "digest" / "digest.gguf")
+
+
+def test_v111_migrate_layout_symlink_oserror_falls_back_to_hardlink(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    models_dir = tmp_path / "models"
+    models_dir.mkdir()
+    shared_gguf = models_dir / "shared.gguf"
+    shared_gguf.write_bytes(b"GGUF")
+    ini = tmp_path / "models.ini"
+    ini.write_text(f"[p1]\nmodel = {shared_gguf}\n\n[p2]\nmodel = {shared_gguf}\n", encoding="utf-8")
+
+    def _fail_symlink(*_a: object, **_kw: object) -> None:
+        raise OSError("SeCreateSymbolicLinkPrivilege required")
+
+    monkeypatch.setattr(presets.os, "symlink", _fail_symlink)
+    moves = presets.migrate_models_layout(ini, models_dir, dry_run=False)
+    assert len(moves) == 2
+    p1_file = models_dir / "p1" / "shared.gguf"
+    p2_file = models_dir / "p2" / "shared.gguf"
+    assert p1_file.is_file()
+    assert p2_file.is_file()
+    assert not p2_file.is_symlink()
+    assert p1_file.stat().st_ino == p2_file.stat().st_ino
+
+
+def test_v111_bridge_cli_rejects_unknown_flag_and_supports_stop_and_status(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    (tmp_path / "bridge.ini").write_text(f"[bridge]\nworkspace = {tmp_path}\n", encoding="utf-8")
+    monkeypatch.setenv("LLAMA_MCP_HOME", str(tmp_path))
+
+    with (
+        patch("sys.argv", ["llama-mcp-bridge", "--unknown-flag"]),
+        pytest.raises(SystemExit) as exc_info,
+    ):
+        bridge.main()
+    assert exc_info.value.code == 2
+
+    with (
+        patch("sys.argv", ["llama-mcp-bridge", "--stop"]),
+        patch.object(LlamaSupervisor, "stop") as mock_stop,
+    ):
+        bridge.main()
+    mock_stop.assert_called_once()
+    assert "Stopped managed llama-server" in capsys.readouterr().out
+
+    with (
+        patch("sys.argv", ["llama-mcp-bridge", "--status"]),
+        patch.object(
+            LlamaSupervisor,
+            "get_status",
+            return_value={"healthy": False, "residency": "moderate", "tier": "8gb"},
+        ),
+    ):
+        bridge.main()
+    assert "State: STANDBY" in capsys.readouterr().out

@@ -1,5 +1,10 @@
 # Changelog
 
+## [1.1.1] - 2026-11-30
+
+- **Fixed:** `migrate_models_layout()` now checks `ONLINE` status first (even with `--dry-run`) and migrates shared flat GGUF/`mmproj` files into canonical per-preset `models/<slug>/` directories with relative symlinks (falling back to hardlink/copy on Windows) in sibling `models/<peer-slug>/` directories.
+- **Added:** `llama-mcp-bridge --stop` and `--status` lifecycle flags with strict `argparse` validation (`parse_args()`).
+
 ## [1.1.0] - 2026-11-30
 
 - **Added (`F28`):** Configurable `system_prompt`, `show_thinking`, `modalities_in`, and `modalities_out` in `models.ini` (`[*]` and `[preset]`) with per-call overrides on `ask_preset` / `ask_batch` (`json_schema` forces `show_thinking = False`), `preset_metadata` in `get_bridge_status()`, direct `models.ini` pass-through, and targeted `WARNING` -> `INFO` log reclassification for bridge-owned keys.

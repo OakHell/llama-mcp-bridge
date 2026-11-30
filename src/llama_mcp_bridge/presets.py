@@ -3,6 +3,8 @@
 import concurrent.futures
 import configparser
 import json
+import os
+import shutil
 import time
 import urllib.error
 import urllib.parse
@@ -973,15 +975,11 @@ def migrate_models_layout(
                 if p.parent.resolve() == models_dir.resolve() and p.is_file():
                     usage.setdefault(p.resolve(), []).append(sec)
 
-    shared = {p: secs for p, secs in usage.items() if len(secs) > 1}
-    if shared:
-        details = ", ".join(f"{p.name} ({', '.join(secs)})" for p, secs in shared.items())
-        raise RuntimeError(
-            f"Cannot safely migrate shared flat model/mmproj files across presets: {details}"
-        )
-
     moves: list[tuple[Path, Path]] = []
     completed: list[tuple[Path, Path]] = []
+    created_links: list[Path] = []
+    seen_targets: set[str] = set()
+    canonical_map: dict[Path, Path] = {}
     try:
         for sec in cp.sections():
             if sec == "*":
@@ -994,18 +992,43 @@ def migrate_models_layout(
                 src = Path(raw_val).expanduser()
                 if not src.is_absolute():
                     src = models_dir / src
-                if src.parent.resolve() != models_dir.resolve() or not src.is_file():
+                if src.parent.resolve() != models_dir.resolve():
                     continue
+                resolved_src = src.resolve()
                 dest = models_dir / slug / src.name
-                if dest.exists():
-                    raise RuntimeError(f"Destination already exists: {dest}")
+                dest_key = dest.as_posix().lower()
+                if dest_key in seen_targets or dest.exists():
+                    raise RuntimeError(f"Destination collision or already exists: {dest}")
+                seen_targets.add(dest_key)
+
+                if resolved_src in canonical_map:
+                    canon_dest = canonical_map[resolved_src]
+                    moves.append((canon_dest, dest))
+                    if not dry_run:
+                        dest.parent.mkdir(parents=True, exist_ok=True)
+                        try:
+                            os.symlink(os.path.relpath(canon_dest, dest.parent), dest)
+                        except OSError:
+                            try:
+                                os.link(canon_dest, dest)
+                            except OSError:
+                                shutil.copy2(canon_dest, dest)
+                        created_links.append(dest)
+                        cp.set(sec, key, str(dest))
+                    continue
+
+                if not src.is_file():
+                    continue
                 moves.append((src, dest))
                 if not dry_run:
                     dest.parent.mkdir(parents=True, exist_ok=True)
                     src.replace(dest)
                     completed.append((src, dest))
+                    canonical_map[resolved_src] = dest
                     cp.set(sec, key, str(dest))
     except Exception:
+        for lnk in reversed(created_links):
+            lnk.unlink(missing_ok=True)
         for src, dest in reversed(completed):
             if dest.exists() and not src.exists():
                 dest.replace(src)

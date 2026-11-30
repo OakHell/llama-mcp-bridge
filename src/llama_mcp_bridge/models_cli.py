@@ -360,7 +360,7 @@ def main() -> None:
         from llama_mcp_bridge.presets import migrate_models_layout
         from llama_mcp_bridge.supervisor import LlamaSupervisor
 
-        if not args.dry_run and LlamaSupervisor(cfg)._check_health():
+        if LlamaSupervisor(cfg)._check_health():
             print("Error: llama-server is currently ONLINE. Stop llama-server before running migrate-layout.")
             sys.exit(1)
         try:

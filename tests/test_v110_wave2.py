@@ -80,11 +80,15 @@ def test_f30_migrate_layout_dry_run_and_online_refusal(
     assert exc_info.value.code == 1
     assert "ONLINE" in capsys.readouterr().out
 
-    # Shared flat file across two presets must be refused
+    # Shared flat file across two presets migrates into canonical p1/ + relative symlink in p2/
+    shared_gguf = models_dir / "shared.gguf"
+    shared_gguf.write_bytes(b"GGUF")
     shared_ini = tmp_path / "shared.ini"
-    shared_ini.write_text(f"[p1]\nmodel = {flat_gguf}\n\n[p2]\nmodel = {flat_gguf}\n", encoding="utf-8")
-    with pytest.raises(RuntimeError, match="shared"):
-        presets.migrate_models_layout(shared_ini, models_dir, dry_run=False)
+    shared_ini.write_text(f"[p1]\nmodel = {shared_gguf}\n\n[p2]\nmodel = {shared_gguf}\n", encoding="utf-8")
+    shared_moves = presets.migrate_models_layout(shared_ini, models_dir, dry_run=False)
+    assert len(shared_moves) == 2
+    assert (models_dir / "p1" / "shared.gguf").is_file()
+    assert (models_dir / "p2" / "shared.gguf").is_symlink()
 
     moves = presets.migrate_models_layout(ini, models_dir, dry_run=False)
     assert len(moves) == 1
