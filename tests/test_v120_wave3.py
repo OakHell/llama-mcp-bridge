@@ -187,7 +187,7 @@ def test_prune_unreferenced_removes_orphan_preset_symlink_sharing_filename(tmp_p
 def test_rewrite_models_ini_dir_preserves_external_paths(tmp_path: Path) -> None:
     old_dir = tmp_path / "old_models"
     new_dir = tmp_path / "new_models"
-    ext_path = Path("/mnt/shared/ai/models/ext.gguf")
+    ext_path = tmp_path / "external_shared" / "ext.gguf"
     ini_path = tmp_path / "models.ini"
 
     cp = configparser.ConfigParser(interpolation=None)
