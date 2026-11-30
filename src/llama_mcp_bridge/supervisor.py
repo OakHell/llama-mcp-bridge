@@ -1,6 +1,7 @@
 import atexit
 import configparser
 import os
+import re
 import signal
 import subprocess
 import sys
@@ -31,6 +32,7 @@ __all__ = [
     "ServerHealthStatus",
     "classify_inference_error",
     "create_supervisor",
+    "reclassify_bridge_key_log_line",
 ]
 
 # British/South African English spelling conventions applied throughout
@@ -375,7 +377,14 @@ class LlamaSupervisor:
                             models[mid] = status_obj.get("value", "loaded") if isinstance(status_obj, dict) else "loaded"
             except (requests.exceptions.RequestException, ValueError, KeyError):
                 pass
+        from llama_mcp_bridge.presets import resolve_preset_metadata
+
         filtered_models = {name: models.get(name, "idle") for name in configured} if models or configured else models
+        raw_ini = getattr(self.config, "models_ini", "")
+        preset_metadata = {
+            name: resolve_preset_metadata(raw_ini, name)
+            for name in configured
+        }
         return {
             "healthy": healthy,
             "server_url": self._get_server_url(),
@@ -386,6 +395,7 @@ class LlamaSupervisor:
             "configured_presets": configured,
             "loaded_models": [k for k, v in models.items() if v == "loaded"],
             "models": filtered_models,
+            "preset_metadata": preset_metadata,
         }
 
     def is_healthy(self) -> bool:
@@ -559,6 +569,28 @@ def create_supervisor(
         max_retries=max_retries,
     )
     return LlamaSupervisor(config)
+
+
+_BRIDGE_OWNED_INI_KEYS = (
+    "system_prompt",
+    "show_thinking",
+    "modalities_in",
+    "modalities_out",
+)
+
+
+def reclassify_bridge_key_log_line(line: str) -> str:
+    """Downgrade llama-server unrecognized-key warnings for bridge-owned INI keys to INFO."""
+    low = line.lower()
+    if (
+        "warning" in low
+        and any(k in low for k in _BRIDGE_OWNED_INI_KEYS)
+        and any(tok in low for tok in ("unrecognized", "unknown", "invalid"))
+    ):
+        updated = re.sub(r"\bWARNING\b", "INFO", line)
+        updated = re.sub(r"\bwarning\b", "info", updated)
+        return updated
+    return line
 
 
 _OOM_SIGNATURES = (

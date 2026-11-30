@@ -27,6 +27,7 @@ __all__ = [
     "rank_presets_by_heuristics",
     "remove_models_from_ini",
     "resolve_hf_gguf_repo",
+    "resolve_preset_metadata",
     "resolve_residency_settings",
     "search_hf_gguf_models",
     "verify_model_url",
@@ -843,3 +844,74 @@ def rank_presets_by_heuristics(
         return (-score, name)
 
     return sorted(candidates, key=_score)
+
+
+_BUILTIN_SYSTEM_PROMPTS: dict[str, str] = {
+    "digest": "You are a concise, accurate extraction and summarisation assistant.",
+    "coder-fast": "You are a fast, precise coding assistant.",
+    "coder": "You are an expert software engineering assistant.",
+    "coder-long": "You are an expert software engineering assistant for multi-file analysis.",
+    "vision": "You are a precise visual inspection and OCR assistant.",
+    "vision-deep": "You are an expert visual reasoning assistant.",
+    "reasoner": "You are a rigorous mathematical and logical reasoning assistant.",
+    "analyst": "You are a thorough technical auditing and edge-case analysis assistant.",
+    "generalist": "You are a helpful local assistant.",
+}
+
+
+def _parse_bool_flag(raw: str | None) -> bool | None:
+    if raw is None:
+        return None
+    val = raw.strip().lower()
+    if val in ("1", "true", "yes", "on"):
+        return True
+    if val in ("0", "false", "no", "off"):
+        return False
+    return None
+
+
+def resolve_preset_metadata(
+    models_ini: Path | str | None,
+    preset: str,
+    *,
+    system_prompt: str | None = None,
+    show_thinking: bool | None = None,
+) -> dict[str, Any]:
+    """Resolve system_prompt, show_thinking, modalities_in, and modalities_out for a preset."""
+    cp = configparser.ConfigParser(interpolation=None)
+    if models_ini:
+        ini_path = Path(models_ini)
+        if ini_path.is_file():
+            try:
+                cp.read(ini_path, encoding="utf-8")
+            except configparser.Error:
+                pass
+
+    def _get_opt(key: str) -> str | None:
+        if cp.has_section(preset) and cp.has_option(preset, key):
+            return cp.get(preset, key).strip()
+        if cp.has_section("*") and cp.has_option("*", key):
+            return cp.get("*", key).strip()
+        return None
+
+    resolved_prompt = (
+        system_prompt
+        if system_prompt is not None
+        else (_get_opt("system_prompt") or _BUILTIN_SYSTEM_PROMPTS.get(preset, "You are a helpful local assistant."))
+    )
+    resolved_thinking = (
+        show_thinking
+        if show_thinking is not None
+        else (_parse_bool_flag(_get_opt("show_thinking")) or False)
+    )
+    raw_in = _get_opt("modalities_in")
+    raw_out = _get_opt("modalities_out")
+    modalities_in = [m.strip() for m in raw_in.split(",") if m.strip()] if raw_in else ["text"]
+    modalities_out = [m.strip() for m in raw_out.split(",") if m.strip()] if raw_out else ["text"]
+
+    return {
+        "system_prompt": resolved_prompt,
+        "show_thinking": bool(resolved_thinking),
+        "modalities_in": modalities_in,
+        "modalities_out": modalities_out,
+    }
