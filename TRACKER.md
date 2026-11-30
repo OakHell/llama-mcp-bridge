@@ -1,6 +1,6 @@
 # Issue & Feature Tracker — `llama-mcp-bridge`
 
-> **Release Ledger:** Items shipped in `v1.0.0`–`v1.0.4.post1` are summarized in [`SHIPPED.md`](SHIPPED.md) and archived by tracker code in the collapsible sections at the bottom of this file. Open `[ ]` items below represent the active `v1.1.0` code, CI, test, and documentation backlog.
+> **Release Ledger:** Items shipped in `v1.0.0`–`v1.0.8` are summarized in [`SHIPPED.md`](SHIPPED.md) and archived by tracker code in the collapsible sections at the bottom of this file. Open `[ ]` items below represent the active `v1.0.9`, `v1.1.0`, and `v1.2.0` code, CI, test, and documentation backlog.
 
 ---
 
@@ -10,7 +10,60 @@
 
 ---
 
-## Open — P0 (Branching, Release Automation, Docs & MCP Protocol Quality)
+## Target: `v1.0.9`
+- [ ] **C24 — PyPI Trusted Publishing OIDC attestations (`.github/workflows/release.yml`):** Switch PyPI publishing to `pypa/gh-action-pypi-publish@release/v1` with `permissions: id-token: write` and `environment: pypi` (no static API token) so PEP 740 digital provenance attestations attach automatically.
+- [ ] **B25 — Fix stale `ask_<preset>` prefix in `--doctor` output (`installer.py`):** Display configured preset names directly in `_run_doctor()` instead of prefixing with `ask_`.
+- [ ] **T35 — Unit test for `--doctor` preset name formatting (`tests/test_installer.py`):** Verify `_run_doctor()` lists raw preset names without the deprecated `ask_` prefix (`B25`).
+
+---
+
+## Target: `v1.1.0`
+- [ ] **F28 — Configurable `system_prompt` and `show_thinking` in `models.ini` and MCP calls (`config.py`, `presets.py`, `supervisor.py`, `hygiene.py`, `bridge.py`):** Support `system_prompt` and `show_thinking` in `models.ini` (`[*]` and `[preset]`) plus optional `system_prompt` and `show_thinking` parameters on `ask_preset` and `ask_batch`; write a derived runtime INI (`<workspace>/.runtime/llama-models.ini`) stripping bridge-only keys via `ConfigParser(interpolation=None)` before spawning `llama-server`; force `show_thinking = False` when `json_schema` is used; expose resolved `system_prompt`, `show_thinking`, and modalities in `get_bridge_status()`.
+- [ ] **F29 — Per-model subdirectory layout `models/<slug>/` (`presets.py`, `model_download.py`, `models_cli.py`, `ollama_import.py`):** Store newly downloaded or imported model weights and `mmproj` projectors in `models/<slug>/<upstream-file>.gguf` subdirectories to prevent `mmproj-BF16.gguf` collisions while preserving compatibility with existing flat `models/*.gguf` files.
+- [ ] **F30 — Opt-in `llama-mcp-models migrate-layout` command (`models_cli.py`, `presets.py`):** Add `--dry-run`-capable `migrate-layout` subcommand to move flat `models/*.gguf` + `mmproj` files into `models/<slug>/` subdirectories and update `models.ini` atomically (refusing while `llama-server` is `ONLINE`).
+- [ ] **F31 — Multimodal `mmproj` / `system` import & GGUF encoder detection (`ollama_import.py`, `gguf_header.py`, `models_cli.py`, `installer.py`):** Extract `application/vnd.ollama.image.projector` (`mmproj`) and `application/vnd.ollama.image.system` (`system_prompt`) layers in `ollama_import.py`; parse `clip.has_vision_encoder`, `clip.has_audio_encoder`, and TTS architecture metadata in `gguf_header.py` to populate `modalities_in` and `modalities_out` in `models.ini` and show modality badges in `llama-mcp-models list` and the TUI wizard.
+- [ ] **B26 — Case-folded `mmproj` path collision check in `--doctor` (`installer.py`):** Warn on case-insensitive path collisions (`mmproj-bf16.gguf` vs. `mmproj-BF16.gguf`) and shared `mmproj` files across unrelated presets in `_run_doctor()`, recommending `llama-mcp-models migrate-layout`.
+- [ ] **T36 — Regression tests for `v1.1.0` transparency, `mmproj` subfolders & multimodal metadata (`tests/`):** Cover `system_prompt`/`show_thinking` resolution + runtime INI stripping, `models/<slug>/` isolation, `migrate-layout` online lock guard, Ollama `projector`/`system` import, and `--doctor` case-collision warnings.
+- [ ] **D61 — Document `system_prompt`, `show_thinking`, `modalities_in`/`out`, and `migrate-layout` (`README.md`, `docs/config.md`, `docs/tools.md`, `docs/models.md`):** Update configuration, tool parameter, and model management guides for `v1.1.0`.
+
+---
+
+## Target: `v1.2.0`
+- [ ] **F32 — Audio input support (`audio_path` / `audio_paths`) on `ask_preset` & `ask_batch` (`bridge.py`, `discovery.py`):** Encode local audio inputs as OpenAI-compatible `input_audio` base64 content parts and validate `modalities_in` + `mmproj` upfront before querying `llama-server`.
+- [ ] **F33 — Workspace-bounded `output_path` & `/v1/audio/speech` TTS routing (`bridge.py`, `discovery.py`, `supervisor.py`):** Add `output_path: str | None = None` on `ask_preset` / `ask_batch` to write generated audio (`modalities_out = audio` via `/v1/audio/speech` or `/tts`) or large text/code outputs to disk and return the saved path + byte size.
+- [ ] **S10 — Path-traversal & overwrite bounds for `output_path` (`discovery.py`, `bridge.py`):** Validate that `output_path` resolves inside the active workspace (or an explicitly permitted output directory) and reject symlink escapes or path traversal before writing bytes.
+- [ ] **T37 — Regression tests for audio inputs, TTS routing, and `output_path` security (`tests/`):** Cover `audio_paths` modality preflight errors, `input_audio` payload formatting, `/v1/audio/speech` file output, and `output_path` traversal rejection (`S10`).
+- [ ] **D62 — Document audio inputs and `output_path` workflows (`README.md`, `docs/tools.md`, `docs/config.md`):** Add usage examples and security bounds for `audio_paths` and `output_path`.
+
+---
+
+## Deferred / Out of Scope
+- **Native PDF and Office document parsing:** Delegated to dedicated document MCP servers; multimodal remains scoped to `mmproj` images (and audio in `v1.2.0`).
+- **External skill registry publishing:** Keep `SKILL.md` bundled in-repo until `v1.1.0` tool signatures stabilize.
+
+---
+
+## ID Registry & Next Available Codes
+
+| Prefix | Category | Shipped (`v1.0.x`) | Active (`v1.0.9`–`v1.2.0`) | Next Free ID |
+| :--- | :--- | :--- | :--- | :--- |
+| **B** | Bugs | `B0`–`B24` *(B5 retracted)* | `B25`–`B26` | **`B27`** |
+| **S** | Security | `S1`–`S9` | `S10` | **`S11`** |
+| **M** | Medium Edge Cases | `M1`–`M28` | — | **`M29`** |
+| **N** | Nits & Audits | `N1`–`N20` *(N18 open)* | — | **`N21`** |
+| **F** | Features | `F1`–`F27` | `F28`–`F33` | **`F34`** |
+| **C** | Chores & CI | `C1`–`C23` *(C22 retracted)* | `C24` | **`C25`** |
+| **T** | Testing Gaps | `T0`–`T34` | `T35`–`T37` | **`T38`** |
+| **D** | Documentation | `D1`–`D60` *(D43 open)* | `D61`–`D62` | **`D63`** |
+| **E** | Enterprise | `E1`–`E12` | — | **`E13`** |
+
+---
+
+## Completed Archive (`v1.0.0` – `v1.0.8`)
+
+<details>
+<summary><strong>v1.0.6 – v1.0.8 Hardening, Lifecycle &amp; 5-Static-Tool Surface (<code>C23</code>, <code>D60</code>, <code>F23</code>–<code>F27</code>, <code>B24</code>, <code>N20</code>, <code>T31</code>–<code>T34</code>)</strong> — 23 completed</summary>
+
 - [x] **C23 — Configure `main` → `release` branching, rulesets, and automated MCP Registry publishing (`.github/workflows/`):**
   - Keep `main` as the default branch for active development, PRs, and CI (`push` / `pull_request` to `main`).
   - Create a protected `release` branch strictly for shipping versions (promoted from `main` plus minor non-code hotfixes), with GitHub rulesets locking `release` and `v*` against unauthorized pushes.
@@ -22,10 +75,6 @@
   - Sharpen tool docstrings to clearly disambiguate when an orchestrator should pick each tool.
   - Attach `ToolAnnotations` (`readOnlyHint`, `idempotentHint`, `openWorldHint`) to every tool.
   - Add typed return schemas (`outputSchema` + `structuredContent`) exposing telemetry (`model`, `residency_status`, `prompt_tokens`, `tokens_per_sec`, `context_remaining`).
-
----
-
-## Open — P1 (Heuristic Routing & Token-Aware Context Pipeline)
 - [x] **F24 — Replace static preset weights with GGUF + live residency heuristics (`presets.py`, `bridge.py`):** Derive preset routing scores dynamically from GGUF header metadata (parameter count, `bpw`, KV-cache bytes per token) and live `/models` residency state (`loaded` vs. `unloaded`), weighted by the active profile (`stingy` / `moderate` / `snappy`).
 - [x] **F25 — Two-tier workspace file relevance ranking (`discovery.py`, `bridge.py`):**
   - **Tier 1 (Default):** Fast pure-Python lexical/BM25 + path/symbol match scorer (< 5 ms, zero VRAM overhead).
@@ -36,55 +85,29 @@
     - `truncate` *(default)*: Keep highest-ranked files up to the token ceiling.
     - `chunk`: Bin-pack ranked files along file/line boundaries and run map-reduce synthesis across chunks.
     - `error`: Fail fast and return a per-file token breakdown.
-
----
-
-## Open — P2 (Residency-Aware Model Lifecycle Control & Doctor Fixes)
 - [x] **F27 — Residency-aware `warmup` / `load` and `unload` lifecycle controls (`bridge.py`, `supervisor.py`):**
   - Enforce the resolved `models_max` concurrency cap (`stingy`: 1, `moderate`: 1–2, `snappy`: 2–3, or `bridge.ini` override) before calling `POST /models/load`.
   - Support optional `idle_timeout_seconds: int | None = None` to override a preset's resolved `sleep_idle_seconds` (`15s` / `120s` / `600s` or `bridge.ini` override) in-memory without mutating `bridge.ini` on disk.
   - Allow calling `warmup` on an already-warm model to extend or reset its idle lease without reloading; evict the oldest non-leased idle model first if `models_max` is reached.
   - Ensure `unload` immediately clears any active lease on that preset and calls `POST /models/unload`.
 - [x] **B24 — False-positive `GGUF files: PASS` in `_run_doctor` when `models.ini` is missing or empty (`installer.py`):** When `models.ini` does not exist or defines zero referenced model/mmproj paths, `_run_doctor` vacuously reports `PASS ("All referenced files present")`. Emit `WARN ("Skipped — no models.ini presets to verify")` instead.
-
----
-
-## Open — P3 (Audit & Hygiene)
 - [x] **N20 — Audit `json_schema` structured output support (`bridge.py`, `docs/tools.md`):** Verify whether grammar-constrained `response_format: { type: "json_schema" }` is already exposed and tested on the query tool; wire and document it if incomplete.
-
----
-
-## Open — Testing Gaps (`v1.1.0`)
 - [x] **T31 — Unit tests for MCP `ToolAnnotations` and `outputSchema` (`tests/test_tools.py`):** Verify `tools/list` emits complete parameter descriptions, `ToolAnnotations`, and `structuredContent` telemetry (`F23`).
 - [x] **T32 — Unit tests for two-tier file ranking and `overflow_strategy` (`tests/test_discovery.py`):** Cover Tier 1 BM25/symbol ranking (`F25`), `/tokenize` preflight budgeting, and `truncate` / `chunk` / `error` overflow modes (`F26`).
 - [x] **T33 — Unit tests for residency-aware `warmup` / `unload` leases (`tests/test_lifecycle.py`):** Cover `models_max` eviction order, per-call `idle_timeout_seconds` lease overrides, warm-model lease extension without reload, and `unload` lease cancellation (`F27`).
 - [x] **T34 — Unit test for `_run_doctor` missing `models.ini` GGUF check (`tests/test_installer.py`):** Verify `_run_doctor` reports `WARN` (not `PASS`) for `GGUF files` when `models.ini` is missing or has zero presets (`B24`).
+- [x] **v1.0.8 — 5-static-tools-only MCP surface (`bridge.py`):** Removed dynamic `ask_<preset>` MCP tool registration from `_register_configured_tools_unlocked()` so strictly `get_bridge_status`, `ask_preset`, `ask_batch`, `warmup_model`, and `unload_model` are exposed over MCP.
+- [x] **v1.0.8 — `ConfigParser(interpolation=None)` everywhere (`config.py`, `bridge.py`, `presets.py`, `supervisor.py`, `installer.py`, `models_cli.py`, `diagnostics.py`):** Disabled `%` interpolation across all INI readers so `%LOCALAPPDATA%` and `%20`-encoded filenames never raise `InterpolationSyntaxError`.
+- [x] **v1.0.8 — `LlamaSupervisor` health-first probing, fail-fast polling & lease eviction (`supervisor.py`):** Probed `/health` before auto-spawning, exited `_poll_until_healthy()` immediately when the subprocess exits, converted `ModelLeaseTracker` eviction from `if` to `while` outside `self._lock`, and added `loaded_models` to `get_status()`.
+- [x] **v1.0.8 — `discovery.py` POSIX glob normalisation & `chunk_files_for_budget()` (`discovery.py`, `hygiene.py`):** Normalised Windows backslashes to POSIX `/` in `_matches_any_pattern()`, honoured `include_audit_notice` in `clean_mcp_output()`, and wired `chunk_files_for_budget()` map-reduce synthesis in `ask_preset()`.
+- [x] **v1.0.8 — `hardware.py` PCI display filtering & Windows WMI GPU sorting (`hardware.py`):** Filtered `lspci -d 8086:` to PCI display classes (`0300`/`0302`/`0380` or `VGA|3D|Display`) and sorted Windows WMI GPUs by `qwMemorySize` descending while ignoring Microsoft Basic / VM adapters.
+- [x] **v1.0.8 — `client_config.py` JSONC protection & Zed `context_servers` (`client_config.py`):** Refused to overwrite JSONC / invalid JSON configs during `--apply`, and used `"context_servers"` for Zed across both POSIX and Windows (`%APPDATA%\Zed\settings.json`).
+- [x] **v1.0.8 — `paths.py` workspace validation & `OSError` handling (`paths.py`):** Enforced `^[A-Za-z0-9._-]+$` (rejecting `.`/`..`) in `register_named_workspace()` and `read_named_workspace()`, and wrapped pointer I/O with clean `OSError` handling.
+- [x] **v1.0.8 — `signing.py` Cosign v2+ keyless verification (`signing.py`):** Used `DEFAULT_HTTP_CLIENT` with `User-Agent` and added Cosign v2+ `--certificate-identity-regexp` / `--certificate-oidc-issuer-regexp` flags.
+- [x] **v1.0.8 — `gguf_header.py` tokenizer array skipping (`gguf_header.py`):** Skipped `tokenizer.*` arrays via `_skip_value()` without loading hundreds of thousands of strings into RAM, and handled array-valued `sliding_window` safely.
+- [x] **v1.0.8 — `ps_main()` `argparse` CLI flags (`installer.py`):** Replaced raw `sys.argv` checks with `argparse` supporting `--version`, `--dir`, `--workspace-name`, `--log-level`, `--log-format`, and `--json`, falling back to `"No presets configured."`.
 
----
-
-## Deferred / Out of Scope
-- **Native PDF, Office document, audio, and video parsing:** Delegated to dedicated document MCP servers; multimodal remains scoped to `mmproj` images.
-- **External skill registry publishing:** Keep `SKILL.md` bundled in-repo until `v1.1.0` tool signatures stabilize.
-
----
-
-## ID Registry & Next Available Codes
-
-| Prefix | Category | Shipped (`v1.0.x`) | Active (`v1.1.0`) | Next Free ID |
-| :--- | :--- | :--- | :--- | :--- |
-| **B** | Bugs | `B0`–`B23` *(B5 retracted)* | `B24` | **`B25`** |
-| **S** | Security | `S1`–`S9` | — | **`S10`** |
-| **M** | Medium Edge Cases | `M1`–`M28` | — | **`M29`** |
-| **N** | Nits & Audits | `N1`–`N19` *(N18 open)* | `N20` | **`N21`** |
-| **F** | Features | `F1`–`F22` | `F23`–`F27` | **`F28`** |
-| **C** | Chores & CI | `C1`–`C22` *(C22 retracted)* | `C23` | **`C24`** |
-| **T** | Testing Gaps | `T0`–`T30` | `T31`–`T34` | **`T35`** |
-| **D** | Documentation | `D1`–`D59` *(D43 open)* | `D60` | **`D61`** |
-| **E** | Enterprise | `E1`–`E12` | — | **`E13`** |
-
----
-
-## Completed Archive (`v1.0.0` – `v1.0.4.post1`)
+</details>
 
 <details>
 <summary><strong>Security & Bugs (<code>S1</code>–<code>S9</code>, <code>B0</code>–<code>B23</code>)</strong> — 32 completed</summary>
