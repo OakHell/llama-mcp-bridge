@@ -124,9 +124,10 @@ def check_and_reload_models_ini(ctx: Any = None, target_mcp: FastMCP | None = No
     return True
 
 
-def _parse_sse_stream(response: requests.Response) -> str:
+def _parse_sse_stream(response: requests.Response, show_thinking: bool = False) -> str:
     """Accumulate tokens from an OpenAI-compatible Server-Sent Events stream."""
     chunks: list[str] = []
+    reasoning_chunks: list[str] = []
     for raw_line in response.iter_lines(decode_unicode=True):
         if not raw_line:
             continue
@@ -144,10 +145,17 @@ def _parse_sse_stream(response: requests.Response) -> str:
         if not choices:
             continue
         delta = choices[0].get("delta") or choices[0].get("message") or {}
+        if show_thinking:
+            r_tok = delta.get("reasoning_content")
+            if r_tok:
+                reasoning_chunks.append(str(r_tok))
         token = delta.get("content")
         if token:
             chunks.append(str(token))
-    return "".join(chunks)
+    content = "".join(chunks)
+    if show_thinking and reasoning_chunks and content:
+        return f"<think>\n{''.join(reasoning_chunks)}\n</think>\n{content}"
+    return content
 
 
 def _start_progress_heartbeat(ctx: Any, stop_event: threading.Event, threshold_s: float = _PROGRESS_THRESHOLD_S) -> threading.Thread | None:
@@ -295,6 +303,7 @@ def query_llama(
     stream: bool = False,
     timeout_s: float | None = None,
     ctx: Any = None,
+    show_thinking: bool = False,
 ) -> str:
     check_and_reload_models_ini(ctx=ctx)
     config = load_config()
@@ -395,7 +404,7 @@ def query_llama(
             return f"Error: Local model server returned status {response.status_code} ({response.text[:200]})"
 
         if stream:
-            content = _parse_sse_stream(response)
+            content = _parse_sse_stream(response, show_thinking=show_thinking)
             if not content:
                 METRICS.record_request(model, "error", time.perf_counter() - t0)
                 return "Error: Empty streamed response content from local model."
@@ -416,6 +425,9 @@ def query_llama(
                 return "Error: Model exhausted max_tokens inside reasoning block before emitting a final answer. Increase max_tokens or simplify prompt."
             return "Error: Empty response content from local model."
         METRICS.record_request(model, "ok", time.perf_counter() - t0)
+        reasoning_content = message.get("reasoning_content", "")
+        if show_thinking and reasoning_content:
+            return f"<think>\n{reasoning_content}\n</think>\n{content}"
         return content
 
     except (TimeoutError, requests.exceptions.Timeout, requests.exceptions.RequestException, ValueError, KeyError) as e:
@@ -982,7 +994,7 @@ async def ask_batch(
 
     parallel = 1
     if config.models_ini and Path(config.models_ini).is_file():
-        cp = configparser.ConfigParser()
+        cp = configparser.ConfigParser(interpolation=None)
         try:
             cp.read(config.models_ini, encoding="utf-8")
             raw_p = cp.get(preset, "parallel", fallback="") or cp.get("*", "parallel", fallback="1")
@@ -1244,12 +1256,16 @@ def unload_model(
     Behavior: Idempotent; cancels the session lease and unloads the model if resident.
     """
     cfg = load_config()
+    if not _is_preset_allowed(preset, cfg):
+        return json.dumps({"ok": False, "preset": preset, "error": f"Access denied for preset '{preset}'."})
     _get_lease_tracker().release(preset)
     headers = {"Authorization": f"Bearer {cfg.api_key}"} if cfg.api_key else {}
     base = f"http://{cfg.host}:{cfg.port}"
     try:
         r = requests.post(f"{base}/models/unload", json={"model": preset}, headers=headers, timeout=10)
         return json.dumps({"ok": r.status_code < 400, "preset": preset, "status_code": r.status_code})
+    except requests.ConnectionError:
+        return json.dumps({"ok": True, "preset": preset, "status": "standby"})
     except requests.RequestException as exc:
         return json.dumps({"ok": False, "preset": preset, "error": str(exc)})
 

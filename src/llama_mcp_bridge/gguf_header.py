@@ -232,6 +232,11 @@ def parse_gguf_header(path: Path | str) -> GgufMetadata:
         sliding_window, raw_kv.get(f"{arch}.attention.sliding_window_pattern"), n_layers
     )
 
+    model_name = str(raw_kv.get("general.name") or "").lower()
+    is_tts = any(
+        tok in arch.lower() or tok in model_name
+        for tok in ("tts", "bark", "kokoro", "orpheus", "parler")
+    )
     return GgufMetadata(
         architecture=arch,
         n_layers=n_layers,
@@ -252,7 +257,7 @@ def parse_gguf_header(path: Path | str) -> GgufMetadata:
         file_size_bytes=file_size,
         has_vision_encoder=bool(raw_kv.get("clip.has_vision_encoder", False)),
         has_audio_encoder=bool(raw_kv.get("clip.has_audio_encoder", False)),
-        is_tts=any(tok in arch.lower() for tok in ("tts", "bark", "kokoro", "orpheus", "parler")),
+        is_tts=is_tts,
     )
 
 

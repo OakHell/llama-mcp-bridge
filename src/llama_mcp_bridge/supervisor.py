@@ -214,11 +214,11 @@ class LlamaSupervisor:
     def get_stderr_tail(self) -> str:
         """Return recent stderr lines from the managed llama-server subprocess."""
         if self._stderr_tail:
-            return "\n".join(self._stderr_tail)
+            return "\n".join(reclassify_bridge_key_log_line(ln) for ln in self._stderr_tail)
         if self._log_path and self._log_path.is_file():
             try:
                 lines = self._log_path.read_text(encoding="utf-8", errors="replace").splitlines()
-                return "\n".join(lines[-40:])
+                return "\n".join(reclassify_bridge_key_log_line(ln) for ln in lines[-40:])
             except OSError:
                 pass
         return ""
@@ -585,9 +585,10 @@ def reclassify_bridge_key_log_line(line: str) -> str:
     if (
         "warning" in low
         and any(k in low for k in _BRIDGE_OWNED_INI_KEYS)
-        and any(tok in low for tok in ("unrecognized", "unknown", "invalid"))
+        and any(tok in low for tok in ("unrecognized", "unrecognised", "unknown", "invalid"))
     ):
         updated = re.sub(r"\bWARNING\b", "INFO", line)
+        updated = re.sub(r"\bWarning\b", "Info", updated)
         updated = re.sub(r"\bwarning\b", "info", updated)
         return updated
     return line

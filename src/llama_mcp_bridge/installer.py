@@ -283,22 +283,32 @@ def _run_doctor(json_output: bool = False, verify_sha: bool = False) -> int:
     missing_models: list[str] = []
     unregistered_presets: list[str] = []
     preset_tools: list[str] = []
-    seen_case_paths: dict[str, list[str]] = {}
+    seen_case_paths: dict[str, tuple[set[str], list[str]]] = {}
     if models_ini.is_file():
         cp = configparser.ConfigParser(interpolation=None)
-        cp.read(models_ini, encoding="utf-8")
-        for sec in cp.sections():
-            for key in ("model", "mmproj"):
-                if cp.has_option(sec, key):
-                    mp = Path(cp.get(sec, key))
-                    if sec != "*":
-                        seen_case_paths.setdefault(mp.as_posix().lower(), []).append(f"{sec}.{key}")
-                    if not mp.is_file() or mp.stat().st_size == 0:
-                        missing_models.append(str(mp))
-            if sec != "*":
-                preset_tools.append(sec)
+        try:
+            cp.read(models_ini, encoding="utf-8")
+            for sec in cp.sections():
+                for key in ("model", "mmproj"):
+                    if cp.has_option(sec, key):
+                        mp = Path(cp.get(sec, key)).expanduser()
+                        if sec != "*":
+                            low_key = mp.as_posix().lower()
+                            raw_set, refs = seen_case_paths.setdefault(low_key, (set(), []))
+                            raw_set.add(mp.as_posix())
+                            refs.append(f"{sec}.{key}")
+                        if not mp.is_file() or mp.stat().st_size == 0:
+                            missing_models.append(str(mp))
+                if sec != "*":
+                    preset_tools.append(sec)
+        except configparser.Error:
+            pass
 
-    collisions = [f"{p} ({', '.join(refs)})" for p, refs in seen_case_paths.items() if len(refs) > 1]
+    collisions = [
+        f"{p} ({', '.join(refs)})"
+        for p, (raw_set, refs) in seen_case_paths.items()
+        if len(raw_set) > 1
+    ]
     if collisions:
         _record(
             "Model path collisions",

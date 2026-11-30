@@ -558,7 +558,7 @@ def merge_models_ini(
     if unknown:
         raise ValueError(f"Unknown preset(s): {', '.join(unknown)}. Valid presets: {', '.join(_VALID_PRESETS)}")
 
-    fresh = configparser.ConfigParser()
+    fresh = configparser.ConfigParser(interpolation=None)
     fresh.read_string(
         generate_models_ini(
             profile,
@@ -568,7 +568,7 @@ def merge_models_ini(
         )
     )
 
-    merged = configparser.ConfigParser()
+    merged = configparser.ConfigParser(interpolation=None)
     if existing_path.is_file():
         merged.read(existing_path, encoding="utf-8")
     if "*" not in merged and "*" in fresh:
@@ -795,7 +795,7 @@ def merge_custom_preset_ini(
     if not clean_name or clean_name == "*" or clean_name.upper() == "DEFAULT":
         raise ValueError(f"Invalid preset name: {preset_name!r}")
 
-    fresh = configparser.ConfigParser()
+    fresh = configparser.ConfigParser(interpolation=None)
     fresh.read_string(
         generate_models_ini(
             profile,
@@ -805,7 +805,7 @@ def merge_custom_preset_ini(
         )
     )
 
-    merged = configparser.ConfigParser()
+    merged = configparser.ConfigParser(interpolation=None)
     if existing_path.is_file():
         merged.read(existing_path, encoding="utf-8")
     if "*" not in merged and "*" in fresh:
@@ -921,16 +921,20 @@ def resolve_preset_metadata(
             return cp.get("*", key).strip()
         return None
 
-    resolved_prompt = (
-        system_prompt
-        if system_prompt is not None
-        else (_get_opt("system_prompt") or _BUILTIN_SYSTEM_PROMPTS.get(preset, "You are a helpful local assistant."))
-    )
-    resolved_thinking = (
-        show_thinking
-        if show_thinking is not None
-        else (_parse_bool_flag(_get_opt("show_thinking")) or False)
-    )
+    ini_prompt = _get_opt("system_prompt")
+    if system_prompt is not None:
+        resolved_prompt = system_prompt
+    elif ini_prompt is not None:
+        resolved_prompt = ini_prompt
+    else:
+        resolved_prompt = _BUILTIN_SYSTEM_PROMPTS.get(preset, "You are a helpful local assistant.")
+
+    if show_thinking is not None:
+        resolved_thinking = show_thinking
+    else:
+        preset_think = _parse_bool_flag(cp.get(preset, "show_thinking")) if (cp.has_section(preset) and cp.has_option(preset, "show_thinking")) else None
+        wild_think = _parse_bool_flag(cp.get("*", "show_thinking")) if (cp.has_section("*") and cp.has_option("*", "show_thinking")) else None
+        resolved_thinking = preset_think if preset_think is not None else (wild_think if wild_think is not None else False)
     raw_in = _get_opt("modalities_in")
     raw_out = _get_opt("modalities_out")
     modalities_in = [m.strip() for m in raw_in.split(",") if m.strip()] if raw_in else ["text"]
