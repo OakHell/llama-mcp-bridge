@@ -968,6 +968,8 @@ def migrate_models_layout(
         for key in ("model", "mmproj"):
             if cp.has_option(sec, key):
                 p = Path(cp.get(sec, key)).expanduser()
+                if not p.is_absolute():
+                    p = models_dir / p
                 if p.parent.resolve() == models_dir.resolve() and p.is_file():
                     usage.setdefault(p.resolve(), []).append(sec)
 

@@ -177,6 +177,8 @@ def import_ollama_models(
             if cand_proj is not None and cand_proj.is_file():
                 mmproj_blob = cand_proj
                 mmproj_symlink = preset_dir / f"{label}-mmproj.gguf"
+            else:
+                report.warnings.append(f"Skipped missing projector blob for {label}.")
 
         sys_layers = [
             layer
@@ -194,10 +196,20 @@ def import_ollama_models(
                 except OSError:
                     pass
 
+        mmproj_has_vision = False
+        mmproj_has_audio = False
+        if mmproj_blob is not None:
+            try:
+                mm_meta = parse_gguf_header(mmproj_blob)
+                mmproj_has_vision = mm_meta.has_vision_encoder
+                mmproj_has_audio = mm_meta.has_audio_encoder
+            except (OSError, ValueError):
+                pass
+
         mod_in_list = ["text"]
-        if meta.has_vision_encoder or mmproj_blob is not None:
+        if meta.has_vision_encoder or mmproj_has_vision or mmproj_blob is not None:
             mod_in_list.append("image")
-        if meta.has_audio_encoder:
+        if meta.has_audio_encoder or mmproj_has_audio:
             mod_in_list.append("audio")
         mod_out_list = ["audio"] if meta.is_tts else ["text"]
 

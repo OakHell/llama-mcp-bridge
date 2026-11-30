@@ -139,8 +139,6 @@ def _free_disk_gb(path: Path) -> float | None:
 def ps_main(json_output: bool = False) -> None:
     """Render an Ollama-style live status table (or JSON) for server health and loaded presets."""
     if not json_output:
-        import importlib.metadata
-
         try:
             ver = importlib.metadata.version("llama-mcp-bridge")
         except importlib.metadata.PackageNotFoundError:
@@ -155,6 +153,7 @@ def ps_main(json_output: bool = False) -> None:
         ps_parser.add_argument("--json", action="store_true", help="Output JSON")
         ps_args, _ = ps_parser.parse_known_args()
         json_output = ps_args.json
+        configure_logging(ps_args.log_level or "WARNING", ps_args.log_format or "text")
         prev_home = os.environ.get("LLAMA_MCP_HOME")
         try:
             if ps_args.dir or ps_args.workspace_name:
