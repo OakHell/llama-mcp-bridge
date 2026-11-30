@@ -354,7 +354,8 @@ class SanitizationAuditRecord:
 
 def clean_mcp_output(
     raw_output: Any,
-    include_audit_notice: bool = True
+    include_audit_notice: bool = True,
+    show_thinking: bool = False,
 ) -> str:
     """
     Primary hygiene engine function for local AI model outputs in MCP.
@@ -369,6 +370,9 @@ def clean_mcp_output(
     is_safe, safe_output = InputSafetyGuard.is_passthrough(raw_output)
     if is_safe:
         return safe_output
+
+    if show_thinking:
+        return str(raw_output).strip()
 
     original_len = len(str(raw_output))
     total_reasoning_chars_scrubbed = 0

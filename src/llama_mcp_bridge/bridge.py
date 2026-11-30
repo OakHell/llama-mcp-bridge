@@ -811,7 +811,8 @@ def ask_generalist(
 def ask_preset(
     preset: Annotated[str, Field(description="Target [preset] section name from models.ini.")],
     prompt: Annotated[str, Field(description="User prompt to send to the preset.")],
-    system_prompt: Annotated[str, Field(description="System prompt framing the specialist role.")] = "You are a helpful local specialist assistant.",
+    system_prompt: Annotated[str | None, Field(description="Optional system prompt override (defaults to models.ini or built-in persona).")] = None,
+    show_thinking: Annotated[bool | None, Field(description="Optional override to preserve <think> reasoning in output (forced False when json_schema is set).")] = None,
     file_paths: Annotated[list[str] | None, Field(description="Optional files, directories, or globs to attach.")] = None,
     image_path: Annotated[str | None, Field(description="Optional single image path for vision presets.")] = None,
     image_paths: Annotated[list[str] | None, Field(description="Optional list of image paths for vision presets.")] = None,
@@ -835,7 +836,14 @@ def ask_preset(
     When NOT to use: Running 2+ independent prompts against the same preset in parallel (use ask_batch), or preloading/unloading without inference (use warmup_model / unload_model).
     Behavior: Ranks file_paths by BM25 relevance against prompt, budgets context via POST /tokenize (truncate, chunk, or error), auto-spawns llama-server if stopped, and returns an Error:-prefixed string (or falls back to digest on OOM if enabled) on failure.
     """
+    from llama_mcp_bridge.presets import resolve_preset_metadata
+
     cfg = load_config()
+    meta = resolve_preset_metadata(
+        cfg.models_ini, preset, system_prompt=system_prompt, show_thinking=show_thinking
+    )
+    effective_system_prompt = str(meta["system_prompt"])
+    effective_show_thinking = False if json_schema is not None else bool(meta["show_thinking"])
     server_url = f"http://{cfg.host}:{cfg.port}"
 
     image_uris: list[str] | None = None
@@ -864,7 +872,7 @@ def ask_preset(
             for idx, cp_prompt in enumerate(chunk_prompts, start=1):
                 raw_chunk = query_llama(
                     model=preset,
-                    system_prompt=system_prompt,
+                    system_prompt=effective_system_prompt,
                     prompt=cp_prompt,
                     max_tokens=max_tokens,
                     timeout=int(cfg.request_timeout_s),
@@ -885,7 +893,7 @@ def ask_preset(
             )
             raw = query_llama(
                 model=preset,
-                system_prompt=system_prompt,
+                system_prompt=effective_system_prompt,
                 prompt=combined_prompt,
                 max_tokens=max_tokens,
                 timeout=int(cfg.request_timeout_s),
@@ -894,7 +902,11 @@ def ask_preset(
                 timeout_s=timeout_s,
                 ctx=ctx,
             )
-            return clean_mcp_output(raw, include_audit_notice=getattr(cfg, "include_audit_notice", True))
+            return clean_mcp_output(
+                raw,
+                include_audit_notice=getattr(cfg, "include_audit_notice", True),
+                show_thinking=effective_show_thinking,
+            )
         full_prompt = chunk_prompts[0]
     else:
         full_prompt, err = _build_prompt_with_files(
@@ -913,7 +925,7 @@ def ask_preset(
 
     raw = query_llama(
         model=preset,
-        system_prompt=system_prompt,
+        system_prompt=effective_system_prompt,
         prompt=full_prompt,
         max_tokens=max_tokens,
         timeout=int(cfg.request_timeout_s),
@@ -923,14 +935,19 @@ def ask_preset(
         timeout_s=timeout_s,
         ctx=ctx,
     )
-    return clean_mcp_output(raw, include_audit_notice=getattr(cfg, "include_audit_notice", True))
+    return clean_mcp_output(
+        raw,
+        include_audit_notice=getattr(cfg, "include_audit_notice", True),
+        show_thinking=effective_show_thinking,
+    )
 
 
 @mcp.tool(annotations=_READONLY_ANNOTATIONS)
 async def ask_batch(
     preset: Annotated[str, Field(description="Target [preset] section name from models.ini.")],
     prompts: Annotated[list[str], Field(description="List of prompts to execute in parallel.")],
-    system_prompt: Annotated[str, Field(description="Optional shared system prompt.")] = "",
+    system_prompt: Annotated[str | None, Field(description="Optional shared system prompt override.")] = None,
+    show_thinking: Annotated[bool | None, Field(description="Optional override to preserve <think> reasoning in output (forced False when json_schema is set).")] = None,
     json_schema: Annotated[str, Field(description="Optional JSON Schema string for structured output.")] = "",
     timeout_s: Annotated[float | None, Field(description="Per-call HTTP timeout override in seconds.")] = None,
     ctx: Context | None = None,
@@ -941,7 +958,14 @@ async def ask_batch(
     When NOT to use: Single prompts or queries requiring file_paths or images (use ask_preset).
     Behavior: Isolates per-prompt failures—returns JSON {"preset", "parallel", "results": [{"index", "ok", "output"}]} so one failing or timed-out item never aborts sibling prompts.
     """
+    from llama_mcp_bridge.presets import resolve_preset_metadata
+
     config = load_config()
+    meta = resolve_preset_metadata(
+        config.models_ini, preset, system_prompt=system_prompt, show_thinking=show_thinking
+    )
+    effective_system_prompt = str(meta["system_prompt"])
+    effective_show_thinking = False if json_schema.strip() else bool(meta["show_thinking"])
     if not _is_preset_allowed(preset, config):
         return json.dumps({"error": f"Access denied for preset '{preset}' (not in allowed_presets)."})
     if not prompts:
@@ -974,7 +998,7 @@ async def ask_batch(
                 raw = await asyncio.to_thread(
                     query_llama,
                     preset,
-                    system_prompt,
+                    effective_system_prompt,
                     item_prompt,
                     4096,
                     180,
@@ -984,7 +1008,7 @@ async def ask_batch(
                     timeout_s,
                     ctx,
                 )
-                cleaned = clean_mcp_output(raw)
+                cleaned = clean_mcp_output(raw, show_thinking=effective_show_thinking)
                 ok = not cleaned.startswith("Error:")
                 return {"index": idx, "ok": ok, "output": cleaned}
             except (RuntimeError, OSError, ValueError) as exc:
