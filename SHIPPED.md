@@ -82,6 +82,11 @@ Locked in the [STABILITY.md](STABILITY.md) `1.x` contract across all 5 CLI entry
 - **PyPI & MCP Registry:** Consolidated PyPI Trusted Publishing into [`.github/workflows/release.yml`](.github/workflows/release.yml) alongside [`server.json`](server.json) for the Official MCP Registry.
 - **Docs:** Clarified across [`README.md`](README.md) and [`docs/models.md`](docs/models.md) that the curated starter pack uses **7 GGUF models acting as 9 specialist presets**.
 
+### `v1.1.0` — Transparency, `mmproj` Subfolders & Multimodal Metadata
+- **Transparency & Controls (`F28`):** Added `system_prompt` and `show_thinking` in `models.ini` and `ask_preset` / `ask_batch` (`json_schema` forces `show_thinking = False`), direct `models.ini` pass-through with `WARNING` -> `INFO` log reclassification, and `preset_metadata` in `get_bridge_status()`.
+- **Subfolder Layout & Migration (`F29`, `F30`, `B26`):** Isolated new downloads/Ollama imports into `models/<slug>/`, added recursive `prune_unreferenced_models()`, added `llama-mcp-models migrate-layout [--dry-run]`, and added case-folded `mmproj` collision warnings in `_run_doctor()`.
+- **Multimodal Import & GGUF Detection (`F31`):** Extracted Ollama `projector`/`system` layers and detected vision/audio/TTS encoders from GGUF headers.
+
 ### `v1.0.9` — Supply-Chain Provenance & Doctor Polish
 - **PyPI OIDC Attestations (`C24`):** Switched `.github/workflows/release.yml` PyPI publishing to `pypa/gh-action-pypi-publish@release/v1` with `permissions: id-token: write` and `environment: pypi` for automatic PEP 740 provenance attestations.
 - **Doctor Preset Formatting (`B25`, `T35`):** Updated `_run_doctor()` to display raw configured preset names without the deprecated `ask_` prefix.

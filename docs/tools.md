@@ -12,7 +12,7 @@
 | `vision-deep` (`ask_preset`) | Qwen 3.5 (VLM) | `1024` | Complex visual reasoning and diagrams |
 | `reasoner` (`ask_preset`) | IBM Granite 4.2 | `2048` | Mathematical, algorithmic, and logical reasoning |
 | `analyst` (`ask_preset`) | Mistral / Ministral 3 | `2048` | Deep technical auditing and edge-case analysis |
-| `ask_generalist` | Google Gemma 4 | `1024` | General technical writing and synthesis |
+| `generalist` (`ask_preset`) | Google Gemma 4 | `1024` | General technical writing and synthesis |
 
 All specialist tools support `stream=True` (opt-in SSE accumulation) and `timeout_s` overrides.
 
@@ -20,8 +20,10 @@ All specialist tools support `stream=True` (opt-in SSE accumulation) and `timeou
 
 | Tool | Role |
 | :--- | :--- |
-| `ask_preset` | Immediate invocation of any `[preset]` in `models.ini` (supports `json_schema`, `stream=True`, `timeout_s`). |
-| `ask_batch` | Batch prompt execution bounded by the preset's `parallel` slot count; when `parallel = 1`, `asyncio.Semaphore(1)` serializes requests and returns results in submission order. |
+| `ask_preset` | Immediate invocation of any `[preset]` in `models.ini` (supports `system_prompt`, `show_thinking`, `json_schema`, `stream=True`, `timeout_s`). |
+| `ask_batch` | Batch prompt execution bounded by the preset's `parallel` slot count (supports `system_prompt`, `show_thinking`); when `parallel = 1`, `asyncio.Semaphore(1)` serializes requests and returns results in submission order. |
+
+`system_prompt` and `show_thinking` resolve in order: per-call argument -> `[preset]` -> `[*]` -> built-in default (`show_thinking = False`). When `json_schema` is provided, `show_thinking` is forced to `False`. `get_bridge_status()` exposes resolved `preset_metadata` (`system_prompt`, `show_thinking`, `modalities_in`, `modalities_out`) per preset.
 
 ## Diagnostics / Meta
 

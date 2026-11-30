@@ -10,17 +10,6 @@
 
 ---
 
-## Target: `v1.1.0`
-- [ ] **F28 — Configurable `system_prompt` and `show_thinking` in `models.ini` and MCP calls (`config.py`, `presets.py`, `supervisor.py`, `hygiene.py`, `bridge.py`):** Support `system_prompt` and `show_thinking` in `models.ini` (`[*]` and `[preset]`) plus optional `system_prompt` and `show_thinking` parameters on `ask_preset` and `ask_batch`; write a derived runtime INI (`<workspace>/.runtime/llama-models.ini`) stripping bridge-only keys via `ConfigParser(interpolation=None)` before spawning `llama-server`; force `show_thinking = False` when `json_schema` is used; expose resolved `system_prompt`, `show_thinking`, and modalities in `get_bridge_status()`.
-- [ ] **F29 — Per-model subdirectory layout `models/<slug>/` (`presets.py`, `model_download.py`, `models_cli.py`, `ollama_import.py`):** Store newly downloaded or imported model weights and `mmproj` projectors in `models/<slug>/<upstream-file>.gguf` subdirectories to prevent `mmproj-BF16.gguf` collisions while preserving compatibility with existing flat `models/*.gguf` files.
-- [ ] **F30 — Opt-in `llama-mcp-models migrate-layout` command (`models_cli.py`, `presets.py`):** Add `--dry-run`-capable `migrate-layout` subcommand to move flat `models/*.gguf` + `mmproj` files into `models/<slug>/` subdirectories and update `models.ini` atomically (refusing while `llama-server` is `ONLINE`).
-- [ ] **F31 — Multimodal `mmproj` / `system` import & GGUF encoder detection (`ollama_import.py`, `gguf_header.py`, `models_cli.py`, `installer.py`):** Extract `application/vnd.ollama.image.projector` (`mmproj`) and `application/vnd.ollama.image.system` (`system_prompt`) layers in `ollama_import.py`; parse `clip.has_vision_encoder`, `clip.has_audio_encoder`, and TTS architecture metadata in `gguf_header.py` to populate `modalities_in` and `modalities_out` in `models.ini` and show modality badges in `llama-mcp-models list` and the TUI wizard.
-- [ ] **B26 — Case-folded `mmproj` path collision check in `--doctor` (`installer.py`):** Warn on case-insensitive path collisions (`mmproj-bf16.gguf` vs. `mmproj-BF16.gguf`) and shared `mmproj` files across unrelated presets in `_run_doctor()`, recommending `llama-mcp-models migrate-layout`.
-- [ ] **T36 — Regression tests for `v1.1.0` transparency, `mmproj` subfolders & multimodal metadata (`tests/`):** Cover `system_prompt`/`show_thinking` resolution + runtime INI stripping, `models/<slug>/` isolation, `migrate-layout` online lock guard, Ollama `projector`/`system` import, and `--doctor` case-collision warnings.
-- [ ] **D61 — Document `system_prompt`, `show_thinking`, `modalities_in`/`out`, and `migrate-layout` (`README.md`, `docs/config.md`, `docs/tools.md`, `docs/models.md`):** Update configuration, tool parameter, and model management guides for `v1.1.0`.
-
----
-
 ## Target: `v1.2.0`
 - [ ] **F32 — Audio input support (`audio_path` / `audio_paths`) on `ask_preset` & `ask_batch` (`bridge.py`, `discovery.py`):** Encode local audio inputs as OpenAI-compatible `input_audio` base64 content parts and validate `modalities_in` + `mmproj` upfront before querying `llama-server`.
 - [ ] **F33 — Workspace-bounded `output_path` & `/v1/audio/speech` TTS routing (`bridge.py`, `discovery.py`, `supervisor.py`):** Add `output_path: str | None = None` on `ask_preset` / `ask_batch` to write generated audio (`modalities_out = audio` via `/v1/audio/speech` or `/tts`) or large text/code outputs to disk and return the saved path + byte size.

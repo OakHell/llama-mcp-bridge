@@ -52,28 +52,33 @@ Non-login shells often omit `~/.local/bin` (POSIX) or `%USERPROFILE%\.local\bin`
    ```bash
    llama-mcp-install --configure-client <claude-code|cursor|cline|windsurf|zed|antigravity|other>
    ```
-   Only pass `--apply` if the user explicitly authorizes modifying their harness config (`~/.gemini/config/mcp_config.json`, `~/.claude.json`, `~/.cursor/mcp.json`, etc.).
-3. Instruct the user to **restart or reload their MCP client** so `tools/list` refreshes with newly configured `ask_<preset>` tools (note: `ask_preset` can call newly added presets immediately without a restart).
+   Only pass `--apply` if the user explicitly authorises modifying their harness config (`~/.gemini/config/mcp_config.json`, `~/.claude.json`, `~/.cursor/mcp.json`, etc.).
+3. The bridge exposes **5 static MCP tools only** (`get_bridge_status`, `ask_preset`, `ask_batch`, `warmup_model`, `unload_model`). Newly added `[preset]` sections in `models.ini` are callable immediately via `ask_preset(preset="<name>", ...)` without restarting the MCP client.
 
-## 4. Model Management & Black-Box Troubleshooting
+## 4. Model Management, Transparency & Black-Box Troubleshooting
 
-### Adding / Tuning Models
+### Adding, Importing & Migrating Models
 - Add curated presets: `llama-mcp-models add <preset>`
-- Import existing Ollama GGUF models via zero-copy symlinks and GGUF header auto-tuning:
+- Import existing Ollama GGUF models (including `projector` / `mmproj` and `system` layers) into `models/<slug>/` via zero-copy symlinks and GGUF header auto-tuning:
   ```bash
   llama-mcp-models --import-ollama
   ```
-- Add any Hugging Face or local GGUF model with header-based KV-cache auto-tuning and optional `--tool-name`:
+- Migrate existing flat `models/*.gguf` files into `models/<slug>/` subdirectories (refuses while `llama-server` is `ONLINE`):
   ```bash
-  llama-mcp-models add my_coder --hf <owner>/<repo>:<quant> --tune-mode conservative --tool-name qwen_coder
+  llama-mcp-models migrate-layout --dry-run
+  llama-mcp-models migrate-layout
+  ```
+- Add any Hugging Face or local GGUF model with header-based KV-cache auto-tuning:
+  ```bash
+  llama-mcp-models add my_coder --hf <owner>/<repo>:<quant> --tune-mode conservative
   llama-mcp-models add my_model --file /path/to/model.gguf --tune-mode approximate
   ```
-- Remind the user to restart active MCP clients whenever `[preset]` sections are added or removed so `tools/list` updates.
+- **Per-preset `system_prompt`, `show_thinking` & Modalities:** `models.ini` (`[*]` and `[preset]`) supports `system_prompt`, `show_thinking`, `modalities_in`, and `modalities_out`. `llama-mcp-bridge` passes `models.ini` directly to `llama-server` without shadow copies and downgrades bridge-key warnings to `INFO`. Per-call `system_prompt` and `show_thinking` overrides are available on `ask_preset` and `ask_batch` (`json_schema` always forces `show_thinking = False`).
 
 ### Black-Box Diagnostic Decision Tree
 Always run black-box CLI diagnostics before inspecting source code or logs:
 
-1. **`llama-mcp-install --verify-all`** (or `--doctor`) — Checks Hugging Face URLs, `bridge.ini` & `models.ini`, `schema_version` (`--migrate-config` if outdated), `llama-server` binary, GGUF files (`--verify-sha` optional), and `/health` (`Standby` when `auto_spawn = true`). Use `--log-format json` on any CLI for machine-parseable logs.
+1. **`llama-mcp-install --verify-all`** (or `--doctor`) — Checks Hugging Face URLs, `bridge.ini` & `models.ini`, `schema_version` (`--migrate-config` if outdated), `llama-server` binary, GGUF files (`--verify-sha` optional), case-folded `mmproj` path collisions, and `/health` (`Standby` when `auto_spawn = true`). Use `--log-format json` on any CLI for machine-parseable logs.
 2. **`llama-mcp-install --selftest`** — Runs a live `ask_preset(preset="digest", prompt="ping")` smoke test against `llama-server`.
 3. **`llama-mcp-ps`** — Shows `ONLINE` / `STANDBY (auto-spawn)` / `OFFLINE`, active `residency`, VRAM tier, and `LOADED` / `IDLE` presets.
 4. **`llama-mcp-install --verify-models`** — Checks Hugging Face starter-pack URLs and suggests live GGUF alternatives on 404.

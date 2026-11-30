@@ -32,7 +32,7 @@ log_format = text
 
 ## `models.ini`
 
-`models.ini` is passed directly to `llama-server --models-preset`. Note that `llama-mcp-models add`/`remove` re-serialise `models.ini` via Python's `ConfigParser` (which strips inline or standalone `#` comments) and reject reserved section names (`""`, `"*"`, `"DEFAULT"`). Use `llama-mcp-install --export-config` or `--diff-config` to inspect effective merged settings.
+`models.ini` is passed directly to `llama-server --models-preset` without shadow copies. Bridge-owned keys (`system_prompt`, `show_thinking`, `modalities_in`, `modalities_out`) in `[*]` or `[preset]` are resolved by the bridge, and any unrecognized-key warnings from `llama-server` for those keys are downgraded to `INFO`. Note that `llama-mcp-models add`/`remove` re-serialise `models.ini` via Python's `ConfigParser(interpolation=None)` (which strips inline or standalone `#` comments) and reject reserved section names (`""`, `"*"`, `"DEFAULT"`). Use `llama-mcp-install --export-config` or `--diff-config` to inspect effective merged settings.
 
 ## Session Lifecycle Overrides (`warmup_model`)
 

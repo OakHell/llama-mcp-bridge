@@ -18,15 +18,22 @@ llama-mcp-models add local-model --file /path/to/model.gguf --tool-name ask_loca
 
 `--tune-mode conservative|approximate` inspects the GGUF v2/v3 header (`gguf_header.py`) to size KV caches and context windows for your detected VRAM/RAM. See [gguf-auto-tuning.md](gguf-auto-tuning.md).
 
-## Zero-Copy Ollama Import
+## Zero-Copy Ollama Import & Subdirectory Layout
 
-Import already-downloaded Ollama GGUF blobs via symlinks without duplicating weights:
+Import already-downloaded Ollama GGUF blobs (including `projector` / `mmproj` and `system` layers) into `models/<slug>/` via symlinks without duplicating weights:
 
 ```bash
 llama-mcp-install --import-ollama
 ```
 
 Pass `--ollama-dir /path/to/ollama/models` to override the default `~/.ollama/models`.
+
+To migrate existing flat `models/*.gguf` files into per-model `models/<slug>/` subdirectories (refuses while `llama-server` is `ONLINE`):
+
+```bash
+llama-mcp-models migrate-layout --dry-run
+llama-mcp-models migrate-layout
+```
 
 ## Removing & Pruning
 

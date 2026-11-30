@@ -1,5 +1,12 @@
 # Changelog
 
+## [1.1.0] - 2026-11-30
+
+- **Added (`F28`):** Configurable `system_prompt`, `show_thinking`, `modalities_in`, and `modalities_out` in `models.ini` (`[*]` and `[preset]`) with per-call overrides on `ask_preset` / `ask_batch` (`json_schema` forces `show_thinking = False`), `preset_metadata` in `get_bridge_status()`, direct `models.ini` pass-through, and targeted `WARNING` -> `INFO` log reclassification for bridge-owned keys.
+- **Added (`F29`, `F30`):** Per-model `models/<slug>/` subdirectory layout for new downloads and Ollama imports, recursive `prune_unreferenced_models()` cleanup, and opt-in `llama-mcp-models migrate-layout [--dry-run]`.
+- **Added (`F31`):** Ollama `projector` (`mmproj`) and `system` (`system_prompt`) layer extraction, plus GGUF header detection for `clip.has_vision_encoder`, `clip.has_audio_encoder`, and TTS architectures.
+- **Fixed (`B26`):** Case-folded `mmproj` and shared-model path collision detection in `_run_doctor()`.
+
 ## [1.0.9] - 2026-11-30
 
 - **Changed:** Switched `.github/workflows/release.yml` PyPI publishing to `pypa/gh-action-pypi-publish@release/v1` with OIDC Trusted Publishing (`permissions: id-token: write`, `environment: pypi`) for automatic PEP 740 provenance attestations (`C24`).
