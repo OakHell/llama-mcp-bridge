@@ -24,8 +24,7 @@ def _reset_global_singletons():
     from llama_mcp_bridge import bridge, config, http_resilience
 
     config._CONFIG_CACHE.clear()
-    http_resilience.DEFAULT_HTTP_CLIENT._state = "closed"
-    http_resilience.DEFAULT_HTTP_CLIENT._failures = 0
+    http_resilience.DEFAULT_HTTP_CLIENT.reset()
     bridge._CACHED_HARDWARE = None
     bridge._LEASE_TRACKER = None
     bridge._MODELS_INI_STATE = None

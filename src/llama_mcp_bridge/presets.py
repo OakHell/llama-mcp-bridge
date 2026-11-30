@@ -979,22 +979,35 @@ def migrate_models_layout(
         )
 
     moves: list[tuple[Path, Path]] = []
-    for sec in cp.sections():
-        if sec == "*":
-            continue
-        slug = "".join(c if c.isalnum() or c in "-_." else "_" for c in sec).strip("_") or "preset"
-        for key in ("model", "mmproj"):
-            if not cp.has_option(sec, key):
+    completed: list[tuple[Path, Path]] = []
+    try:
+        for sec in cp.sections():
+            if sec == "*":
                 continue
-            src = Path(cp.get(sec, key)).expanduser()
-            if src.parent.resolve() != models_dir.resolve() or not src.is_file():
-                continue
-            dest = models_dir / slug / src.name
-            moves.append((src, dest))
-            if not dry_run:
-                dest.parent.mkdir(parents=True, exist_ok=True)
-                src.replace(dest)
-                cp.set(sec, key, str(dest))
+            slug = "".join(c if c.isalnum() or c in "-_." else "_" for c in sec).strip("_") or "preset"
+            for key in ("model", "mmproj"):
+                if not cp.has_option(sec, key):
+                    continue
+                raw_val = cp.get(sec, key)
+                src = Path(raw_val).expanduser()
+                if not src.is_absolute():
+                    src = models_dir / src
+                if src.parent.resolve() != models_dir.resolve() or not src.is_file():
+                    continue
+                dest = models_dir / slug / src.name
+                if dest.exists():
+                    raise RuntimeError(f"Destination already exists: {dest}")
+                moves.append((src, dest))
+                if not dry_run:
+                    dest.parent.mkdir(parents=True, exist_ok=True)
+                    src.replace(dest)
+                    completed.append((src, dest))
+                    cp.set(sec, key, str(dest))
+    except Exception:
+        for src, dest in reversed(completed):
+            if dest.exists() and not src.exists():
+                dest.replace(src)
+        raise
 
     if moves and not dry_run:
         tmp_ini = models_ini.with_suffix(".ini.tmp")

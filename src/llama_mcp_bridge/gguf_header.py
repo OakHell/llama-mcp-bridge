@@ -107,15 +107,19 @@ def _read_string(fh: BinaryIO) -> str:
     return _read_exact(fh, length).decode("utf-8", errors="replace")
 
 
-def _skip_value(fh: BinaryIO, val_type: int) -> None:
+def _skip_value(fh: BinaryIO, val_type: int, file_size: int | None = None) -> None:
     if val_type in _SCALAR_FORMATS:
         _, size = _SCALAR_FORMATS[val_type]
+        if file_size is not None and fh.tell() + size > file_size:
+            raise ValueError("Unexpected EOF while skipping GGUF scalar.")
         _read_exact(fh, size)
         return
     if val_type == _TYPE_STRING:
         (length,) = struct.unpack("<Q", _read_exact(fh, 8))
         if length > 16 * 1024 * 1024:
             raise ValueError(f"GGUF string length exceeds safety bound: {length}")
+        if file_size is not None and fh.tell() + length > file_size:
+            raise ValueError("Unexpected EOF while skipping GGUF string.")
         fh.seek(length, 1)
         return
     if val_type == _TYPE_ARRAY:
@@ -124,10 +128,13 @@ def _skip_value(fh: BinaryIO, val_type: int) -> None:
             raise ValueError(f"GGUF array count exceeds safety bound: {count}")
         if elem_type in _SCALAR_FORMATS:
             _, size = _SCALAR_FORMATS[elem_type]
-            fh.seek(size * count, 1)
+            nbytes = size * count
+            if file_size is not None and fh.tell() + nbytes > file_size:
+                raise ValueError("Unexpected EOF while skipping GGUF array.")
+            fh.seek(nbytes, 1)
             return
         for _ in range(count):
-            _skip_value(fh, elem_type)
+            _skip_value(fh, elem_type, file_size=file_size)
         return
     raise ValueError(f"Unsupported GGUF metadata value type: {val_type}")
 
@@ -197,7 +204,7 @@ def parse_gguf_header(path: Path | str) -> GgufMetadata:
             key = _read_string(fh)
             (val_type,) = struct.unpack("<I", _read_exact(fh, 4))
             if key.startswith("tokenizer."):
-                _skip_value(fh, val_type)
+                _skip_value(fh, val_type, file_size=file_size)
                 continue
             raw_kv[key] = _read_value(fh, val_type)
 
@@ -206,6 +213,8 @@ def parse_gguf_header(path: Path | str) -> GgufMetadata:
         raise ValueError(f"Missing 'general.architecture' in GGUF header: {gguf_path.name}")
 
     n_layers_raw = raw_kv.get(f"{arch}.block_count")
+    if n_layers_raw is None and arch == "clip":
+        n_layers_raw = raw_kv.get("clip.vision.block_count") or raw_kv.get("clip.audio.block_count")
     if n_layers_raw is None:
         raise ValueError(f"Missing '{arch}.block_count' in GGUF header: {gguf_path.name}")
     n_layers = int(n_layers_raw)

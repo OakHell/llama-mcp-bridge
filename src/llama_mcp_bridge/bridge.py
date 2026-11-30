@@ -916,7 +916,7 @@ def ask_preset(
             )
             return clean_mcp_output(
                 raw,
-                include_audit_notice=getattr(cfg, "include_audit_notice", True),
+                include_audit_notice=(json_schema is None and getattr(cfg, "include_audit_notice", True)),
                 show_thinking=effective_show_thinking,
             )
         full_prompt = chunk_prompts[0]
@@ -949,7 +949,7 @@ def ask_preset(
     )
     return clean_mcp_output(
         raw,
-        include_audit_notice=getattr(cfg, "include_audit_notice", True),
+        include_audit_notice=(json_schema is None and getattr(cfg, "include_audit_notice", True)),
         show_thinking=effective_show_thinking,
     )
 
@@ -1020,7 +1020,11 @@ async def ask_batch(
                     timeout_s,
                     ctx,
                 )
-                cleaned = clean_mcp_output(raw, show_thinking=effective_show_thinking)
+                cleaned = clean_mcp_output(
+                    raw,
+                    include_audit_notice=not bool(parsed_schema),
+                    show_thinking=effective_show_thinking,
+                )
                 ok = not cleaned.startswith("Error:")
                 return {"index": idx, "ok": ok, "output": cleaned}
             except (RuntimeError, OSError, ValueError) as exc:
