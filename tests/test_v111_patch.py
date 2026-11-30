@@ -148,3 +148,29 @@ def test_v120_supervisor_stop_warns_when_externally_managed(
         ok = sup.stop()
     assert ok is False
     assert "externally managed" in capsys.readouterr().out
+
+
+def test_v120_migrate_v111_layout_with_sibling_symlink(tmp_path: Path) -> None:
+    import os
+
+    models_dir = tmp_path / "models"
+    (models_dir / "coder").mkdir(parents=True)
+    (models_dir / "coder-long").mkdir(parents=True)
+    coder_file = models_dir / "coder" / "shared.gguf"
+    coder_file.write_bytes(b"GGUF")
+    sibling_link = models_dir / "coder-long" / "shared.gguf"
+    os.symlink(os.path.relpath(coder_file, sibling_link.parent), sibling_link)
+
+    ini = tmp_path / "models.ini"
+    ini.write_text(
+        f"[coder]\nmodel = {coder_file}\n\n[coder-long]\nmodel = {sibling_link}\n",
+        encoding="utf-8",
+    )
+
+    presets.migrate_models_layout(ini, models_dir, dry_run=False)
+    canon = models_dir / "canonical" / "shared" / "shared.gguf"
+    assert canon.is_file()
+    assert (models_dir / "coder" / "shared.gguf").is_symlink()
+    assert (models_dir / "coder-long" / "shared.gguf").is_symlink()
+    assert (models_dir / "coder" / "shared.gguf").resolve() == canon.resolve()
+    assert (models_dir / "coder-long" / "shared.gguf").resolve() == canon.resolve()

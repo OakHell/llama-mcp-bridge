@@ -649,7 +649,10 @@ def remove_models_from_ini(
     deleted: list[str] = []
     if delete_files:
         for lnk in candidate_links:
-            if lnk.is_symlink() or (lnk.is_file() and lnk.resolve() not in still_referenced_resolved):
+            if lnk.is_symlink() or (
+                lnk.is_file()
+                and (lnk.parent.resolve() != models_root or lnk.resolve() not in still_referenced_resolved)
+            ):
                 lnk.unlink(missing_ok=True)
                 deleted.append(lnk.name)
         for canon in sorted(candidate_canonicals - still_referenced_resolved):
@@ -996,68 +999,70 @@ def migrate_models_layout(
     def _slug(raw: str) -> str:
         return "".join(c if c.isalnum() or c in "-_." else "_" for c in raw).strip("_") or "preset"
 
+    snapshot: list[tuple[str, str, str, str, Path, Path]] = []
+    for sec in cp.sections():
+        if sec == "*":
+            continue
+        preset_slug = _slug(sec)
+        model_stem_slug = preset_slug
+        if cp.has_option(sec, "model"):
+            m_raw = Path(cp.get(sec, "model")).expanduser()
+            model_stem_slug = _slug(m_raw.stem.lower())
+        for key in ("model", "mmproj"):
+            if not cp.has_option(sec, key):
+                continue
+            raw_val = cp.get(sec, key)
+            src = Path(raw_val).expanduser()
+            if not src.is_absolute():
+                src = models_dir / src
+            if not src.exists() and not src.is_symlink():
+                continue
+            resolved_src = src.resolve()
+            if not resolved_src.is_file():
+                continue
+            snapshot.append((sec, key, preset_slug, model_stem_slug, src, resolved_src))
+
     moves: list[tuple[Path, Path]] = []
     completed: list[tuple[Path, Path]] = []
     created_links: list[Path] = []
     canonical_map: dict[Path, Path] = {}
     canonical_root = models_dir / "canonical"
     try:
-        for sec in cp.sections():
-            if sec == "*":
+        for sec, key, preset_slug, model_stem_slug, src, resolved_src in snapshot:
+            preset_dest = models_dir / preset_slug / src.name
+            canon_dest = canonical_root / model_stem_slug / src.name
+
+            if resolved_src not in canonical_map:
+                if canon_dest.exists() and resolved_src != canon_dest.resolve():
+                    raise RuntimeError(f"Canonical destination collision: {canon_dest}")
+                if resolved_src != (canon_dest.resolve() if canon_dest.exists() else None):
+                    moves.append((resolved_src, canon_dest))
+                    if not dry_run:
+                        canon_dest.parent.mkdir(parents=True, exist_ok=True)
+                        if resolved_src != canon_dest:
+                            resolved_src.replace(canon_dest)
+                            completed.append((resolved_src, canon_dest))
+                canonical_map[resolved_src] = canon_dest
+
+            target_canon = canonical_map[resolved_src]
+            if src.is_symlink() and src.resolve() == target_canon.resolve() and src == preset_dest:
                 continue
-            preset_slug = _slug(sec)
-            model_stem_slug = preset_slug
-            if cp.has_option(sec, "model"):
-                m_raw = Path(cp.get(sec, "model")).expanduser()
-                model_stem_slug = _slug(m_raw.stem.lower())
 
-            for key in ("model", "mmproj"):
-                if not cp.has_option(sec, key):
-                    continue
-                raw_val = cp.get(sec, key)
-                src = Path(raw_val).expanduser()
-                if not src.is_absolute():
-                    src = models_dir / src
-                if src in canonical_map:
-                    target_canon = canonical_map[src]
-                else:
-                    if not src.exists() and not src.is_symlink():
-                        continue
-                    resolved_src = src.resolve()
-                    if not resolved_src.is_file():
-                        continue
-                    canon_dest = canonical_root / model_stem_slug / src.name
-                    if resolved_src not in canonical_map:
-                        if resolved_src != canon_dest.resolve() if canon_dest.exists() else True:
-                            moves.append((resolved_src, canon_dest))
-                            if not dry_run:
-                                canon_dest.parent.mkdir(parents=True, exist_ok=True)
-                                if resolved_src != canon_dest:
-                                    resolved_src.replace(canon_dest)
-                                    completed.append((resolved_src, canon_dest))
-                        canonical_map[resolved_src] = canon_dest
-                    canonical_map[src] = canonical_map[resolved_src]
-                    target_canon = canonical_map[src]
-
-                preset_dest = models_dir / preset_slug / src.name
-                if src.is_symlink() and src.resolve() == target_canon.resolve() and src == preset_dest:
-                    continue
-
-                moves.append((target_canon, preset_dest))
-                if not dry_run:
-                    preset_dest.parent.mkdir(parents=True, exist_ok=True)
-                    if (preset_dest.is_symlink() or preset_dest.exists()) and preset_dest.resolve() != target_canon.resolve():
-                        preset_dest.unlink(missing_ok=True)
-                    if not preset_dest.exists() and not preset_dest.is_symlink():
+            moves.append((target_canon, preset_dest))
+            if not dry_run:
+                preset_dest.parent.mkdir(parents=True, exist_ok=True)
+                if (preset_dest.is_symlink() or preset_dest.exists()) and preset_dest.resolve() != target_canon.resolve():
+                    preset_dest.unlink(missing_ok=True)
+                if not preset_dest.exists() and not preset_dest.is_symlink():
+                    try:
+                        os.symlink(os.path.relpath(target_canon, preset_dest.parent), preset_dest)
+                    except OSError:
                         try:
-                            os.symlink(os.path.relpath(target_canon, preset_dest.parent), preset_dest)
+                            os.link(target_canon, preset_dest)
                         except OSError:
-                            try:
-                                os.link(target_canon, preset_dest)
-                            except OSError:
-                                shutil.copy2(target_canon, preset_dest)
-                        created_links.append(preset_dest)
-                    cp.set(sec, key, str(preset_dest))
+                            shutil.copy2(target_canon, preset_dest)
+                    created_links.append(preset_dest)
+                cp.set(sec, key, str(preset_dest))
     except Exception:
         for lnk in reversed(created_links):
             lnk.unlink(missing_ok=True)
