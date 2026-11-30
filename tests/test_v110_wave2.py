@@ -67,7 +67,7 @@ def test_f30_migrate_layout_dry_run_and_online_refusal(
     monkeypatch.setenv("LLAMA_MCP_HOME", str(tmp_path))
 
     dry_moves = presets.migrate_models_layout(ini, models_dir, dry_run=True)
-    assert len(dry_moves) == 1
+    assert len(dry_moves) == 2
     assert flat_gguf.is_file()
     assert str(flat_gguf) in ini.read_text(encoding="utf-8")
 
@@ -80,21 +80,23 @@ def test_f30_migrate_layout_dry_run_and_online_refusal(
     assert exc_info.value.code == 1
     assert "ONLINE" in capsys.readouterr().out
 
-    # Shared flat file across two presets migrates into canonical p1/ + relative symlink in p2/
+    # Shared flat file across two presets migrates into canonical/shared/ + symlinks in p1/ and p2/
     shared_gguf = models_dir / "shared.gguf"
     shared_gguf.write_bytes(b"GGUF")
     shared_ini = tmp_path / "shared.ini"
     shared_ini.write_text(f"[p1]\nmodel = {shared_gguf}\n\n[p2]\nmodel = {shared_gguf}\n", encoding="utf-8")
     shared_moves = presets.migrate_models_layout(shared_ini, models_dir, dry_run=False)
-    assert len(shared_moves) == 2
-    assert (models_dir / "p1" / "shared.gguf").is_file()
+    assert len(shared_moves) == 3
+    assert (models_dir / "canonical" / "shared" / "shared.gguf").is_file()
+    assert (models_dir / "p1" / "shared.gguf").is_symlink()
     assert (models_dir / "p2" / "shared.gguf").is_symlink()
 
     moves = presets.migrate_models_layout(ini, models_dir, dry_run=False)
-    assert len(moves) == 1
+    assert len(moves) == 2
     assert not flat_gguf.exists()
     migrated = models_dir / "digest" / "digest.gguf"
-    assert migrated.is_file()
+    assert migrated.is_symlink()
+    assert (models_dir / "canonical" / "digest" / "digest.gguf").is_file()
     cp = configparser.ConfigParser(interpolation=None)
     cp.read(ini, encoding="utf-8")
     assert cp.get("digest", "model") == str(migrated)

@@ -42,10 +42,12 @@ def test_v111_migrate_layout_moves_shared_to_underscore_shared_and_refuses_onlin
     assert "ONLINE" in capsys.readouterr().out
 
     moves = presets.migrate_models_layout(ini, models_dir, dry_run=False)
-    assert len(moves) == 3
-    assert (models_dir / "coder" / "shared.gguf").is_file()
+    assert len(moves) == 5
+    assert (models_dir / "canonical" / "shared" / "shared.gguf").is_file()
+    assert (models_dir / "canonical" / "digest" / "digest.gguf").is_file()
+    assert (models_dir / "coder" / "shared.gguf").is_symlink()
     assert (models_dir / "coder-long" / "shared.gguf").is_symlink()
-    assert (models_dir / "digest" / "digest.gguf").is_file()
+    assert (models_dir / "digest" / "digest.gguf").is_symlink()
     cp = configparser.ConfigParser(interpolation=None)
     cp.read(ini, encoding="utf-8")
     assert cp.get("coder", "model") == str(models_dir / "coder" / "shared.gguf")
@@ -68,13 +70,15 @@ def test_v111_migrate_layout_symlink_oserror_falls_back_to_hardlink(
 
     monkeypatch.setattr(presets.os, "symlink", _fail_symlink)
     moves = presets.migrate_models_layout(ini, models_dir, dry_run=False)
-    assert len(moves) == 2
+    assert len(moves) == 3
+    canon_file = models_dir / "canonical" / "shared" / "shared.gguf"
     p1_file = models_dir / "p1" / "shared.gguf"
     p2_file = models_dir / "p2" / "shared.gguf"
+    assert canon_file.is_file()
     assert p1_file.is_file()
     assert p2_file.is_file()
     assert not p2_file.is_symlink()
-    assert p1_file.stat().st_ino == p2_file.stat().st_ino
+    assert canon_file.stat().st_ino == p2_file.stat().st_ino
 
 
 def test_v111_bridge_cli_rejects_unknown_flag_and_supports_stop_and_status(

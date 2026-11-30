@@ -956,35 +956,30 @@ def migrate_models_layout(
     *,
     dry_run: bool = False,
 ) -> list[tuple[Path, Path]]:
-    """Move flat models/*.gguf and mmproj files into models/<slug>/ subdirectories and update models.ini."""
+    """Migrate flat or v1.1.1 layouts into models/canonical/<model-stem>/ + models/<preset>/ symlinks."""
     if not models_ini.is_file():
         return []
     cp = configparser.ConfigParser(interpolation=None)
     cp.read(models_ini, encoding="utf-8")
 
-    # Detect shared flat files across multiple presets
-    usage: dict[Path, list[str]] = {}
-    for sec in cp.sections():
-        if sec == "*":
-            continue
-        for key in ("model", "mmproj"):
-            if cp.has_option(sec, key):
-                p = Path(cp.get(sec, key)).expanduser()
-                if not p.is_absolute():
-                    p = models_dir / p
-                if p.parent.resolve() == models_dir.resolve() and p.is_file():
-                    usage.setdefault(p.resolve(), []).append(sec)
+    def _slug(raw: str) -> str:
+        return "".join(c if c.isalnum() or c in "-_." else "_" for c in raw).strip("_") or "preset"
 
     moves: list[tuple[Path, Path]] = []
     completed: list[tuple[Path, Path]] = []
     created_links: list[Path] = []
-    seen_targets: set[str] = set()
     canonical_map: dict[Path, Path] = {}
+    canonical_root = models_dir / "canonical"
     try:
         for sec in cp.sections():
             if sec == "*":
                 continue
-            slug = "".join(c if c.isalnum() or c in "-_." else "_" for c in sec).strip("_") or "preset"
+            preset_slug = _slug(sec)
+            model_stem_slug = preset_slug
+            if cp.has_option(sec, "model"):
+                m_raw = Path(cp.get(sec, "model")).expanduser()
+                model_stem_slug = _slug(m_raw.stem.lower())
+
             for key in ("model", "mmproj"):
                 if not cp.has_option(sec, key):
                     continue
@@ -992,40 +987,46 @@ def migrate_models_layout(
                 src = Path(raw_val).expanduser()
                 if not src.is_absolute():
                     src = models_dir / src
-                if src.parent.resolve() != models_dir.resolve():
-                    continue
-                resolved_src = src.resolve()
-                dest = models_dir / slug / src.name
-                dest_key = dest.as_posix().lower()
-                if dest_key in seen_targets or dest.exists():
-                    raise RuntimeError(f"Destination collision or already exists: {dest}")
-                seen_targets.add(dest_key)
+                if src in canonical_map:
+                    target_canon = canonical_map[src]
+                else:
+                    if not src.exists() and not src.is_symlink():
+                        continue
+                    resolved_src = src.resolve()
+                    if not resolved_src.is_file():
+                        continue
+                    canon_dest = canonical_root / model_stem_slug / src.name
+                    if resolved_src not in canonical_map:
+                        if resolved_src != canon_dest.resolve() if canon_dest.exists() else True:
+                            moves.append((resolved_src, canon_dest))
+                            if not dry_run:
+                                canon_dest.parent.mkdir(parents=True, exist_ok=True)
+                                if resolved_src != canon_dest:
+                                    resolved_src.replace(canon_dest)
+                                    completed.append((resolved_src, canon_dest))
+                        canonical_map[resolved_src] = canon_dest
+                    canonical_map[src] = canonical_map[resolved_src]
+                    target_canon = canonical_map[src]
 
-                if resolved_src in canonical_map:
-                    canon_dest = canonical_map[resolved_src]
-                    moves.append((canon_dest, dest))
-                    if not dry_run:
-                        dest.parent.mkdir(parents=True, exist_ok=True)
+                preset_dest = models_dir / preset_slug / src.name
+                if src.is_symlink() and src.resolve() == target_canon.resolve() and src == preset_dest:
+                    continue
+
+                moves.append((target_canon, preset_dest))
+                if not dry_run:
+                    preset_dest.parent.mkdir(parents=True, exist_ok=True)
+                    if (preset_dest.is_symlink() or preset_dest.exists()) and preset_dest.resolve() != target_canon.resolve():
+                        preset_dest.unlink(missing_ok=True)
+                    if not preset_dest.exists() and not preset_dest.is_symlink():
                         try:
-                            os.symlink(os.path.relpath(canon_dest, dest.parent), dest)
+                            os.symlink(os.path.relpath(target_canon, preset_dest.parent), preset_dest)
                         except OSError:
                             try:
-                                os.link(canon_dest, dest)
+                                os.link(target_canon, preset_dest)
                             except OSError:
-                                shutil.copy2(canon_dest, dest)
-                        created_links.append(dest)
-                        cp.set(sec, key, str(dest))
-                    continue
-
-                if not src.is_file():
-                    continue
-                moves.append((src, dest))
-                if not dry_run:
-                    dest.parent.mkdir(parents=True, exist_ok=True)
-                    src.replace(dest)
-                    completed.append((src, dest))
-                    canonical_map[resolved_src] = dest
-                    cp.set(sec, key, str(dest))
+                                shutil.copy2(target_canon, preset_dest)
+                        created_links.append(preset_dest)
+                    cp.set(sec, key, str(preset_dest))
     except Exception:
         for lnk in reversed(created_links):
             lnk.unlink(missing_ok=True)
