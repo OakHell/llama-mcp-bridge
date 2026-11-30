@@ -1,5 +1,11 @@
 # Changelog
 
+## [1.0.9] - 2026-11-30
+
+- **Changed:** Switched `.github/workflows/release.yml` PyPI publishing to `pypa/gh-action-pypi-publish@release/v1` with OIDC Trusted Publishing (`permissions: id-token: write`, `environment: pypi`) for automatic PEP 740 provenance attestations (`C24`).
+- **Fixed:** `_run_doctor()` in `installer.py` now displays raw configured preset names directly instead of prefixing them with `ask_` (`B25`), covered by `T35`.
+- **Chore:** Increased `.github/dependabot.yml` `open-pull-requests-limit` to `15` with `minor`/`patch` grouping for `uv` and `github-actions`.
+
 ## [1.0.8] - 2026-11-29
 
 - **Fixed:** Enforced the 5-static-tools-only MCP surface (`get_bridge_status`, `ask_preset`, `ask_batch`, `warmup_model`, `unload_model`) without dynamic `ask_<preset>` registration.

@@ -5,13 +5,14 @@ on:
     tags:
       - 'v*'
 
-permissions:
-  contents: write
-  id-token: write
+permissions: {}
 
 jobs:
   release:
     runs-on: ubuntu-latest
+    permissions:
+      contents: write
+      id-token: write
     steps:
       - name: Checkout code
         uses: actions/checkout@v7
@@ -71,11 +72,8 @@ jobs:
           name: dist
           path: dist/
 
-      - name: Set up uv
-        uses: astral-sh/setup-uv@v5
-
-      - name: Publish to PyPI via Trusted Publishing
-        run: uv publish --trusted-publishing always
+      - name: Publish to PyPI via Trusted Publishing (with PEP 740 attestations)
+        uses: pypa/gh-action-pypi-publish@release/v1
 
   publish-mcp-registry:
     runs-on: ubuntu-latest

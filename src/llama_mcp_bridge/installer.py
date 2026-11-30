@@ -5,7 +5,6 @@ import configparser
 import importlib.metadata
 import json
 import os
-import re
 import shutil
 import subprocess
 import sys
@@ -209,8 +208,6 @@ def ps_main(json_output: bool = False) -> None:
 
 def _run_doctor(json_output: bool = False, verify_sha: bool = False) -> int:
     """Run an end-to-end diagnostic check and return exit code (0=ok/warn, 1=fail)."""
-    from llama_mcp_bridge.bridge import _BUILTIN_TOOL_MAP
-
     console = Console()
     cfg = load_config()
     workspace = Path(cfg.workspace)
@@ -296,14 +293,7 @@ def _run_doctor(json_output: bool = False, verify_sha: bool = False) -> int:
                     if not mp.is_file() or mp.stat().st_size == 0:
                         missing_models.append(str(mp))
             if sec != "*":
-                if sec in _BUILTIN_TOOL_MAP:
-                    preset_tools.append(_BUILTIN_TOOL_MAP[sec].__name__)
-                else:
-                    safe_suffix = re.sub(r"[^a-zA-Z0-9_]", "_", sec).strip("_")
-                    if safe_suffix:
-                        preset_tools.append(f"ask_{safe_suffix}")
-                    else:
-                        unregistered_presets.append(sec)
+                preset_tools.append(sec)
 
     free_gb = _free_disk_gb(Path(cfg.models_dir))
     disk_note = f" ({free_gb:.1f} GB free)" if free_gb is not None else ""

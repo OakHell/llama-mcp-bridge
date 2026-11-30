@@ -82,6 +82,10 @@ Locked in the [STABILITY.md](STABILITY.md) `1.x` contract across all 5 CLI entry
 - **PyPI & MCP Registry:** Consolidated PyPI Trusted Publishing into [`.github/workflows/release.yml`](.github/workflows/release.yml) alongside [`server.json`](server.json) for the Official MCP Registry.
 - **Docs:** Clarified across [`README.md`](README.md) and [`docs/models.md`](docs/models.md) that the curated starter pack uses **7 GGUF models acting as 9 specialist presets**.
 
+### `v1.0.9` — Supply-Chain Provenance & Doctor Polish
+- **PyPI OIDC Attestations (`C24`):** Switched `.github/workflows/release.yml` PyPI publishing to `pypa/gh-action-pypi-publish@release/v1` with `permissions: id-token: write` and `environment: pypi` for automatic PEP 740 provenance attestations.
+- **Doctor Preset Formatting (`B25`, `T35`):** Updated `_run_doctor()` to display raw configured preset names without the deprecated `ask_` prefix.
+
 ### `v1.0.8` — Core Hardening, 5-Static-Tool Surface & CLI Polish
 - **MCP Surface & Runtime:** Enforced the 5-static-tools-only surface (`get_bridge_status`, `ask_preset`, `ask_batch`, `warmup_model`, `unload_model`), wired `/tokenize` and `chunk_files_for_budget()` map-reduce, and fixed `ModelLeaseTracker` eviction and lease rollback.
 - **Config, Discovery & Hardware:** Switched all INI readers to `ConfigParser(interpolation=None)`, normalised POSIX globs in `discovery.py`, filtered Intel PCI display classes, sorted Windows WMI GPUs, and protected JSONC configs in `client_config.py`.

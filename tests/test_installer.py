@@ -25,3 +25,25 @@ def test_b24_doctor_warns_when_models_ini_missing(
     checks = {c["check"]: c for c in report["checks"]}
     assert checks["GGUF files"]["status"] == "WARN"
     assert "Skipped" in checks["GGUF files"]["details"]
+
+
+def test_t35_doctor_lists_raw_preset_names(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]) -> None:
+    """T35: Verify _run_doctor() lists raw preset names without the deprecated ask_ prefix (B25)."""
+    from llama_mcp_bridge.installer import _run_doctor
+
+    ws = tmp_path / "ws"
+    ws.mkdir()
+    gguf = ws / "model.gguf"
+    gguf.write_bytes(b"GGUF")
+    (ws / "models.ini").write_text(f"[*]\nmodels-max = 1\n\n[digest]\nmodel = {gguf}\n\n[coder-fast]\nmodel = {gguf}\n", encoding="utf-8")
+    (ws / "bridge.ini").write_text(f"[bridge]\nworkspace = {ws}\nmodels_ini = {ws / 'models.ini'}\n", encoding="utf-8")
+    monkeypatch.setenv("LLAMA_MCP_HOME", str(ws))
+
+    _run_doctor(json_output=True)
+    payload = json.loads(capsys.readouterr().out)
+    checks = {c["check"]: c for c in payload["checks"]}
+    details = checks["Preset tools"]["details"]
+    assert "digest" in details
+    assert "coder-fast" in details
+    assert "ask_digest" not in details
+    assert "ask_coder_fast" not in details

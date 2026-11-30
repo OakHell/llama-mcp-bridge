@@ -10,13 +10,6 @@
 
 ---
 
-## Target: `v1.0.9`
-- [ ] **C24 — PyPI Trusted Publishing OIDC attestations (`.github/workflows/release.yml`):** Switch PyPI publishing to `pypa/gh-action-pypi-publish@release/v1` with `permissions: id-token: write` and `environment: pypi` (no static API token) so PEP 740 digital provenance attestations attach automatically.
-- [ ] **B25 — Fix stale `ask_<preset>` prefix in `--doctor` output (`installer.py`):** Display configured preset names directly in `_run_doctor()` instead of prefixing with `ask_`.
-- [ ] **T35 — Unit test for `--doctor` preset name formatting (`tests/test_installer.py`):** Verify `_run_doctor()` lists raw preset names without the deprecated `ask_` prefix (`B25`).
-
----
-
 ## Target: `v1.1.0`
 - [ ] **F28 — Configurable `system_prompt` and `show_thinking` in `models.ini` and MCP calls (`config.py`, `presets.py`, `supervisor.py`, `hygiene.py`, `bridge.py`):** Support `system_prompt` and `show_thinking` in `models.ini` (`[*]` and `[preset]`) plus optional `system_prompt` and `show_thinking` parameters on `ask_preset` and `ask_batch`; write a derived runtime INI (`<workspace>/.runtime/llama-models.ini`) stripping bridge-only keys via `ConfigParser(interpolation=None)` before spawning `llama-server`; force `show_thinking = False` when `json_schema` is used; expose resolved `system_prompt`, `show_thinking`, and modalities in `get_bridge_status()`.
 - [ ] **F29 — Per-model subdirectory layout `models/<slug>/` (`presets.py`, `model_download.py`, `models_cli.py`, `ollama_import.py`):** Store newly downloaded or imported model weights and `mmproj` projectors in `models/<slug>/<upstream-file>.gguf` subdirectories to prevent `mmproj-BF16.gguf` collisions while preserving compatibility with existing flat `models/*.gguf` files.
@@ -106,6 +99,9 @@
 - [x] **v1.0.8 — `signing.py` Cosign v2+ keyless verification (`signing.py`):** Used `DEFAULT_HTTP_CLIENT` with `User-Agent` and added Cosign v2+ `--certificate-identity-regexp` / `--certificate-oidc-issuer-regexp` flags.
 - [x] **v1.0.8 — `gguf_header.py` tokenizer array skipping (`gguf_header.py`):** Skipped `tokenizer.*` arrays via `_skip_value()` without loading hundreds of thousands of strings into RAM, and handled array-valued `sliding_window` safely.
 - [x] **v1.0.8 — `ps_main()` `argparse` CLI flags (`installer.py`):** Replaced raw `sys.argv` checks with `argparse` supporting `--version`, `--dir`, `--workspace-name`, `--log-level`, `--log-format`, and `--json`, falling back to `"No presets configured."`.
+- [x] **C24 (`v1.0.9`) — PyPI Trusted Publishing OIDC attestations (`.github/workflows/release.yml`):** Switched PyPI publishing to `pypa/gh-action-pypi-publish@release/v1` with `permissions: id-token: write` and `environment: pypi` for automatic PEP 740 provenance attestations.
+- [x] **B25 (`v1.0.9`) — Fix stale `ask_<preset>` prefix in `--doctor` output (`installer.py`):** Display configured preset names directly in `_run_doctor()` instead of prefixing with `ask_`.
+- [x] **T35 (`v1.0.9`) — Unit test for `--doctor` preset name formatting (`tests/test_installer.py`):** Verify `_run_doctor()` lists raw preset names without the deprecated `ask_` prefix (`B25`).
 
 </details>
 
