@@ -337,7 +337,7 @@ def main() -> None:
     parser.add_argument(
         "action",
         nargs="?",
-        choices=["list", "add", "remove", "migrate-layout"],
+        choices=["list", "add", "remove", "migrate-layout", "import"],
         help="Action to run.",
     )
     parser.add_argument("presets", nargs="*", help="Preset names for add/remove.")
@@ -348,6 +348,14 @@ def main() -> None:
     source_group.add_argument("--hf", type=str, metavar="REPO[:QUANT]", help="Add from any Hugging Face repo.")
     source_group.add_argument("--file", type=str, metavar="PATH", help="Add from a local .gguf file.")
     parser.add_argument("--mmproj", type=str, metavar="PATH_OR_NAME", help="Optional mmproj filename or path.")
+    parser.add_argument(
+        "--mode",
+        choices=["auto", "symlink", "hardlink", "copy", "move"],
+        default="auto",
+        help="Ingestion mode for import/add (default: auto).",
+    )
+    parser.add_argument("--name", type=str, metavar="SLUG", help="Canonical directory slug for import.")
+    parser.add_argument("--canonical", type=str, metavar="SLUG", help="Link an existing canonical model slug into a preset.")
     parser.add_argument(
         "--tune-mode",
         choices=["conservative", "approximate"],
@@ -376,6 +384,28 @@ def main() -> None:
     add_targets = args.add_flag or (args.presets if args.action == "add" else None)
     remove_targets = args.remove_flag or (args.presets if args.action == "remove" else None)
 
+    if args.action == "import":
+        if not args.presets:
+            print("Error: 'import' requires a model file path.")
+            sys.exit(1)
+        from llama_mcp_bridge.presets import import_to_canonical
+
+        try:
+            canon_m, canon_mm = import_to_canonical(
+                Path(args.presets[0]),
+                models_dir,
+                mmproj_path=Path(args.mmproj) if args.mmproj else None,
+                mode=args.mode,
+                canonical_name=args.name,
+            )
+        except (FileNotFoundError, ValueError, RuntimeError) as exc:
+            print(f"Error: {exc}")
+            sys.exit(1)
+        print(f"Imported canonical model: {canon_m}")
+        if canon_mm:
+            print(f"Imported canonical mmproj: {canon_mm}")
+        return
+
     if args.action == "migrate-layout":
         from llama_mcp_bridge.presets import migrate_models_layout
         from llama_mcp_bridge.supervisor import LlamaSupervisor
@@ -394,6 +424,34 @@ def main() -> None:
         prefix = "[DRY-RUN] Would move" if args.dry_run else "Moved"
         for src, dest in moves:
             print(f"{prefix} {src} -> {dest}")
+        return
+
+    if args.action == "add" and args.canonical:
+        if not args.presets:
+            print("Error: 'add --canonical' requires a preset name.")
+            sys.exit(1)
+        from llama_mcp_bridge.presets import link_canonical_to_preset, merge_custom_preset_ini
+
+        canon_dir = models_dir / "canonical" / args.canonical
+        ggufs = sorted(p for p in canon_dir.glob("*.gguf") if "mmproj" not in p.name.lower()) if canon_dir.is_dir() else []
+        if not ggufs:
+            print(f"Error: No canonical GGUF found in {canon_dir}")
+            sys.exit(1)
+        mm_ggufs = sorted(p for p in canon_dir.glob("*.gguf") if "mmproj" in p.name.lower())
+        preset_name = args.presets[0]
+        preset_dir = models_dir / preset_name
+        linked_m = link_canonical_to_preset(ggufs[0], preset_dir)
+        linked_mm = link_canonical_to_preset(mm_ggufs[0], preset_dir) if mm_ggufs else None
+        merge_custom_preset_ini(
+            existing_path=models_ini,
+            profile=profile,
+            residency=cfg.residency,
+            models_dir=models_dir,
+            preset_name=preset_name,
+            model_path=linked_m,
+            mmproj_path=linked_mm,
+        )
+        print(f"Linked canonical '{args.canonical}' -> preset '{preset_name}' ({linked_m})")
         return
 
     if args.import_ollama:

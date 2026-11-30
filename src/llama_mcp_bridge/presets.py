@@ -22,6 +22,8 @@ __all__ = [
     "_VALID_PRESETS",
     "generate_models_ini",
     "get_tier_model_specs",
+    "import_to_canonical",
+    "link_canonical_to_preset",
     "merge_custom_preset_ini",
     "merge_models_ini",
     "migrate_models_layout",
@@ -1077,3 +1079,84 @@ def migrate_models_layout(
             cp.write(fh)
         tmp_ini.replace(models_ini)
     return moves
+
+
+def link_canonical_to_preset(canonical_file: Path, preset_dir: Path) -> Path:
+    """Create a relative symlink (or hardlink/copy fallback on OSError) in preset_dir."""
+    preset_dir.mkdir(parents=True, exist_ok=True)
+    preset_link = preset_dir / canonical_file.name
+    if preset_link.is_symlink() or preset_link.exists():
+        if preset_link.resolve() == canonical_file.resolve():
+            return preset_link
+        preset_link.unlink(missing_ok=True)
+    try:
+        os.symlink(os.path.relpath(canonical_file, preset_dir), preset_link)
+    except OSError:
+        try:
+            os.link(canonical_file, preset_link)
+        except OSError:
+            shutil.copy2(canonical_file, preset_link)
+    return preset_link
+
+
+def import_to_canonical(
+    model_path: Path,
+    models_dir: Path,
+    *,
+    mmproj_path: Path | None = None,
+    mode: str = "auto",
+    canonical_name: str | None = None,
+) -> tuple[Path, Path | None]:
+    """Ingest model_path (and optional mmproj_path) into models/canonical/<slug>/."""
+    if mode not in ("auto", "symlink", "hardlink", "copy", "move"):
+        raise ValueError(f"Unsupported import mode: {mode!r}")
+
+    src_model = model_path.expanduser().resolve()
+    if not src_model.is_file():
+        raise FileNotFoundError(f"Model file not found: {model_path}")
+
+    slug_raw = canonical_name or src_model.stem.lower()
+    slug = "".join(c if c.isalnum() or c in "-_." else "_" for c in slug_raw).strip("_") or "model"
+    canon_dir = models_dir / "canonical" / slug
+    canon_dir.mkdir(parents=True, exist_ok=True)
+
+    models_root = models_dir.resolve()
+
+    def _ingest_one(src: Path) -> Path:
+        dest = canon_dir / src.name
+        if dest.exists() or dest.is_symlink():
+            if dest.resolve() == src.resolve():
+                return dest
+            raise RuntimeError(f"Canonical destination already exists: {dest}")
+
+        eff_mode = mode
+        if eff_mode == "auto":
+            try:
+                src.resolve().relative_to(models_root)
+                eff_mode = "move"
+            except ValueError:
+                eff_mode = "symlink"
+
+        if eff_mode == "symlink":
+            os.symlink(src, dest)
+        elif eff_mode == "hardlink":
+            try:
+                os.link(src, dest)
+            except OSError as exc:
+                raise RuntimeError(
+                    f"Hardlink failed ({exc}); use --mode symlink or --mode copy across filesystems."
+                ) from exc
+        elif eff_mode == "copy":
+            shutil.copy2(src, dest)
+        elif eff_mode == "move":
+            shutil.move(str(src), str(dest))
+        return dest
+
+    canon_model = _ingest_one(src_model)
+    canon_mmproj: Path | None = None
+    if mmproj_path is not None:
+        src_mm = mmproj_path.expanduser().resolve()
+        if not src_mm.is_file():
+            raise FileNotFoundError(f"mmproj file not found: {mmproj_path}")
+        canon_mmproj = _ingest_one(src_mm)
+    return canon_model, canon_mmproj
