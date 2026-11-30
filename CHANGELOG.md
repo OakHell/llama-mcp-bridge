@@ -1,5 +1,15 @@
 # Changelog
 
+## [1.2.0] - 2026-12-01
+
+- **Added:** Two-tier canonical model storage under `models/canonical/<model-stem-slug>/` with relative symlinks in per-preset `models/<preset>/` directories (falling back to `os.link` hardlinks and `shutil.copy2` on Windows), plus canonical placement for tier downloads.
+- **Added:** Split `llama-mcp-models import <model_path> [--mmproj <path>] [--mode {auto,symlink,hardlink,copy,move}] [--name <slug>]` for ingesting local or cross-partition models into `models/canonical/` and `llama-mcp-models add <preset> --canonical <slug>` for wiring multiple presets from a single canonical model.
+- **Added:** Two-table `llama-mcp-models list [--no-prompt]` inventory showing explicit `READY`, `MISSING`, `BROKEN LINK`, and `NOT CONFIGURED` preset statuses alongside an independent `Canonical Models (models/canonical/)` table, missing-weight warnings, and guided preset creation for unassigned canonical models.
+- **Added:** Cross-process `llama-server.pid` persistence in `LlamaSupervisor` so `llama-mcp-bridge --stop` terminates bridge-spawned instances across CLI invocations and warns clearly when `host:port` is externally managed.
+- **Changed:** `migrate_models_layout()` now upgrades flat `models/*.gguf` and `v1.1.1` per-preset symlink layouts idempotently into `models/canonical/` + `models/<preset>/` without prompting, while preserving external paths outside `models_dir`.
+- **Changed:** `remove_models_from_ini()` and `prune_unreferenced_models()` perform two-pass reference-counted cleanup—unlinking orphaned preset symlinks first and deleting canonical files only when zero remaining presets reference them, without deleting external symlink targets.
+- **Fixed:** `_rewrite_models_ini_dir()` now preserves `<preset>/<filename>` subpaths and external model paths across workspace relocations.
+
 ## [1.1.1] - 2026-11-30
 
 - **Fixed:** `migrate_models_layout()` now checks `ONLINE` status first (even with `--dry-run`) and migrates shared flat GGUF/`mmproj` files into canonical per-preset `models/<slug>/` directories with relative symlinks (falling back to hardlink/copy on Windows) in sibling `models/<peer-slug>/` directories.
