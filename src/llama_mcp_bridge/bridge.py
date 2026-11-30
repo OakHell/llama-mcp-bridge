@@ -604,11 +604,11 @@ _READONLY_ANNOTATIONS = ToolAnnotations(
 
 @mcp.tool(annotations=_READONLY_ANNOTATIONS)
 def get_bridge_status() -> str:
-    """Return JSON server health, hardware tier/VRAM, residency profile, configured_presets, and per-preset status.
+    """Return live JSON server health, hardware tier/VRAM, residency profile, configured_presets, and preset_metadata.
 
-    When to use: Discover available configured_presets before calling ask_preset/ask_batch, check warm models, or diagnose OOM/timeout issues.
+    When to use: Discover available configured_presets and preset_metadata before calling ask_preset/ask_batch, check warm models, or diagnose OOM/timeout issues.
     When NOT to use: Not needed as a pre-flight check before routine queries (inference tools auto-start the server).
-    Behavior: Pure read-only probe; never spawns llama-server or loads models.
+    Behavior: Performs a live, uncached HTTP probe of llama-server (with graceful offline/standby fallback) and returns the full active preset catalogue without spawning llama-server or loading models.
     """
     supervisor = LlamaSupervisor(load_config())
     return json.dumps(supervisor.get_status(), indent=2)
@@ -975,7 +975,7 @@ async def ask_batch(
 
     When to use: Fanning out 2+ independent prompts (classifications, per-item extractions, parallel checks) to the same preset in one round-trip.
     When NOT to use: Single prompts or queries requiring file_paths or images (use ask_preset).
-    Behavior: Isolates per-prompt failures—returns JSON {"preset", "parallel", "results": [{"index", "ok", "output"}]} so one failing or timed-out item never aborts sibling prompts.
+    Behavior: Isolates per-prompt failures so one failing or timed-out item never aborts sibling prompts.
     """
     from llama_mcp_bridge.presets import resolve_preset_metadata
 
@@ -1280,7 +1280,7 @@ def unload_model(
 
     When to use: Reclaiming GPU memory immediately for external workloads or before loading a larger model under tight models_max.
     When NOT to use: Routine post-query cleanup (idle models unload automatically after sleep_idle_seconds).
-    Behavior: Idempotent; cancels the session lease and unloads the model if resident.
+    Behavior: Idempotent; cancels any active session lease and succeeds cleanly whether the preset is resident, already unloaded/idle, or llama-server is in standby/stopped.
     """
     cfg = load_config()
     if not _is_preset_allowed(preset, cfg):

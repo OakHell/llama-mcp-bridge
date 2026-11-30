@@ -98,5 +98,20 @@ jobs:
 
       - name: Publish to Official MCP Registry via OIDC
         run: |
-          ./mcp-publisher login github-oidc
-          ./mcp-publisher publish
+          set -euo pipefail
+          max_attempts=5
+          delay=15
+          for attempt in $(seq 1 "$max_attempts"); do
+            echo "MCP Registry publish attempt ${attempt}/${max_attempts}..."
+            if ./mcp-publisher login github-oidc && ./mcp-publisher publish; then
+              echo "Published to Official MCP Registry on attempt ${attempt}."
+              exit 0
+            fi
+            if [ "$attempt" -lt "$max_attempts" ]; then
+              echo "Publish attempt ${attempt} failed; waiting ${delay}s before retry..."
+              sleep "$delay"
+              delay=$((delay * 2))
+            fi
+          done
+          echo "::error::Failed to publish to Official MCP Registry after ${max_attempts} attempts."
+          exit 1
