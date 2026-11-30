@@ -1085,22 +1085,29 @@ def migrate_models_layout(
                 canonical_map[resolved_src] = canon_dest
 
             target_canon = canonical_map[resolved_src]
-            if src.is_symlink() and src.resolve() == target_canon.resolve() and src == preset_dest:
-                continue
+            if src.is_symlink() and src == preset_dest:
+                try:
+                    immediate = Path(os.path.normpath(preset_dest.parent / os.readlink(preset_dest)))
+                    if immediate == Path(os.path.abspath(target_canon)):
+                        continue
+                except OSError:
+                    pass
 
             moves.append((target_canon, preset_dest))
             if not dry_run:
                 preset_dest.parent.mkdir(parents=True, exist_ok=True)
-                if (preset_dest.is_symlink() or preset_dest.exists()) and preset_dest.resolve() != target_canon.resolve():
+                if preset_dest.is_symlink():
+                    immediate_dest: Path | None
+                    try:
+                        immediate_dest = Path(os.path.normpath(preset_dest.parent / os.readlink(preset_dest)))
+                    except OSError:
+                        immediate_dest = None
+                    if immediate_dest != Path(os.path.abspath(target_canon)):
+                        preset_dest.unlink(missing_ok=True)
+                elif preset_dest.exists() and preset_dest.resolve() != target_canon.resolve():
                     preset_dest.unlink(missing_ok=True)
                 if not preset_dest.exists() and not preset_dest.is_symlink():
-                    try:
-                        os.symlink(os.path.relpath(target_canon, preset_dest.parent), preset_dest)
-                    except OSError:
-                        try:
-                            os.link(target_canon, preset_dest)
-                        except OSError:
-                            shutil.copy2(target_canon, preset_dest)
+                    link_canonical_to_preset(target_canon, preset_dest.parent)
                     created_links.append(preset_dest)
                 cp.set(sec, key, str(preset_dest))
     except Exception:

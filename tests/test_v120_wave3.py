@@ -230,3 +230,37 @@ def test_download_spec_list_routes_to_canonical_and_links_preset(
     preset_link = models_dir / "coder" / "Qwen3.5-9B-UD-Q4_K_XL.gguf"
     assert preset_link.is_symlink()
     assert preset_link.resolve() == canon_file.resolve()
+
+
+def test_migrate_models_layout_flattens_chained_symlinks(tmp_path: Path) -> None:
+    from llama_mcp_bridge.presets import migrate_models_layout, remove_models_from_ini
+
+    models_dir = tmp_path / "models"
+    canon_dir = models_dir / "canonical" / "shared"
+    canon_dir.mkdir(parents=True)
+    shared_gguf = canon_dir / "shared.gguf"
+    shared_gguf.write_bytes(b"GGUF-shared")
+
+    coder_link = link_canonical_to_preset(shared_gguf, models_dir / "coder")
+    coder_long_dir = models_dir / "coder-long"
+    coder_long_dir.mkdir(parents=True)
+    coder_long_link = coder_long_dir / "shared.gguf"
+    os.symlink(os.path.relpath(coder_link, coder_long_dir), coder_long_link)
+
+    ini_path = tmp_path / "models.ini"
+    cp = configparser.ConfigParser(interpolation=None)
+    cp["coder"] = {"model": str(coder_link)}
+    cp["coder-long"] = {"model": str(coder_long_link)}
+    with ini_path.open("w", encoding="utf-8") as fh:
+        cp.write(fh)
+
+    migrate_models_layout(ini_path, models_dir, dry_run=False)
+
+    assert coder_long_link.is_symlink()
+    assert Path(os.readlink(coder_long_link)) == Path("..") / "canonical" / "shared" / "shared.gguf"
+
+    remove_models_from_ini(ini_path, ["coder"], models_dir=models_dir, delete_files=True)
+    assert not coder_link.exists()
+    assert coder_long_link.is_symlink()
+    assert coder_long_link.exists()
+    assert shared_gguf.is_file()
