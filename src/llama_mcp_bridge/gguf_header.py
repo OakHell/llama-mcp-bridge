@@ -250,6 +250,9 @@ def parse_gguf_header(path: Path | str) -> GgufMetadata:
         qk_rope_head_dim=int(raw_kv.get(f"{arch}.attention.qk_rope_head_dim") or 0),
         kv_shared_layers=int(raw_kv.get(f"{arch}.attention.kv_shared_layers") or 0),
         file_size_bytes=file_size,
+        has_vision_encoder=bool(raw_kv.get("clip.has_vision_encoder", False)),
+        has_audio_encoder=bool(raw_kv.get("clip.has_audio_encoder", False)),
+        is_tts=any(tok in arch.lower() for tok in ("tts", "bark", "kokoro", "orpheus", "parler")),
     )
 
 

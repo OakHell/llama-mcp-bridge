@@ -21,6 +21,7 @@ __all__ = [
 
 _MODEL_MEDIA_TYPE = "application/vnd.ollama.image.model"
 _PROJECTOR_MEDIA_TYPE = "application/vnd.ollama.image.projector"
+_SYSTEM_MEDIA_TYPE = "application/vnd.ollama.image.system"
 
 
 @dataclass(frozen=True)
@@ -177,6 +178,29 @@ def import_ollama_models(
                 mmproj_blob = cand_proj
                 mmproj_symlink = preset_dir / f"{label}-mmproj.gguf"
 
+        sys_layers = [
+            layer
+            for layer in layers
+            if isinstance(layer, dict) and layer.get("mediaType") == _SYSTEM_MEDIA_TYPE
+        ]
+        system_prompt: str | None = None
+        if sys_layers:
+            cand_sys = _digest_to_blob_path(root, str(sys_layers[0].get("digest", "")))
+            if cand_sys is not None and cand_sys.is_file():
+                try:
+                    txt = cand_sys.read_text(encoding="utf-8", errors="replace").strip()
+                    if txt:
+                        system_prompt = txt
+                except OSError:
+                    pass
+
+        mod_in_list = ["text"]
+        if meta.has_vision_encoder or mmproj_blob is not None:
+            mod_in_list.append("image")
+        if meta.has_audio_encoder:
+            mod_in_list.append("audio")
+        mod_out_list = ["audio"] if meta.is_tts else ["text"]
+
         if not dry_run:
             preset_dir.mkdir(parents=True, exist_ok=True)
             _create_symlink(blob_path, symlink_path)
@@ -192,6 +216,9 @@ def import_ollama_models(
                 mmproj_path=mmproj_symlink,
                 ctx_size=rec.ctx_size,
                 n_gpu_layers=rec.n_gpu_layers,
+                system_prompt=system_prompt,
+                modalities_in=",".join(mod_in_list),
+                modalities_out=",".join(mod_out_list),
             )
 
         report.imported.append(

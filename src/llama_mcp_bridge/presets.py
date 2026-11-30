@@ -786,6 +786,9 @@ def merge_custom_preset_ini(
     mmproj_path: Path | str | None = None,
     ctx_size: int | None = None,
     n_gpu_layers: int | None = None,
+    system_prompt: str | None = None,
+    modalities_in: str | None = None,
+    modalities_out: str | None = None,
 ) -> str:
     """Merge a custom or overridden [preset] entry with hardware-tier or tuned defaults into models.ini."""
     clean_name = preset_name.strip()
@@ -824,6 +827,12 @@ def merge_custom_preset_ini(
         "n-gpu-layers": resolved_ngl,
         "temp": "0.3",
     }
+    if system_prompt:
+        entry["system_prompt"] = system_prompt
+    if modalities_in:
+        entry["modalities_in"] = modalities_in
+    if modalities_out:
+        entry["modalities_out"] = modalities_out
     if mmproj_path:
         entry["mmproj"] = str(mmproj_path)
     merged[clean_name] = entry
