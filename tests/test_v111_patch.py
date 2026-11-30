@@ -112,3 +112,39 @@ def test_v111_bridge_cli_rejects_unknown_flag_and_supports_stop_and_status(
     ):
         bridge.main()
     assert "State: STANDBY" in capsys.readouterr().out
+
+
+def test_v120_reference_counted_removal_preserves_shared_canonical_until_last(tmp_path: Path) -> None:
+    models_dir = tmp_path / "models"
+    models_dir.mkdir()
+    shared_gguf = models_dir / "shared.gguf"
+    shared_gguf.write_bytes(b"GGUF")
+    ini = tmp_path / "models.ini"
+    ini.write_text(f"[coder]\nmodel = {shared_gguf}\n\n[coder-long]\nmodel = {shared_gguf}\n", encoding="utf-8")
+
+    presets.migrate_models_layout(ini, models_dir, dry_run=False)
+    canon = models_dir / "canonical" / "shared" / "shared.gguf"
+    assert canon.is_file()
+
+    # Remove coder -> coder-long still references canonical file
+    presets.remove_models_from_ini(ini, ["coder"], models_dir, delete_files=True)
+    assert not (models_dir / "coder").exists()
+    assert canon.is_file()
+    assert (models_dir / "coder-long" / "shared.gguf").is_symlink()
+
+    # Remove coder-long -> zero references left, canonical file and directory deleted
+    presets.remove_models_from_ini(ini, ["coder-long"], models_dir, delete_files=True)
+    assert not canon.exists()
+    assert not (models_dir / "canonical").exists()
+
+
+def test_v120_supervisor_stop_warns_when_externally_managed(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    from llama_mcp_bridge.config import BridgeConfig
+
+    sup = LlamaSupervisor(BridgeConfig(workspace=str(tmp_path)))
+    with patch.object(sup, "_check_health", return_value=True):
+        ok = sup.stop()
+    assert ok is False
+    assert "externally managed" in capsys.readouterr().out

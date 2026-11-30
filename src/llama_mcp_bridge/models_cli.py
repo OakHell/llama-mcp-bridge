@@ -164,13 +164,33 @@ def _print_models_list(profile: SystemProfile, models_ini: Path, models_dir: Pat
     table.add_column("GGUF On Disk")
     table.add_column("Size")
     table.add_column("Filename")
+    ini_cp = configparser.ConfigParser(interpolation=None)
+    if models_ini.is_file():
+        try:
+            ini_cp.read(models_ini, encoding="utf-8")
+        except configparser.Error:
+            pass
     for name in _VALID_PRESETS:
         p_specs = get_tier_model_specs(profile.tier, presets=[name])
         base_specs = [s for s in p_specs if not s["role"].endswith("-mmproj")]
         mmproj_specs = [s for s in p_specs if s["role"].endswith("-mmproj")]
         base_fname = base_specs[0]["filename"] if base_specs else "-"
         fname = f"{base_fname} (+ {mmproj_specs[0]['filename']})" if mmproj_specs else base_fname
-        on_disk = bool(p_specs) and all((models_dir / s["filename"]).is_file() for s in p_specs)
+        if ini_cp.has_section(name) and ini_cp.has_option(name, "model"):
+            m_p = Path(ini_cp.get(name, "model")).expanduser()
+            if not m_p.is_absolute():
+                m_p = models_dir / m_p
+            on_disk = m_p.is_file()
+            if ini_cp.has_option(name, "mmproj"):
+                mm_p = Path(ini_cp.get(name, "mmproj")).expanduser()
+                if not mm_p.is_absolute():
+                    mm_p = models_dir / mm_p
+                on_disk = on_disk and mm_p.is_file()
+        else:
+            on_disk = bool(p_specs) and all(
+                (models_dir / name / s["filename"]).is_file() or (models_dir / s["filename"]).is_file()
+                for s in p_specs
+            )
         cfg_badge = "[green]YES[/green]" if name in configured else "[dim]NO[/dim]"
         disk_badge = "[green]YES[/green]" if on_disk else "[dim]NO[/dim]"
         size_str = f"{_preset_total_size_gb(profile.tier, name):.1f} GB" if p_specs else "-"

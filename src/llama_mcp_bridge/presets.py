@@ -609,20 +609,34 @@ def remove_models_from_ini(
     cp = configparser.ConfigParser(interpolation=None)
     cp.read(existing_path, encoding="utf-8")
 
-    candidate_files: set[str] = set()
+    models_root = models_dir.resolve()
+    candidate_links: list[Path] = []
+    candidate_canonicals: set[Path] = set()
     for preset in presets_to_remove:
         if cp.has_section(preset):
             for key in ("model", "mmproj"):
                 if cp.has_option(preset, key):
-                    # .name strips any directory components so deletion stays strictly inside models_dir.
-                    candidate_files.add(Path(cp.get(preset, key)).name)
+                    raw_p = Path(cp.get(preset, key)).expanduser()
+                    p = raw_p if raw_p.is_absolute() else (models_dir / raw_p)
+                    try:
+                        p.resolve().relative_to(models_root)
+                        candidate_links.append(p)
+                        if p.exists() or p.is_symlink():
+                            candidate_canonicals.add(p.resolve())
+                    except (OSError, ValueError):
+                        pass
             cp.remove_section(preset)
 
-    still_referenced: set[str] = set()
+    still_referenced_resolved: set[Path] = set()
     for sec in cp.sections():
         for key in ("model", "mmproj"):
             if cp.has_option(sec, key):
-                still_referenced.add(Path(cp.get(sec, key)).name)
+                raw_p = Path(cp.get(sec, key)).expanduser()
+                p = raw_p if raw_p.is_absolute() else (models_dir / raw_p)
+                try:
+                    still_referenced_resolved.add(p.resolve())
+                except OSError:
+                    pass
 
     lines: list[str] = []
     for sec in cp.sections():
@@ -634,11 +648,28 @@ def remove_models_from_ini(
 
     deleted: list[str] = []
     if delete_files:
-        for fname in sorted(candidate_files - still_referenced):
-            target = models_dir / fname
-            if target.is_file():
-                target.unlink()
-                deleted.append(fname)
+        for lnk in candidate_links:
+            if lnk.is_symlink() or (lnk.is_file() and lnk.resolve() not in still_referenced_resolved):
+                lnk.unlink(missing_ok=True)
+                deleted.append(lnk.name)
+        for canon in sorted(candidate_canonicals - still_referenced_resolved):
+            if canon.is_file():
+                try:
+                    canon.relative_to(models_root)
+                    canon.unlink(missing_ok=True)
+                    deleted.append(canon.name)
+                except ValueError:
+                    pass
+        for subdir in sorted(
+            (p for p in models_dir.rglob("*") if p.is_dir()),
+            key=lambda p: len(p.parts),
+            reverse=True,
+        ):
+            try:
+                if not any(subdir.iterdir()):
+                    subdir.rmdir()
+            except OSError:
+                pass
     return deleted
 
 

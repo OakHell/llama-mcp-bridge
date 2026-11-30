@@ -199,6 +199,14 @@ class LlamaSupervisor:
                 log_fh.close()
             self._health_status.process_id = self._process.pid
             self._running = True
+            ws = getattr(self.config, "workspace", "")
+            if ws:
+                try:
+                    pid_path = Path(ws) / "llama-server.pid"
+                    pid_path.parent.mkdir(parents=True, exist_ok=True)
+                    pid_path.write_text(str(self._process.pid), encoding="utf-8")
+                except OSError:
+                    pass
             return True
         except FileNotFoundError:
             error_msg = f"Server binary not found: {binary_bin}"
@@ -430,8 +438,24 @@ class LlamaSupervisor:
             True if server was stopped successfully, False otherwise.
         """
         with self._lock:
+            ws = getattr(self.config, "workspace", "")
+            pid_path = Path(ws) / "llama-server.pid" if ws else None
             proc = self._process
             if not self._is_process_running() or proc is None:
+                if pid_path and pid_path.is_file():
+                    try:
+                        pid = int(pid_path.read_text(encoding="utf-8").strip())
+                        os.kill(pid, signal.SIGTERM)
+                        pid_path.unlink(missing_ok=True)
+                        return True
+                    except (OSError, ValueError):
+                        pid_path.unlink(missing_ok=True)
+                if self._check_health():
+                    print(
+                        f"Warning: llama-server at {self._get_server_url()} is running but "
+                        "externally managed (no llama-server.pid found)."
+                    )
+                    return False
                 return True
 
             try:
@@ -462,6 +486,8 @@ class LlamaSupervisor:
                 self._running = False
                 self._health_status.is_healthy = False
                 self._health_status.error_message = "Server stopped"
+                if pid_path:
+                    pid_path.unlink(missing_ok=True)
                 return True
             except (OSError, subprocess.SubprocessError, AttributeError) as e:
                 self._health_status.error_message = f"Failed to stop server: {e!s}"
