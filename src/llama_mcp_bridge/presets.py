@@ -688,29 +688,66 @@ def prune_unreferenced_models(
     if not models_dir.is_dir():
         return []
 
-    referenced: set[str] = set()
+    referenced_names: set[str] = set()
+    referenced_resolved: set[Path] = set()
     if existing_path.is_file():
         cp = configparser.ConfigParser(interpolation=None)
         cp.read(existing_path, encoding="utf-8")
         for sec in cp.sections():
             for key in ("model", "mmproj"):
                 if cp.has_option(sec, key):
-                    referenced.add(Path(cp.get(sec, key)).name.lower())
+                    raw_p = Path(cp.get(sec, key)).expanduser()
+                    p = raw_p if raw_p.is_absolute() else (models_dir / raw_p)
+                    referenced_names.add(p.name.lower())
+                    try:
+                        referenced_resolved.add(p.resolve())
+                    except OSError:
+                        pass
 
     pruned: list[str] = []
+    # Pass 1: Prune unreferenced/broken links and files outside canonical/
     for candidate in sorted(models_dir.rglob("*")):
         rel_parts = candidate.relative_to(models_dir).parts
-        if any(part.startswith(".") for part in rel_parts):
+        if rel_parts and rel_parts[0] == "canonical":
             continue
+        if any(part.startswith(".") for part in rel_parts):
+            name_lower = candidate.name.lower()
+            if not (include_partials and name_lower.endswith((".part", ".part.corrupt", ".gguf.tmp"))):
+                continue
         if not candidate.is_file() and not candidate.is_symlink():
             continue
         name_lower = candidate.name.lower()
         is_gguf = name_lower.endswith(".gguf")
         is_partial = include_partials and name_lower.endswith((".part", ".part.corrupt", ".gguf.tmp"))
-        if (is_gguf and (name_lower not in referenced or (candidate.is_symlink() and not candidate.exists()))) or is_partial:
+        is_broken = candidate.is_symlink() and not candidate.exists()
+        is_unreferenced = is_gguf and (
+            candidate.resolve() not in referenced_resolved and name_lower not in referenced_names
+        )
+        if is_broken or is_unreferenced or is_partial:
             if not dry_run:
                 candidate.unlink(missing_ok=True)
             pruned.append(candidate.relative_to(models_dir).as_posix())
+
+    # Pass 2: Prune unreferenced files/links inside models/canonical/
+    canonical_dir = models_dir / "canonical"
+    if canonical_dir.is_dir():
+        for candidate in sorted(canonical_dir.rglob("*")):
+            rel_parts = candidate.relative_to(models_dir).parts
+            if any(part.startswith(".") for part in rel_parts):
+                name_lower = candidate.name.lower()
+                if not (include_partials and name_lower.endswith((".part", ".part.corrupt", ".gguf.tmp"))):
+                    continue
+            if not candidate.is_file() and not candidate.is_symlink():
+                continue
+            name_lower = candidate.name.lower()
+            is_gguf = name_lower.endswith(".gguf")
+            is_partial = include_partials and name_lower.endswith((".part", ".part.corrupt", ".gguf.tmp"))
+            is_broken = candidate.is_symlink() and not candidate.exists()
+            is_unreferenced = is_gguf and (candidate.resolve() not in referenced_resolved)
+            if is_broken or is_unreferenced or is_partial:
+                if not dry_run:
+                    candidate.unlink(missing_ok=True)
+                pruned.append(candidate.relative_to(models_dir).as_posix())
 
     if not dry_run:
         for subdir in sorted(

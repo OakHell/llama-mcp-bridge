@@ -580,7 +580,11 @@ def _rewrite_models_ini_dir(models_ini: Path, new_models_dir: Path) -> None:
     for sec in cp.sections():
         for key in ("model", "mmproj"):
             if cp.has_option(sec, key):
-                cp.set(sec, key, str(new_models_dir / Path(cp.get(sec, key)).name))
+                old_p = Path(cp.get(sec, key))
+                if sec != "*" and old_p.parent.name == sec:
+                    cp.set(sec, key, str(new_models_dir / sec / old_p.name))
+                else:
+                    cp.set(sec, key, str(new_models_dir / old_p.name))
     lines: list[str] = []
     for sec in cp.sections():
         lines.append(f"[{sec}]")

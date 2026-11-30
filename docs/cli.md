@@ -33,7 +33,9 @@ All entrypoints support `--version`, `--log-level {DEBUG,INFO,WARNING,ERROR}`, a
 
 ## `llama-mcp-models` & `llama-mcp-config`
 
-- `llama-mcp-models list | add | remove | --prune`: Manage `models.ini` presets (`--hf`, `--file`, `--tune-mode`, `--tool-name`).
+- `llama-mcp-models list [--no-prompt]`: Display two tables—configured/built-in **Presets** (`READY`, `MISSING`, `BROKEN LINK`, `NOT CONFIGURED`) and **Canonical Models** in `models/canonical/` (highlighting `UNASSIGNED` slugs and offering a guided TTY prompt unless `--no-prompt` is set).
+- `llama-mcp-models import <path> [--mmproj <path>] [--mode auto|symlink|hardlink|copy|move] [--name <slug>]`: Ingest a local GGUF (and optional `mmproj`) into `models/canonical/<slug>/` without creating a preset yet.
+- `llama-mcp-models add | remove | --prune`: Manage `models.ini` presets (`--hf`, `--file`, `--canonical <slug>`, `--tune-mode`, `--tool-name`).
 - `llama-mcp-config check <path>`: Validate `bridge.ini` / `models.ini` syntax and schema.
 - `llama-mcp-ps`: Standalone alias for `llama-mcp-install --ps`.
 

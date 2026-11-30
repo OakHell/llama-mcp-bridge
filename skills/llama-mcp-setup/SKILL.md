@@ -72,6 +72,9 @@ Non-login shells often omit `~/.local/bin` (POSIX) or `%USERPROFILE%\.local\bin`
   ```bash
   llama-mcp-models add my_coder --hf <owner>/<repo>:<quant> --tune-mode conservative
   llama-mcp-models add my_model --file /path/to/model.gguf --tune-mode approximate
+  llama-mcp-models import /path/to/model.gguf --mode symlink --name my-model
+  llama-mcp-models add my_preset --canonical my-model
+  llama-mcp-models list --no-prompt
   ```
 - **Per-preset `system_prompt`, `show_thinking` & Modalities:** `models.ini` (`[*]` and `[preset]`) supports `system_prompt`, `show_thinking`, `modalities_in`, and `modalities_out`. `llama-mcp-bridge` passes `models.ini` directly to `llama-server` without shadow copies and downgrades bridge-key warnings to `INFO`. Per-call `system_prompt` and `show_thinking` overrides are available on `ask_preset` and `ask_batch` (`json_schema` always forces `show_thinking = False`).
 

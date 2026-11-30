@@ -3,10 +3,12 @@
 import argparse
 import configparser
 import importlib.metadata
+import os
 import shutil
 import sys
 from collections.abc import Sequence
 from pathlib import Path
+from typing import Any
 
 from rich.console import Console, Group
 from rich.live import Live
@@ -155,58 +157,170 @@ def _preset_total_size_gb(tier: str, preset: str) -> float:
     return sum(s["size_gb"] for s in get_tier_model_specs(tier, presets=[preset]))
 
 
-def _print_models_list(profile: SystemProfile, models_ini: Path, models_dir: Path) -> None:
+def _preset_disk_status(
+    ini_cp: configparser.ConfigParser,
+    name: str,
+    models_dir: Path,
+    p_specs: list[dict[str, Any]],
+) -> tuple[str, bool, str]:
+    """Return (status_badge, is_problem, filename_display) for a preset."""
+    if ini_cp.has_section(name) and ini_cp.has_option(name, "model"):
+        raw_m = Path(ini_cp.get(name, "model")).expanduser()
+        m_p = raw_m if raw_m.is_absolute() else (models_dir / raw_m)
+        mm_p: Path | None = None
+        if ini_cp.has_option(name, "mmproj"):
+            raw_mm = Path(ini_cp.get(name, "mmproj")).expanduser()
+            mm_p = raw_mm if raw_mm.is_absolute() else (models_dir / raw_mm)
+        fname = f"{m_p.name} (+ {mm_p.name})" if mm_p else m_p.name
+        m_broken = m_p.is_symlink() and not m_p.exists()
+        mm_broken = mm_p is not None and mm_p.is_symlink() and not mm_p.exists()
+        if m_broken or mm_broken:
+            return "[red]BROKEN LINK[/red]", True, fname
+        if m_p.is_file() and (mm_p is None or mm_p.is_file()):
+            return "[green]READY[/green]", False, fname
+        return "[red]MISSING[/red]", True, fname
+
+    base_specs = [s for s in p_specs if not s["role"].endswith("-mmproj")]
+    mmproj_specs = [s for s in p_specs if s["role"].endswith("-mmproj")]
+    base_fname = base_specs[0]["filename"] if base_specs else "-"
+    fname = f"{base_fname} (+ {mmproj_specs[0]['filename']})" if mmproj_specs else base_fname
+    return "[dim]NOT CONFIGURED[/dim]", False, fname
+
+
+def _print_models_list(
+    profile: SystemProfile,
+    models_ini: Path,
+    models_dir: Path,
+    *,
+    no_prompt: bool = False,
+) -> None:
     console = Console()
     configured = _configured_presets(models_ini, include_custom=True)
-    table = Table(title=f"llama-mcp-models (tier={profile.tier})")
-    table.add_column("Preset", style="bold")
-    table.add_column("Configured (models.ini)")
-    table.add_column("GGUF On Disk")
-    table.add_column("Size")
-    table.add_column("Filename")
     ini_cp = configparser.ConfigParser(interpolation=None)
     if models_ini.is_file():
         try:
             ini_cp.read(models_ini, encoding="utf-8")
         except configparser.Error:
             pass
+
+    # Table 1: Presets
+    table = Table(title=f"Presets (tier={profile.tier})")
+    table.add_column("Preset", style="bold")
+    table.add_column("Status")
+    table.add_column("Size")
+    table.add_column("Filename")
+
+    problem_presets: list[str] = []
     for name in _VALID_PRESETS:
         p_specs = get_tier_model_specs(profile.tier, presets=[name])
-        base_specs = [s for s in p_specs if not s["role"].endswith("-mmproj")]
-        mmproj_specs = [s for s in p_specs if s["role"].endswith("-mmproj")]
-        base_fname = base_specs[0]["filename"] if base_specs else "-"
-        fname = f"{base_fname} (+ {mmproj_specs[0]['filename']})" if mmproj_specs else base_fname
-        if ini_cp.has_section(name) and ini_cp.has_option(name, "model"):
-            m_p = Path(ini_cp.get(name, "model")).expanduser()
-            if not m_p.is_absolute():
-                m_p = models_dir / m_p
-            on_disk = m_p.is_file()
-            if ini_cp.has_option(name, "mmproj"):
-                mm_p = Path(ini_cp.get(name, "mmproj")).expanduser()
-                if not mm_p.is_absolute():
-                    mm_p = models_dir / mm_p
-                on_disk = on_disk and mm_p.is_file()
-        else:
-            on_disk = bool(p_specs) and all(
-                (models_dir / name / s["filename"]).is_file() or (models_dir / s["filename"]).is_file()
-                for s in p_specs
-            )
-        cfg_badge = "[green]YES[/green]" if name in configured else "[dim]NO[/dim]"
-        disk_badge = "[green]YES[/green]" if on_disk else "[dim]NO[/dim]"
+        status_badge, is_problem, fname = _preset_disk_status(ini_cp, name, models_dir, p_specs)
+        if is_problem:
+            problem_presets.append(name)
         size_str = f"{_preset_total_size_gb(profile.tier, name):.1f} GB" if p_specs else "-"
-        table.add_row(name, cfg_badge, disk_badge, size_str, fname)
+        table.add_row(name, status_badge, size_str, fname)
+
     custom_names = sorted(configured - set(_VALID_PRESETS))
-    if custom_names and models_ini.is_file():
-        cp = configparser.ConfigParser(interpolation=None)
-        cp.read(models_ini, encoding="utf-8")
-        for cname in custom_names:
-            mpath = Path(cp.get(cname, "model", fallback=""))
-            mmpath = Path(cp.get(cname, "mmproj", fallback="")) if cp.has_option(cname, "mmproj") else None
-            fname = f"{mpath.name} (+ {mmpath.name})" if mmpath else (mpath.name or "-")
-            on_disk = mpath.is_file() and (mmpath is None or mmpath.is_file())
-            disk_badge = "[green]YES[/green]" if on_disk else "[dim]NO[/dim]"
-            table.add_row(f"{cname} [dim](custom)[/dim]", "[green]YES[/green]", disk_badge, "-", fname)
+    for cname in custom_names:
+        status_badge, is_problem, fname = _preset_disk_status(ini_cp, cname, models_dir, [])
+        if is_problem:
+            problem_presets.append(cname)
+        table.add_row(f"{cname} [dim](custom)[/dim]", status_badge, "-", fname)
+
     console.print(table)
+    if problem_presets:
+        console.print(
+            f"[yellow]Warning:[/yellow] {len(problem_presets)} configured preset(s) have missing or broken weights: "
+            + ", ".join(problem_presets)
+        )
+
+    # Table 2: Canonical Models
+    canonical_root = models_dir / "canonical"
+    if not canonical_root.is_dir():
+        return
+    slug_dirs = sorted(d for d in canonical_root.iterdir() if d.is_dir())
+    if not slug_dirs:
+        return
+
+    # Map resolved canonical paths to referencing preset names
+    canon_refs: dict[Path, list[str]] = {}
+    for sec in ini_cp.sections():
+        if sec == "*" or not ini_cp.has_option(sec, "model"):
+            continue
+        raw_m = Path(ini_cp.get(sec, "model")).expanduser()
+        m_p = raw_m if raw_m.is_absolute() else (models_dir / raw_m)
+        if m_p.exists():
+            canon_refs.setdefault(m_p.resolve(), []).append(sec)
+
+    ctable = Table(title="Canonical Models (models/canonical/)")
+    ctable.add_column("Slug", style="bold")
+    ctable.add_column("Files")
+    ctable.add_column("Size")
+    ctable.add_column("Storage")
+    ctable.add_column("Presets")
+
+    unassigned_slugs: list[tuple[str, Path, Path | None]] = []
+    for sdir in slug_dirs:
+        ggufs = sorted(
+            [f for f in sdir.iterdir() if f.suffix.lower() == ".gguf" and (f.is_file() or f.is_symlink())],
+            key=lambda p: p.name,
+        )
+        if not ggufs:
+            continue
+        mmprojs = [f for f in ggufs if "mmproj" in f.name.lower()]
+        models = [f for f in ggufs if "mmproj" not in f.name.lower()]
+        main_f = models[0] if models else ggufs[0]
+        mm_f = mmprojs[0] if mmprojs and mmprojs[0] != main_f else None
+
+        fnames = ", ".join(f.name for f in ggufs)
+        total_bytes = sum(f.stat().st_size for f in ggufs if f.exists())
+        size_str = f"{total_bytes / (1024 ** 3):.2f} GB" if total_bytes else "-"
+
+        if main_f.is_symlink():
+            storage_str = "[red]broken link[/red]" if not main_f.exists() else f"symlink -> {os.readlink(main_f)}"
+        else:
+            storage_str = "local"
+
+        refs: list[str] = []
+        if main_f.exists():
+            refs = canon_refs.get(main_f.resolve(), [])
+        if refs:
+            presets_str = ", ".join(sorted(refs))
+        else:
+            presets_str = "[yellow]UNASSIGNED[/yellow]"
+            if main_f.exists():
+                unassigned_slugs.append((sdir.name, main_f, mm_f))
+
+        ctable.add_row(sdir.name, fnames, size_str, storage_str, presets_str)
+
+    console.print(ctable)
+
+    if unassigned_slugs:
+        slug_hint = unassigned_slugs[0][0]
+        console.print(
+            f"[dim]Tip:[/dim] Link an unassigned canonical model with "
+            f"`llama-mcp-models add <preset> --canonical {slug_hint}`."
+        )
+        if not no_prompt and sys.stdin.isatty():
+            from llama_mcp_bridge.presets import link_canonical_to_preset, merge_custom_preset_ini
+
+            for slug, main_f, mm_f in unassigned_slugs:
+                if Confirm.ask(f"Create a preset for '{slug}' now?", default=False):
+                    preset_name = Prompt.ask("Preset name", default=slug).strip()
+                    if not preset_name:
+                        continue
+                    preset_dir = models_dir / preset_name
+                    link_m = link_canonical_to_preset(main_f, preset_dir)
+                    link_mm = link_canonical_to_preset(mm_f, preset_dir) if mm_f is not None else None
+                    merge_custom_preset_ini(
+                        models_ini,
+                        profile,
+                        "moderate",
+                        models_dir,
+                        preset_name,
+                        link_m,
+                        mmproj_path=link_mm,
+                    )
+                    console.print(f"[green]Created preset [{preset_name}] -> {link_m}[/green]")
 
 
 def _handle_custom_add(
@@ -372,6 +486,7 @@ def main() -> None:
     parser.add_argument("--ollama-dir", type=str, help="Override Ollama models directory (default: ~/.ollama/models).")
     parser.add_argument("--prune", action="store_true", help="Remove unreferenced .gguf files in models_dir.")
     parser.add_argument("-y", "--yes", action="store_true", help="Confirm destructive removals.")
+    parser.add_argument("--no-prompt", action="store_true", help="Disable interactive prompts in list.")
     parser.add_argument("--dry-run", action="store_true", help="Preview changes without modifying files.")
     args = parser.parse_args()
     configure_logging(args.log_level, args.log_format)
@@ -491,7 +606,7 @@ def main() -> None:
         return
 
     if args.action == "list":
-        _print_models_list(profile, models_ini, models_dir)
+        _print_models_list(profile, models_ini, models_dir, no_prompt=args.no_prompt)
         return
     if args.hf or args.file:
         if args.tool_name:
