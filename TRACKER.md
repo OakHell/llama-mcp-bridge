@@ -10,6 +10,13 @@
 
 ---
 
+## Released: v1.2.1
+- [x] **Chained symlink flattening (`presets.py`, `tests/test_v120_wave3.py`):** `migrate_models_layout()` checks immediate symlink targets via `os.readlink()` and flattens chained sibling symlinks to point directly to `../canonical/<stem>/<file>.gguf`.
+- [x] **Two-tier layout docs (`skills/llama-mcp-setup/SKILL.md`, `docs/models.md`):** Aligned `import-ollama` and `migrate-layout` documentation with `models/canonical/<model-stem>/` + `models/<preset>/` symlinks.
+
+## Released: v1.2.0
+- [x] **Two-tier canonical model storage & lifecycle (`presets.py`, `model_download.py`, `models_cli.py`, `installer.py`):** Added `models/canonical/<model-stem-slug>/` + `models/<preset>/` symlinks, `llama-mcp-models import` / `add --canonical`, two-table `list --no-prompt`, two-pass `prune_unreferenced_models()`, external path preservation in `_rewrite_models_ini_dir()`, and `llama-server.pid` cross-process `--stop`.
+
 ## Target: `v1.3.0`
 - [x] **C25 — Retry MCP Registry publish & Glama TDQS docstring/schema polish (`.github/workflows/release.yml`, `bridge.py`):** Added retry resilience to `publish-mcp-registry` and tightened `get_bridge_status`, `ask_batch`, and `unload_model` docstrings for Glama TDQS.
 - [ ] **F32 — Audio input support (`audio_path` / `audio_paths`) on `ask_preset` & `ask_batch` (`bridge.py`, `discovery.py`):** Encode local audio inputs as OpenAI-compatible `input_audio` base64 content parts and validate `modalities_in` + `mmproj` upfront before querying `llama-server`.

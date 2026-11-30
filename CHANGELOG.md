@@ -1,5 +1,10 @@
 # Changelog
 
+## [1.2.1] - 2026-12-01
+
+- **Fixed:** `migrate_models_layout()` now checks immediate symlink targets via `os.readlink()` and flattens chained sibling symlinks (such as `models/<peer>/<file>.gguf -> ../<preset>/<file>.gguf`) so they point directly to `../canonical/<stem>/<file>.gguf`.
+- **Docs:** Updated `skills/llama-mcp-setup/SKILL.md` and `docs/models.md` to reflect the two-tier `models/canonical/<model-stem>/` + `models/<preset>/` layout for `import-ollama` and `migrate-layout`.
+
 ## [1.2.0] - 2026-12-01
 
 - **Added:** Two-tier canonical model storage under `models/canonical/<model-stem-slug>/` with relative symlinks in per-preset `models/<preset>/` directories (falling back to `os.link` hardlinks and `shutil.copy2` on Windows), plus canonical placement for tier downloads.

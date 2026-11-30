@@ -59,11 +59,11 @@ Non-login shells often omit `~/.local/bin` (POSIX) or `%USERPROFILE%\.local\bin`
 
 ### Adding, Importing & Migrating Models
 - Add curated presets: `llama-mcp-models add <preset>`
-- Import existing Ollama GGUF models (including `projector` / `mmproj` and `system` layers) into `models/<slug>/` via zero-copy symlinks and GGUF header auto-tuning:
+- Import existing Ollama GGUF models (including `projector` / `mmproj` and `system` layers) into `models/canonical/<model-stem>/` with `models/<preset>/` symlinks via zero-copy symlinks and GGUF header auto-tuning:
   ```bash
   llama-mcp-models --import-ollama
   ```
-- Migrate existing flat `models/*.gguf` files into `models/<slug>/` subdirectories (refuses while `llama-server` is `ONLINE`):
+- Migrate existing flat `models/*.gguf` or `v1.1.1` layouts into the two-tier `models/canonical/<model-stem>/` + `models/<preset>/` symlink layout (flattening any chained symlinks; refuses while `llama-server` is `ONLINE`):
   ```bash
   llama-mcp-models migrate-layout --dry-run
   llama-mcp-models migrate-layout
