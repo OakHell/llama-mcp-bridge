@@ -463,7 +463,7 @@ def _build_prompt_with_files(
         else:
             remaining -= len(content)
 
-        safe_content = re.sub(r"</file>", "&lt;/file&gt;", content, flags=re.IGNORECASE)
+        safe_content = re.sub(r"</file\s*>", "&lt;/file&gt;", content, flags=re.IGNORECASE)
         sections.append(f'<file path="{escaped_path}">\n{safe_content}\n</file>')
 
     attached_block = "\n\n".join(sections)
@@ -521,7 +521,7 @@ def chunk_files_for_budget(
             continue
 
         content = raw_bytes.decode("utf-8", errors="replace")
-        safe_content = re.sub(r"</file>", "&lt;/file&gt;", content, flags=re.IGNORECASE)
+        safe_content = re.sub(r"</file\s*>", "&lt;/file&gt;", content, flags=re.IGNORECASE)
         section = f'<file path="{escaped_path}">\n{safe_content}\n</file>'
         sec_toks = count_tokens_preflight(section, server_url=server_url, api_key=api_key)
 

@@ -146,7 +146,7 @@ def ps_main(json_output: bool = False) -> None:
         except importlib.metadata.PackageNotFoundError:
             ver = "dev"
 
-        ps_parser = argparse.ArgumentParser(prog="llama-mcp-bridge-ps", add_help=True)
+        ps_parser = argparse.ArgumentParser(prog="llama-mcp-ps", add_help=True)
         ps_parser.add_argument("--version", action="version", version=f"llama-mcp-ps {ver}")
         ps_parser.add_argument("--dir", type=Path, default=None, help="Explicit workspace directory")
         ps_parser.add_argument("--workspace-name", type=str, default=None, help="Named workspace")
@@ -155,9 +155,22 @@ def ps_main(json_output: bool = False) -> None:
         ps_parser.add_argument("--json", action="store_true", help="Output JSON")
         ps_args, _ = ps_parser.parse_known_args()
         json_output = ps_args.json
-        if ps_args.dir or ps_args.workspace_name:
-            ws = resolve_workspace(explicit_dir=ps_args.dir, workspace_name=ps_args.workspace_name)
-            os.environ["LLAMA_MCP_HOME"] = str(ws)
+        prev_home = os.environ.get("LLAMA_MCP_HOME")
+        try:
+            if ps_args.dir or ps_args.workspace_name:
+                ws = resolve_workspace(explicit_dir=ps_args.dir, workspace_name=ps_args.workspace_name)
+                os.environ["LLAMA_MCP_HOME"] = str(ws)
+            _ps_render(json_output=json_output)
+        finally:
+            if prev_home is None:
+                os.environ.pop("LLAMA_MCP_HOME", None)
+            else:
+                os.environ["LLAMA_MCP_HOME"] = prev_home
+        return
+    _ps_render(json_output=json_output)
+
+
+def _ps_render(json_output: bool = False) -> None:
     console = Console()
     cfg = load_config()
     env_active = bool(os.environ.get("LLAMA_MCP_HOME"))

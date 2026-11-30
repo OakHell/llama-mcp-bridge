@@ -132,6 +132,7 @@ def test_b26_doctor_warns_on_case_folded_mmproj_collision(
 
     with (
         patch("llama_mcp_bridge.installer._find_llama_server", return_value="/usr/bin/llama-server"),
+        patch("llama_mcp_bridge.installer.subprocess.run", return_value=type("R", (), {"returncode": 0, "stdout": "version: 1\n", "stderr": ""})()),
         patch.object(LlamaSupervisor, "get_status", return_value={"healthy": False, "tier": "8gb", "residency": "moderate", "models": {}}),
     ):
         installer._run_doctor(json_output=True)

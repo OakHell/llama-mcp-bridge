@@ -1,5 +1,6 @@
 """Zero-dependency GGUF v2/v3 binary header parser and KV-cache auto-tuning heuristics."""
 
+import re
 import struct
 from dataclasses import dataclass
 from pathlib import Path
@@ -242,10 +243,8 @@ def parse_gguf_header(path: Path | str) -> GgufMetadata:
     )
 
     model_name = str(raw_kv.get("general.name") or "").lower()
-    is_tts = any(
-        tok in arch.lower() or tok in model_name
-        for tok in ("tts", "bark", "kokoro", "orpheus", "parler")
-    )
+    _tts_re = re.compile(r"(?<![a-z0-9])(tts|bark|kokoro|orpheus|parler)(?![a-z0-9])")
+    is_tts = bool(_tts_re.search(arch.lower()) or _tts_re.search(model_name))
     return GgufMetadata(
         architecture=arch,
         n_layers=n_layers,

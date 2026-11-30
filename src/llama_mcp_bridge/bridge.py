@@ -851,6 +851,8 @@ def ask_preset(
     from llama_mcp_bridge.presets import resolve_preset_metadata
 
     cfg = load_config()
+    if not _is_preset_allowed(preset, cfg):
+        return f"Error: Access denied for preset '{preset}' (not in allowed_presets)."
     meta = resolve_preset_metadata(
         cfg.models_ini, preset, system_prompt=system_prompt, show_thinking=show_thinking
     )
@@ -893,7 +895,10 @@ def ask_preset(
                     stream=stream,
                     timeout_s=timeout_s,
                     ctx=ctx,
+                    show_thinking=False,
                 )
+                if raw_chunk.startswith("Error:"):
+                    return raw_chunk
                 chunk_outputs.append(
                     f"[Chunk {idx}/{len(chunk_prompts)}]\n"
                     f"{clean_mcp_output(raw_chunk, include_audit_notice=False)}"
@@ -913,6 +918,7 @@ def ask_preset(
                 stream=stream,
                 timeout_s=timeout_s,
                 ctx=ctx,
+                show_thinking=effective_show_thinking,
             )
             return clean_mcp_output(
                 raw,
@@ -946,6 +952,7 @@ def ask_preset(
         stream=stream,
         timeout_s=timeout_s,
         ctx=ctx,
+        show_thinking=effective_show_thinking,
     )
     return clean_mcp_output(
         raw,
@@ -1013,12 +1020,13 @@ async def ask_batch(
                     effective_system_prompt,
                     item_prompt,
                     4096,
-                    180,
+                    int(config.request_timeout_s),
                     None,
                     parsed_schema,
                     False,
                     timeout_s,
                     ctx,
+                    effective_show_thinking,
                 )
                 cleaned = clean_mcp_output(
                     raw,

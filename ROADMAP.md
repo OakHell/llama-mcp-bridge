@@ -10,7 +10,7 @@ For shipped milestones (`v0.1.0`–`v1.1.0`), see [SHIPPED.md](SHIPPED.md) and [
 ## Upcoming (`v1.2.0`)
 - Audio input (`audio_path` / `audio_paths`), workspace-bounded `output_path`, and `/v1/audio/speech` TTS routing (`F32`–`F33`, `S10`, `T37`, `D62`).
 
-## Post-`v1.0.1` Themes (Tracked in [TRACKER.md](TRACKER.md))
+## Post-`v1.1.0` Themes (Tracked in [TRACKER.md](TRACKER.md))
 
 - **Bug & Security Hardening:** Remaining `B14`–`B22` and `S8`–`S9` items (download preflight/retry, `</file>` prompt escaping, Windows `msvcrt.locking` empty-file handling).
 - **Test & CI Coverage:** Expanding `tests/test_model_download.py`, `tests/test_enterprise.py`, and `tests/test_discovery.py` (`T28`–`T29`).
