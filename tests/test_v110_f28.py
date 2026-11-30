@@ -78,3 +78,29 @@ def test_f28_get_status_exposes_preset_metadata(tmp_path: Path) -> None:
     assert status["preset_metadata"]["digest"]["show_thinking"] is True
     assert status["preset_metadata"]["digest"]["modalities_in"] == ["text"]
     assert MagicMock is not None
+
+
+def test_f28_empty_system_prompt_overrides_wildcard(tmp_path: Path) -> None:
+    ini = tmp_path / "models.ini"
+    ini.write_text("[*]\nsystem_prompt = Global\n\n[digest]\nmodel = d.gguf\nsystem_prompt =\n", encoding="utf-8")
+    meta = presets.resolve_preset_metadata(ini, "digest")
+    assert meta["system_prompt"] == ""
+
+
+def test_f28_query_llama_prepends_reasoning_content_when_show_thinking(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    (tmp_path / "models.ini").write_text("[digest]\nmodel = d.gguf\n", encoding="utf-8")
+    (tmp_path / "bridge.ini").write_text(f"[bridge]\nmodels_ini = {tmp_path / 'models.ini'}\n", encoding="utf-8")
+    monkeypatch.setenv("LLAMA_MCP_HOME", str(tmp_path))
+
+    mock_resp = MagicMock(status_code=200)
+    mock_resp.json.return_value = {
+        "choices": [{"message": {"content": "42", "reasoning_content": "6 * 7"}}]
+    }
+    with (
+        patch.object(LlamaSupervisor, "ensure_running", return_value=True),
+        patch("llama_mcp_bridge.bridge.requests.post", return_value=mock_resp),
+    ):
+        out = bridge.query_llama("digest", "", "6*7?", show_thinking=True)
+    assert out == "<think>\n6 * 7\n</think>\n42"

@@ -28,3 +28,5 @@ def _reset_global_singletons():
     http_resilience.DEFAULT_HTTP_CLIENT._failures = 0
     bridge._CACHED_HARDWARE = None
     bridge._LEASE_TRACKER = None
+    bridge._MODELS_INI_STATE = None
+    bridge._MODELS_INI_STAT_CACHE = None

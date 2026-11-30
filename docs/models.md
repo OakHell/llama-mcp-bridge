@@ -13,7 +13,7 @@ llama-mcp-install --model-info coder
 
 ```bash
 llama-mcp-models add my-model --hf owner/repo:Q4_K_M --tune-mode conservative
-llama-mcp-models add local-model --file /path/to/model.gguf --tool-name ask_local
+llama-mcp-models add local-model --file /path/to/model.gguf
 ```
 
 `--tune-mode conservative|approximate` inspects the GGUF v2/v3 header (`gguf_header.py`) to size KV caches and context windows for your detected VRAM/RAM. See [gguf-auto-tuning.md](gguf-auto-tuning.md).

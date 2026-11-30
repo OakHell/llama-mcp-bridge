@@ -96,7 +96,7 @@ Hit an issue? Jump to [Troubleshooting](docs/troubleshooting.md).
 | `vision-deep` (`ask_preset`) | Complex visual reasoning and diagrams | Qwen 3.5 (VLM) |
 | `reasoner` (`ask_preset`) | Mathematical, algorithmic, and logical reasoning | IBM Granite 4.2 |
 | `analyst` (`ask_preset`) | Deep technical auditing and edge-case analysis | Mistral / Ministral 3 |
-| `ask_generalist` | General technical writing and synthesis | Google Gemma 4 |
+| `generalist` (`ask_preset`) | General technical writing and synthesis | Google Gemma 4 |
 
 See [docs/tools.md](docs/tools.md) for dispatcher tools (`ask_preset`, `ask_batch`), `get_bridge_status`, `json_schema` grammar constraints, and the Reasoning Management stack.
 
@@ -144,7 +144,7 @@ Core `llama-mcp-bridge` (`v1.0.0+`) is covered by Semantic Versioning in [STABIL
 ## Troubleshooting FAQ
 
 1. **`--doctor` shows `Standby`:** Normal when `auto_spawn = true`; `llama-server` spawns lazily on the first tool call.
-2. **New `ask_<name>` tool missing in client:** Restart/reload your MCP client, or call `ask_preset(preset="<name>", ...)` immediately.
+2. **New preset not listed in `get_bridge_status()`:** Call `ask_preset(preset="<name>", ...)` directly or run `llama-mcp-install --doctor`.
 3. **VRAM OOM or cold-swap timeout:** Set `residency = stingy` or `fallback_on_oom = true` in `bridge.ini`, or lower `ctx-size` in `models.ini`.
 4. **Windows `llama-server.exe` missing DLLs (`cudart64_*.dll`, `cublas64_*.dll`, `cublasLt64_*.dll`):** Re-run `llama-mcp-install --mode prebuilt -y` to co-locate companion CUDA runtime DLLs.
 5. **macOS Gatekeeper / `codesign` errors:** Run `codesign --force --deep -s - <workspace>/bin/llama-server` (or re-run `llama-mcp-install --mode prebuilt -y`).

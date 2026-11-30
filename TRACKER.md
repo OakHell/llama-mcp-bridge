@@ -1,6 +1,6 @@
 # Issue & Feature Tracker — `llama-mcp-bridge`
 
-> **Release Ledger:** Items shipped in `v1.0.0`–`v1.0.8` are summarized in [`SHIPPED.md`](SHIPPED.md) and archived by tracker code in the collapsible sections at the bottom of this file. Open `[ ]` items below represent the active `v1.0.9`, `v1.1.0`, and `v1.2.0` code, CI, test, and documentation backlog.
+> **Release Ledger:** Items shipped in `v1.0.0`–`v1.1.0` are summarized in [`SHIPPED.md`](SHIPPED.md) and archived by tracker code in the collapsible sections at the bottom of this file. Open `[ ]` items below represent the active `v1.2.0` code, CI, test, and documentation backlog.
 
 ---
 
@@ -21,22 +21,22 @@
 
 ## Deferred / Out of Scope
 - **Native PDF and Office document parsing:** Delegated to dedicated document MCP servers; multimodal remains scoped to `mmproj` images (and audio in `v1.2.0`).
-- **External skill registry publishing:** Keep `SKILL.md` bundled in-repo until `v1.1.0` tool signatures stabilize.
+- **External skill registry publishing:** Keep `SKILL.md` bundled in-repo until `v1.2.0` tool signatures stabilise.
 
 ---
 
 ## ID Registry & Next Available Codes
 
-| Prefix | Category | Shipped (`v1.0.x`) | Active (`v1.0.9`–`v1.2.0`) | Next Free ID |
+| Prefix | Category | Shipped (`v1.0.x`–`v1.1.0`) | Active (`v1.2.0`) | Next Free ID |
 | :--- | :--- | :--- | :--- | :--- |
-| **B** | Bugs | `B0`–`B24` *(B5 retracted)* | `B25`–`B26` | **`B27`** |
+| **B** | Bugs | `B0`–`B26` *(B5 retracted)* | — | **`B27`** |
 | **S** | Security | `S1`–`S9` | `S10` | **`S11`** |
 | **M** | Medium Edge Cases | `M1`–`M28` | — | **`M29`** |
 | **N** | Nits & Audits | `N1`–`N20` *(N18 open)* | — | **`N21`** |
-| **F** | Features | `F1`–`F27` | `F28`–`F33` | **`F34`** |
-| **C** | Chores & CI | `C1`–`C23` *(C22 retracted)* | `C24` | **`C25`** |
-| **T** | Testing Gaps | `T0`–`T34` | `T35`–`T37` | **`T38`** |
-| **D** | Documentation | `D1`–`D60` *(D43 open)* | `D61`–`D62` | **`D63`** |
+| **F** | Features | `F1`–`F31` | `F32`–`F33` | **`F34`** |
+| **C** | Chores & CI | `C1`–`C24` *(C22 retracted)* | — | **`C25`** |
+| **T** | Testing Gaps | `T0`–`T36` | `T37` | **`T38`** |
+| **D** | Documentation | `D1`–`D61` *(D43 open)* | `D62` | **`D63`** |
 | **E** | Enterprise | `E1`–`E12` | — | **`E13`** |
 
 ---

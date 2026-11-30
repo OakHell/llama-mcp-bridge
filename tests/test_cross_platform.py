@@ -177,8 +177,8 @@ def test_bridge_example_ini_parity(monkeypatch, tmp_path: Path):
     assert cfg.host == "127.0.0.1"
     assert cfg.port == 8080
     assert cfg.auto_spawn is True
-    assert cfg.health_timeout_s == 60
-    assert cfg.request_timeout_s == 180
+    assert cfg.health_timeout_s == 30
+    assert cfg.request_timeout_s == 90
 
 
 def test_windows_service_bat_and_schtasks(monkeypatch, tmp_path: Path):

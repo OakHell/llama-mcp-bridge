@@ -132,7 +132,7 @@ def _check_hardware_prerequisites(profile: SystemProfile, mode: str) -> list[str
         print(
             "NOTICE: No supported GPU detected; using lightweight 'cpu' (6gb) presets in system RAM. "
             ">= 16 GB system RAM is recommended. Vision and long-context tools will be slower than "
-            "ask_preset and ask_coder_fast."
+            "ask_preset (e.g. preset='digest' or preset='coder-fast')."
         )
 
     if mode in ("source-hermetic", "source-system") and not shutil.which("cmake"):

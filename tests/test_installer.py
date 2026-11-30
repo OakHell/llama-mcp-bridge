@@ -29,7 +29,10 @@ def test_b24_doctor_warns_when_models_ini_missing(
 
 def test_t35_doctor_lists_raw_preset_names(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]) -> None:
     """T35: Verify _run_doctor() lists raw preset names without the deprecated ask_ prefix (B25)."""
+    from unittest.mock import patch
+
     from llama_mcp_bridge.installer import _run_doctor
+    from llama_mcp_bridge.supervisor import LlamaSupervisor
 
     ws = tmp_path / "ws"
     ws.mkdir()
@@ -39,7 +42,11 @@ def test_t35_doctor_lists_raw_preset_names(tmp_path: Path, monkeypatch: pytest.M
     (ws / "bridge.ini").write_text(f"[bridge]\nworkspace = {ws}\nmodels_ini = {ws / 'models.ini'}\n", encoding="utf-8")
     monkeypatch.setenv("LLAMA_MCP_HOME", str(ws))
 
-    _run_doctor(json_output=True)
+    with (
+        patch("llama_mcp_bridge.installer._find_llama_server", return_value="/usr/bin/llama-server"),
+        patch.object(LlamaSupervisor, "get_status", return_value={"healthy": False, "tier": "8gb", "residency": "moderate", "models": {}}),
+    ):
+        _run_doctor(json_output=True)
     payload = json.loads(capsys.readouterr().out)
     checks = {c["check"]: c for c in payload["checks"]}
     details = checks["Preset tools"]["details"]

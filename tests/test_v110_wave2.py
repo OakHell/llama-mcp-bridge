@@ -130,7 +130,11 @@ def test_b26_doctor_warns_on_case_folded_mmproj_collision(
     (ws / "bridge.ini").write_text(f"[bridge]\nworkspace = {ws}\nmodels_ini = {ws / 'models.ini'}\n", encoding="utf-8")
     monkeypatch.setenv("LLAMA_MCP_HOME", str(ws))
 
-    installer._run_doctor(json_output=True)
+    with (
+        patch("llama_mcp_bridge.installer._find_llama_server", return_value="/usr/bin/llama-server"),
+        patch.object(LlamaSupervisor, "get_status", return_value={"healthy": False, "tier": "8gb", "residency": "moderate", "models": {}}),
+    ):
+        installer._run_doctor(json_output=True)
     payload = json.loads(capsys.readouterr().out)
     checks = {c["check"]: c for c in payload["checks"]}
     assert "Model path collisions" in checks
