@@ -160,7 +160,9 @@ def import_ollama_models(
             continue
 
         rec = recommend_gguf_tuning(meta, profile, tune_mode=tune_mode)
-        symlink_path = models_dir / f"{label}.gguf"
+        preset_name = re.sub(r"[^a-zA-Z0-9_.-]", "_", label)
+        preset_dir = models_dir / preset_name
+        symlink_path = preset_dir / f"{label}.gguf"
 
         proj_layers = [
             layer
@@ -173,10 +175,10 @@ def import_ollama_models(
             cand_proj = _digest_to_blob_path(root, str(proj_layers[0].get("digest", "")))
             if cand_proj is not None and cand_proj.is_file():
                 mmproj_blob = cand_proj
-                mmproj_symlink = models_dir / f"{label}-mmproj.gguf"
+                mmproj_symlink = preset_dir / f"{label}-mmproj.gguf"
 
-        preset_name = re.sub(r"[^a-zA-Z0-9_.-]", "_", label)
         if not dry_run:
+            preset_dir.mkdir(parents=True, exist_ok=True)
             _create_symlink(blob_path, symlink_path)
             if mmproj_blob is not None and mmproj_symlink is not None:
                 _create_symlink(mmproj_blob, mmproj_symlink)

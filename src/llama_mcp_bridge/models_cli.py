@@ -314,7 +314,12 @@ def main() -> None:
         default="text",
         help="Logging output format.",
     )
-    parser.add_argument("action", nargs="?", choices=["list", "add", "remove"], help="Action to run.")
+    parser.add_argument(
+        "action",
+        nargs="?",
+        choices=["list", "add", "remove", "migrate-layout"],
+        help="Action to run.",
+    )
     parser.add_argument("presets", nargs="*", help="Preset names for add/remove.")
     parser.add_argument("--dir", "--home", dest="workspace_dir", type=str, help="Explicit workspace directory.")
     parser.add_argument("--add", dest="add_flag", nargs="+", metavar="PRESET", help="Add presets.")
@@ -350,6 +355,26 @@ def main() -> None:
 
     add_targets = args.add_flag or (args.presets if args.action == "add" else None)
     remove_targets = args.remove_flag or (args.presets if args.action == "remove" else None)
+
+    if args.action == "migrate-layout":
+        from llama_mcp_bridge.presets import migrate_models_layout
+        from llama_mcp_bridge.supervisor import LlamaSupervisor
+
+        if not args.dry_run and LlamaSupervisor(cfg)._check_health():
+            print("Error: llama-server is currently ONLINE. Stop llama-server before running migrate-layout.")
+            sys.exit(1)
+        try:
+            moves = migrate_models_layout(models_ini, models_dir, dry_run=args.dry_run)
+        except RuntimeError as exc:
+            print(f"Error: {exc}")
+            sys.exit(1)
+        if not moves:
+            print("No flat model files to migrate.")
+            return
+        prefix = "[DRY-RUN] Would move" if args.dry_run else "Moved"
+        for src, dest in moves:
+            print(f"{prefix} {src} -> {dest}")
+        return
 
     if args.import_ollama:
         ollama_root = Path(args.ollama_dir).expanduser() if args.ollama_dir else None

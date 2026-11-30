@@ -283,6 +283,7 @@ def _run_doctor(json_output: bool = False, verify_sha: bool = False) -> int:
     missing_models: list[str] = []
     unregistered_presets: list[str] = []
     preset_tools: list[str] = []
+    seen_case_paths: dict[str, list[str]] = {}
     if models_ini.is_file():
         cp = configparser.ConfigParser(interpolation=None)
         cp.read(models_ini, encoding="utf-8")
@@ -290,10 +291,20 @@ def _run_doctor(json_output: bool = False, verify_sha: bool = False) -> int:
             for key in ("model", "mmproj"):
                 if cp.has_option(sec, key):
                     mp = Path(cp.get(sec, key))
+                    if sec != "*":
+                        seen_case_paths.setdefault(mp.as_posix().lower(), []).append(f"{sec}.{key}")
                     if not mp.is_file() or mp.stat().st_size == 0:
                         missing_models.append(str(mp))
             if sec != "*":
                 preset_tools.append(sec)
+
+    collisions = [f"{p} ({', '.join(refs)})" for p, refs in seen_case_paths.items() if len(refs) > 1]
+    if collisions:
+        _record(
+            "Model path collisions",
+            "WARN",
+            f"Shared or case-folded path collision: {'; '.join(collisions)}. Run: llama-mcp-models migrate-layout",
+        )
 
     free_gb = _free_disk_gb(Path(cfg.models_dir))
     disk_note = f" ({free_gb:.1f} GB free)" if free_gb is not None else ""

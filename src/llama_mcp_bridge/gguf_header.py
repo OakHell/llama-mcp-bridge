@@ -73,6 +73,9 @@ class GgufMetadata:
     ssm_conv_kernel: int = 0
     ssm_inner_size: int = 0
     kv_lora_rank: int = 0
+    has_vision_encoder: bool = False
+    has_audio_encoder: bool = False
+    is_tts: bool = False
     qk_rope_head_dim: int = 0
     kv_shared_layers: int = 0
     file_size_bytes: int = 0

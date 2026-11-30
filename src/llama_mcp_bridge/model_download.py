@@ -77,7 +77,11 @@ def _download_spec_list(
         models_dir.mkdir(parents=True, exist_ok=True)
 
     for spec in specs:
-        target = models_dir / spec["filename"]
+        subdir = str(spec.get("subdir") or "").strip()
+        dest_dir = (models_dir / subdir) if subdir else models_dir
+        if not dry_run and subdir:
+            dest_dir.mkdir(parents=True, exist_ok=True)
+        target = dest_dir / spec["filename"]
         if target.exists() and target.stat().st_size > 0:
             print(f"Skipping existing model: {target.name}")
             continue
@@ -95,7 +99,7 @@ def _download_spec_list(
                 print(f"  Suggested HF GGUF alternatives: {', '.join(a['id'] for a in alts)}")
             continue
 
-        part = models_dir / f"{spec['filename']}.part"
+        part = dest_dir / f"{spec['filename']}.part"
         offset = part.stat().st_size if part.exists() else 0
         size_gb = float(spec.get("size_gb") or 0)
         if head_size_bytes is not None and head_size_bytes > 0:

@@ -22,6 +22,7 @@ __all__ = [
     "get_tier_model_specs",
     "merge_custom_preset_ini",
     "merge_models_ini",
+    "migrate_models_layout",
     "probe_model_metadata",
     "prune_unreferenced_models",
     "rank_presets_by_heuristics",
@@ -659,16 +660,33 @@ def prune_unreferenced_models(
                     referenced.add(Path(cp.get(sec, key)).name.lower())
 
     pruned: list[str] = []
-    for candidate in sorted(models_dir.iterdir()):
+    for candidate in sorted(models_dir.rglob("*")):
+        rel_parts = candidate.relative_to(models_dir).parts
+        if any(part.startswith(".") for part in rel_parts):
+            continue
         if not candidate.is_file() and not candidate.is_symlink():
             continue
         name_lower = candidate.name.lower()
         is_gguf = name_lower.endswith(".gguf")
         is_partial = include_partials and name_lower.endswith((".part", ".part.corrupt", ".gguf.tmp"))
-        if (is_gguf and (name_lower not in referenced or candidate.is_symlink() and not candidate.exists())) or is_partial:
+        if (is_gguf and (name_lower not in referenced or (candidate.is_symlink() and not candidate.exists()))) or is_partial:
             if not dry_run:
                 candidate.unlink(missing_ok=True)
-            pruned.append(candidate.name)
+            pruned.append(candidate.relative_to(models_dir).as_posix())
+
+    if not dry_run:
+        for subdir in sorted(
+            (p for p in models_dir.rglob("*") if p.is_dir()),
+            key=lambda p: len(p.parts),
+            reverse=True,
+        ):
+            if any(part.startswith(".") for part in subdir.relative_to(models_dir).parts):
+                continue
+            try:
+                if not any(subdir.iterdir()):
+                    subdir.rmdir()
+            except OSError:
+                pass
     return pruned
 
 
@@ -915,3 +933,59 @@ def resolve_preset_metadata(
         "modalities_in": modalities_in,
         "modalities_out": modalities_out,
     }
+
+
+def migrate_models_layout(
+    models_ini: Path,
+    models_dir: Path,
+    *,
+    dry_run: bool = False,
+) -> list[tuple[Path, Path]]:
+    """Move flat models/*.gguf and mmproj files into models/<slug>/ subdirectories and update models.ini."""
+    if not models_ini.is_file():
+        return []
+    cp = configparser.ConfigParser(interpolation=None)
+    cp.read(models_ini, encoding="utf-8")
+
+    # Detect shared flat files across multiple presets
+    usage: dict[Path, list[str]] = {}
+    for sec in cp.sections():
+        if sec == "*":
+            continue
+        for key in ("model", "mmproj"):
+            if cp.has_option(sec, key):
+                p = Path(cp.get(sec, key)).expanduser()
+                if p.parent.resolve() == models_dir.resolve() and p.is_file():
+                    usage.setdefault(p.resolve(), []).append(sec)
+
+    shared = {p: secs for p, secs in usage.items() if len(secs) > 1}
+    if shared:
+        details = ", ".join(f"{p.name} ({', '.join(secs)})" for p, secs in shared.items())
+        raise RuntimeError(
+            f"Cannot safely migrate shared flat model/mmproj files across presets: {details}"
+        )
+
+    moves: list[tuple[Path, Path]] = []
+    for sec in cp.sections():
+        if sec == "*":
+            continue
+        slug = "".join(c if c.isalnum() or c in "-_." else "_" for c in sec).strip("_") or "preset"
+        for key in ("model", "mmproj"):
+            if not cp.has_option(sec, key):
+                continue
+            src = Path(cp.get(sec, key)).expanduser()
+            if src.parent.resolve() != models_dir.resolve() or not src.is_file():
+                continue
+            dest = models_dir / slug / src.name
+            moves.append((src, dest))
+            if not dry_run:
+                dest.parent.mkdir(parents=True, exist_ok=True)
+                src.replace(dest)
+                cp.set(sec, key, str(dest))
+
+    if moves and not dry_run:
+        tmp_ini = models_ini.with_suffix(".ini.tmp")
+        with tmp_ini.open("w", encoding="utf-8") as fh:
+            cp.write(fh)
+        tmp_ini.replace(models_ini)
+    return moves
