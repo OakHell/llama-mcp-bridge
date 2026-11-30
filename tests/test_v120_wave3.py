@@ -159,3 +159,74 @@ def test_print_models_list_tty_guided_prompt(
     cp.read(ini_path, encoding="utf-8")
     assert cp.has_section("my_preset")
     assert (models_dir / "my_preset" / "my-model.gguf").is_symlink()
+
+
+def test_prune_unreferenced_removes_orphan_preset_symlink_sharing_filename(tmp_path: Path) -> None:
+    models_dir = tmp_path / "models"
+    canon_dir = models_dir / "canonical" / "shared"
+    canon_dir.mkdir(parents=True)
+    shared_gguf = canon_dir / "shared.gguf"
+    shared_gguf.write_bytes(b"GGUF-shared")
+
+    coder_link = link_canonical_to_preset(shared_gguf, models_dir / "coder")
+    orphan_link = link_canonical_to_preset(shared_gguf, models_dir / "orphan-preset")
+
+    ini_path = tmp_path / "models.ini"
+    cp = configparser.ConfigParser(interpolation=None)
+    cp["coder"] = {"model": str(coder_link)}
+    with ini_path.open("w", encoding="utf-8") as fh:
+        cp.write(fh)
+
+    deleted = prune_unreferenced_models(ini_path, models_dir, dry_run=False)
+    assert "orphan-preset/shared.gguf" in deleted
+    assert not orphan_link.exists()
+    assert coder_link.is_symlink()
+    assert shared_gguf.is_file()
+
+
+def test_rewrite_models_ini_dir_preserves_external_paths(tmp_path: Path) -> None:
+    old_dir = tmp_path / "old_models"
+    new_dir = tmp_path / "new_models"
+    ext_path = Path("/mnt/shared/ai/models/ext.gguf")
+    ini_path = tmp_path / "models.ini"
+
+    cp = configparser.ConfigParser(interpolation=None)
+    cp["coder"] = {"model": str(old_dir / "coder" / "model.gguf")}
+    cp["external"] = {"model": str(ext_path)}
+    with ini_path.open("w", encoding="utf-8") as fh:
+        cp.write(fh)
+
+    _rewrite_models_ini_dir(ini_path, new_dir, old_models_dir=old_dir)
+
+    out = configparser.ConfigParser(interpolation=None)
+    out.read(ini_path, encoding="utf-8")
+    assert Path(out["coder"]["model"]) == new_dir / "coder" / "model.gguf"
+    assert Path(out["external"]["model"]) == ext_path
+
+
+def test_download_spec_list_routes_to_canonical_and_links_preset(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from llama_mcp_bridge.model_download import _download_spec_list
+
+    models_dir = tmp_path / "models"
+    canon_dir = models_dir / "canonical" / "qwen3-5-9b-ud-q4-k-xl"
+    canon_dir.mkdir(parents=True)
+    # Pre-populate canonical file to test skip + link without network
+    canon_file = canon_dir / "Qwen3.5-9B-UD-Q4_K_XL.gguf"
+    canon_file.write_bytes(b"GGUF-data")
+
+    specs = [
+        {
+            "role": "coder",
+            "subdir": "coder",
+            "filename": "Qwen3.5-9B-UD-Q4_K_XL.gguf",
+            "url": "https://example.invalid/Qwen3.5-9B-UD-Q4_K_XL.gguf",
+            "size_gb": 5.5,
+        }
+    ]
+    _download_spec_list(specs, models_dir, dry_run=False)
+
+    preset_link = models_dir / "coder" / "Qwen3.5-9B-UD-Q4_K_XL.gguf"
+    assert preset_link.is_symlink()
+    assert preset_link.resolve() == canon_file.resolve()

@@ -688,7 +688,7 @@ def prune_unreferenced_models(
     if not models_dir.is_dir():
         return []
 
-    referenced_names: set[str] = set()
+    referenced_paths: set[Path] = set()
     referenced_resolved: set[Path] = set()
     if existing_path.is_file():
         cp = configparser.ConfigParser(interpolation=None)
@@ -698,7 +698,7 @@ def prune_unreferenced_models(
                 if cp.has_option(sec, key):
                     raw_p = Path(cp.get(sec, key)).expanduser()
                     p = raw_p if raw_p.is_absolute() else (models_dir / raw_p)
-                    referenced_names.add(p.name.lower())
+                    referenced_paths.add(Path(os.path.abspath(p)))
                     try:
                         referenced_resolved.add(p.resolve())
                     except OSError:
@@ -721,7 +721,8 @@ def prune_unreferenced_models(
         is_partial = include_partials and name_lower.endswith((".part", ".part.corrupt", ".gguf.tmp"))
         is_broken = candidate.is_symlink() and not candidate.exists()
         is_unreferenced = is_gguf and (
-            candidate.resolve() not in referenced_resolved and name_lower not in referenced_names
+            Path(os.path.abspath(candidate)) not in referenced_paths
+            or candidate.resolve() not in referenced_resolved
         )
         if is_broken or is_unreferenced or is_partial:
             if not dry_run:

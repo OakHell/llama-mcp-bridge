@@ -571,7 +571,11 @@ def _run_tui_wizard() -> None:
             os.environ["LLAMA_MCP_HOME"] = prev_llama_mcp_home
 
 
-def _rewrite_models_ini_dir(models_ini: Path, new_models_dir: Path) -> None:
+def _rewrite_models_ini_dir(
+    models_ini: Path,
+    new_models_dir: Path,
+    old_models_dir: Path | None = None,
+) -> None:
     """Rewrite model/mmproj paths in an existing models.ini to point at new_models_dir."""
     if not models_ini.is_file():
         return
@@ -581,6 +585,12 @@ def _rewrite_models_ini_dir(models_ini: Path, new_models_dir: Path) -> None:
         for key in ("model", "mmproj"):
             if cp.has_option(sec, key):
                 old_p = Path(cp.get(sec, key))
+                if old_models_dir is not None and old_p.is_absolute():
+                    try:
+                        if not old_p.is_relative_to(old_models_dir):
+                            continue
+                    except ValueError:
+                        continue
                 if sec != "*" and old_p.parent.name == sec:
                     cp.set(sec, key, str(new_models_dir / sec / old_p.name))
                 else:

@@ -73,16 +73,38 @@ def _download_spec_list(
     dry_run: bool = False,
 ) -> None:
     """Download a list of model specs into models_dir with .part resume and SHA-256 verification."""
+    from llama_mcp_bridge.presets import link_canonical_to_preset
+
+    def _canon_slug(filename: str) -> str:
+        return re.sub(r"[^a-z0-9]+", "-", Path(filename).stem.lower()).strip("-") or "model"
+
     if not dry_run:
         models_dir.mkdir(parents=True, exist_ok=True)
 
+    role_to_slug: dict[str, str] = {}
     for spec in specs:
         subdir = str(spec.get("subdir") or "").strip()
-        dest_dir = (models_dir / subdir) if subdir else models_dir
+        role = str(spec.get("role") or "")
+        if subdir:
+            if role.endswith("-mmproj"):
+                parent_role = role[: -len("-mmproj")]
+                canon_slug = role_to_slug.get(parent_role) or _canon_slug(spec["filename"])
+            else:
+                canon_slug = _canon_slug(spec["filename"])
+                if role:
+                    role_to_slug[role] = canon_slug
+            dest_dir = models_dir / "canonical" / canon_slug
+            preset_dir: Path | None = models_dir / subdir
+        else:
+            dest_dir = models_dir
+            preset_dir = None
+
         if not dry_run and subdir:
             dest_dir.mkdir(parents=True, exist_ok=True)
         target = dest_dir / spec["filename"]
         if target.exists() and target.stat().st_size > 0:
+            if not dry_run and preset_dir is not None:
+                link_canonical_to_preset(target, preset_dir)
             print(f"Skipping existing model: {target.name}")
             continue
         if dry_run:
@@ -161,6 +183,8 @@ def _download_spec_list(
                     time.sleep(0.5 * (2**attempt))
                     continue
                 raise
+        if preset_dir is not None and target.exists():
+            link_canonical_to_preset(target, preset_dir)
 
 
 def _download_tier_models(
