@@ -13,6 +13,8 @@
 ## Released: v1.2.1
 - [x] **Chained symlink flattening (`presets.py`, `tests/test_v120_wave3.py`):** `migrate_models_layout()` checks immediate symlink targets via `os.readlink()` and flattens chained sibling symlinks to point directly to `../canonical/<stem>/<file>.gguf`.
 - [x] **Two-tier layout docs (`skills/llama-mcp-setup/SKILL.md`, `docs/models.md`):** Aligned `import-ollama` and `migrate-layout` documentation with `models/canonical/<model-stem>/` + `models/<preset>/` symlinks.
+- [x] **D63 — Doc alignment (`docs/install-wheel.md`, `ARCHITECTURE.md`, `docs/troubleshooting.md`, `ROADMAP.md`):** Updated pinned wheel URLs to `v1.2.1`, removed stale per-preset `ask_<name>` MCP tool references, and updated `ROADMAP.md` for `v1.2.1` + `v1.3.0`–`v1.5.0`.
+- [x] **T38 — Documentation & version-parity guardrail (`tests/test_docs_parity.py`):** Added automated checks verifying `server.json`, `ROADMAP.md`, and `docs/install-wheel.md` match `pyproject.toml` and that no stale `ask_<name>` / `ask_<preset>` references remain in docs.
 
 ## Released: v1.2.0
 - [x] **Two-tier canonical model storage & lifecycle (`presets.py`, `model_download.py`, `models_cli.py`, `installer.py`):** Added `models/canonical/<model-stem-slug>/` + `models/<preset>/` symlinks, `llama-mcp-models import` / `add --canonical`, two-table `list --no-prompt`, two-pass `prune_unreferenced_models()`, external path preservation in `_rewrite_models_ini_dir()`, and `llama-server.pid` cross-process `--stop`.
@@ -24,6 +26,20 @@
 - [ ] **S10 — Path-traversal & overwrite bounds for `output_path` (`discovery.py`, `bridge.py`):** Validate that `output_path` resolves inside the active workspace (or an explicitly permitted output directory) and reject symlink escapes or path traversal before writing bytes.
 - [ ] **T37 — Regression tests for audio inputs, TTS routing, and `output_path` security (`tests/`):** Cover `audio_paths` modality preflight errors, `input_audio` payload formatting, `/v1/audio/speech` file output, and `output_path` traversal rejection (`S10`).
 - [ ] **D62 — Document audio inputs and `output_path` workflows (`README.md`, `docs/tools.md`, `docs/config.md`):** Add usage examples and security bounds for `audio_paths` and `output_path`.
+- [ ] **F34 — Ephemeral binary-to-multimedia rendering (`bridge.py`, `discovery.py`):** In-memory or auto-cleaned temporary conversion of PDF pages, SVG/Mermaid diagrams, or spectrograms into images for `vision` / `vision-deep` via optional system tools without workspace mutation or core dependency bloat.
+
+## Target: `v1.4.0`
+- [ ] **F35 — Targeted `file_slices` (`path:line` / `path:start-end`) range merging (`discovery.py`, `bridge.py`):** Parse line-range slices, merge overlapping ranges per file, and assemble compact line-numbered context blocks.
+- [ ] **F36 — Keyword search & structural `adaptive_window` expansion (`discovery.py`):** Implement `rg` -> `grep -rnE` -> Python keyword search fallback with structural `adaptive_window` expansion around matched symbols/blocks.
+- [ ] **F37 — Zero-DB hybrid BM25 + optional `/v1/embeddings` RRF semantic section search & unified 3-tier `/tokenize` budgeter (`discovery.py`, `bridge.py`):** Combine lexical BM25 and optional `/v1/embeddings` Reciprocal Rank Fusion (RRF) for section ranking alongside a unified 3-tier `/tokenize` context budgeter.
+- [ ] **T39 — Regression tests for `file_slices`, `adaptive_window`, hybrid RRF search, and `/tokenize` budgeting (`tests/`):** Cover range merging, search fallbacks, RRF ranking, and token budget truncation.
+- [ ] **D64 — Document targeted `file_slices`, hybrid search, and `/tokenize` budgeting (`docs/tools.md`, `docs/config.md`):** Add usage examples and tuning guidance.
+
+## Target: `v1.5.0`
+- [ ] **F38 — Opt-in bounded read-only inspection loop (`bridge.py`, `presets.py`):** Support per-preset `allow_tools = true`, `tools = readonly_fs`, `max_tool_turns = N` bounded read-only inspection loop and optional client-mediated `tool_calls`.
+- [ ] **S11 — Two-tier `sandbox_root` ceiling & upward `policy_root` `.gitignore` collection (`discovery.py`, `bridge.py`):** Enforce `Path.resolve()` containment within `sandbox_root` and collect `.gitignore` rules upward to `policy_root`.
+- [ ] **T40 — Regression tests for bounded read-only tool loop and `sandbox_root` / `policy_root` containment (`tests/`):** Verify turn limits, read-only tool allowlists, and symlink/traversal containment.
+- [ ] **D65 — Document opt-in read-only tool loop and `sandbox_root` / `policy_root` security model (`docs/tools.md`, `docs/config.md`, `SECURITY.md`):** Document configuration keys and security boundaries.
 
 ---
 
@@ -35,16 +51,16 @@
 
 ## ID Registry & Next Available Codes
 
-| Prefix | Category | Shipped (`v1.0.x`–`v1.1.0`) | Active (`v1.2.0`) | Next Free ID |
+| Prefix | Category | Shipped (`v1.0.x`–`v1.2.1`) | Active (`v1.3.0`–`v1.5.0`) | Next Free ID |
 | :--- | :--- | :--- | :--- | :--- |
 | **B** | Bugs | `B0`–`B26` *(B5 retracted)* | — | **`B27`** |
-| **S** | Security | `S1`–`S9` | `S10` | **`S11`** |
+| **S** | Security | `S1`–`S9` | `S10`–`S11` | **`S12`** |
 | **M** | Medium Edge Cases | `M1`–`M28` | — | **`M29`** |
 | **N** | Nits & Audits | `N1`–`N20` *(N18 open)* | — | **`N21`** |
-| **F** | Features | `F1`–`F31` | `F32`–`F33` | **`F34`** |
-| **C** | Chores & CI | `C1`–`C24` *(C22 retracted)* | — | **`C25`** |
-| **T** | Testing Gaps | `T0`–`T36` | `T37` | **`T38`** |
-| **D** | Documentation | `D1`–`D61` *(D43 open)* | `D62` | **`D63`** |
+| **F** | Features | `F1`–`F31` | `F32`–`F38` | **`F39`** |
+| **C** | Chores & CI | `C1`–`C25` *(C22 retracted)* | — | **`C26`** |
+| **T** | Testing Gaps | `T0`–`T36`, `T38` | `T37`, `T39`–`T40` | **`T41`** |
+| **D** | Documentation | `D1`–`D61`, `D63` *(D43 open)* | `D62`, `D64`–`D65` | **`D66`** |
 | **E** | Enterprise | `E1`–`E12` | — | **`E13`** |
 
 ---

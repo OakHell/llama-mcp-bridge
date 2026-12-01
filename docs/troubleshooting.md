@@ -3,8 +3,8 @@
 ## 1. `--doctor` reports `Standby`
 This is normal when `auto_spawn = true` in `bridge.ini`. `llama-server` spawns lazily on the first MCP tool call. Run `llama-mcp-install --selftest` to verify end-to-end auto-spawn.
 
-## 2. Newly added `ask_<name>` tool missing in MCP client
-Most MCP hosts cache `tools/list` at startup. Restart or reload your MCP client, or call `ask_preset(preset="<name>", ...)` immediately without restarting.
+## 2. Newly added preset not recognised by `ask_preset`
+Ensure the `[<name>]` section is present in `models.ini` (and not excluded by `allowed_presets` in `bridge.ini`). `llama-mcp-bridge` hot-reloads `models.ini` automatically, so `ask_preset(preset="<name>", ...)` works immediately without restarting your MCP client.
 
 ## 3. VRAM Out-of-Memory (OOM) or cold-swap timeout
 - Set `residency = stingy` or `fallback_on_oom = true` in `bridge.ini`.
