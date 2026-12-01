@@ -10,6 +10,10 @@
 
 ---
 
+## Released: v1.3.1
+- [x] **Schema `v2` & `[renderers]` doctor check (`config.py`, `installer.py`, `bridge.example.ini`):** Bumped `CURRENT_SCHEMA_VERSION = 2`, persisted/refreshed `[renderers]` in `--migrate-config`, and enforced `WARN` in `_run_doctor()` when `[renderers]` or `schema_version >= 2` is missing.
+- [x] **Glama TDQS polish (`bridge.py`, `tests/test_tools.py`):** Set `readOnlyHint=False` on `ask_preset` / `ask_batch`, documented positional batch alignment + `output_path` disk writes and `unload_model` in-flight slot eviction, and verified parameter schema descriptions across all 5 tools.
+
 ## Released: v1.3.0
 - [x] **C25 — Retry MCP Registry publish & Glama TDQS docstring/schema polish (`.github/workflows/release.yml`, `bridge.py`):** Added retry resilience to `publish-mcp-registry` and tightened `get_bridge_status`, `ask_batch`, and `unload_model` docstrings for Glama TDQS.
 - [x] **F32 — Audio input support (`audio_path` / `audio_paths`) on `ask_preset` & `ask_batch` (`bridge.py`, `discovery.py`):** Encode local audio inputs as OpenAI-compatible `input_audio` base64 content parts and validate `modalities_in` + `mmproj` upfront before querying `llama-server`.

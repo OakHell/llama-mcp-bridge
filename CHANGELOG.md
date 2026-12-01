@@ -1,5 +1,10 @@
 # Changelog
 
+## [1.3.1] - 2026-12-02
+
+- **Added:** Bumped `bridge.ini` schema to `schema_version = 2` with explicit `[renderers]` (`pdf_renderer`, `svg_renderer`) persistence in `--migrate-config` and missing-section `WARN` checks in `--doctor`.
+- **Fixed:** Aligned MCP `ToolAnnotations` (`readOnlyHint=False` on `ask_preset` and `ask_batch`), documented 1-to-1 positional batch alignment and `output_path` disk writes, and clarified `unload_model` in-flight slot eviction for Glama TDQS.
+
 ## [1.3.0] - 2026-12-01
 
 - **Added:** Audio input grounding (`audio_path` / `audio_paths`) on `ask_preset` and `ask_batch` with OpenAI-compatible `input_audio` base64 encoding, upfront `modalities_in` + `mmproj` preflight checks, and OOM fallback audio-drop notices (`F32`).
