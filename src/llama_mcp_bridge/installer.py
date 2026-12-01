@@ -291,6 +291,25 @@ def _run_doctor(json_output: bool = False, verify_sha: bool = False) -> int:
             "WARN",
             f"pdf={ren_pdf}, svg={ren_svg} (missing [renderers] in bridge.ini; run llama-mcp-install --migrate-config)",
         )
+
+    models_ini_check = Path(cfg.models_ini)
+    if models_ini_check.is_file():
+        try:
+            mcp_ini = configparser.ConfigParser(interpolation=None)
+            mcp_ini.read(models_ini_check, encoding="utf-8")
+            missing_mod_secs = [
+                sec
+                for sec in mcp_ini.sections()
+                if sec != "*" and (not mcp_ini.has_option(sec, "modalities_in") or not mcp_ini.has_option(sec, "modalities_out"))
+            ]
+            if missing_mod_secs:
+                _record(
+                    "Model modalities",
+                    "WARN",
+                    f"Missing modalities_in/modalities_out in {', '.join(missing_mod_secs)}; run llama-mcp-install --migrate-config",
+                )
+        except configparser.Error:
+            pass
     models_ini = Path(cfg.models_ini)
     ini_ok = True
     for p in (bridge_ini, models_ini):
@@ -786,9 +805,18 @@ def main() -> None:
     if args.doctor:
         sys.exit(_run_doctor(json_output=args.json, verify_sha=args.verify_sha))
     if args.migrate_config:
+        from llama_mcp_bridge.presets import migrate_models_ini
+
         cfg = load_config()
         _, msg = migrate_bridge_ini(Path(cfg.workspace) / "bridge.ini", dry_run=args.dry_run)
         print(msg)
+        models_ini = Path(cfg.models_ini)
+        m_changed = migrate_models_ini(models_ini, dry_run=args.dry_run)
+        if m_changed:
+            verb = "Would update" if args.dry_run else "Updated"
+            print(f"{verb} {models_ini} (backfilled missing modalities_in / modalities_out).")
+        elif models_ini.is_file():
+            print(f"{models_ini} modalities_in / modalities_out are already up to date.")
         return
     if args.selftest:
         sys.exit(run_selftest(json_output=args.json))

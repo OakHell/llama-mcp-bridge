@@ -619,11 +619,11 @@ _INFERENCE_ANNOTATIONS = ToolAnnotations(
 
 @mcp.tool(annotations=_READONLY_ANNOTATIONS)
 def get_bridge_status() -> str:
-    """Return live JSON server health, hardware tier/VRAM, residency profile, configured_presets, and preset_metadata.
+    """Return live JSON server health, hardware profile, and active preset catalogue.
 
-    When to use: Discover available configured_presets and preset_metadata before calling ask_preset/ask_batch, check warm models, or diagnose OOM/timeout issues.
-    When NOT to use: Not needed as a pre-flight check before routine queries (inference tools auto-start the server).
-    Behavior: Performs an uncached HTTP probe of llama-server (falling back to standby/offline) and returns active preset metadata without spawning or loading models.
+    When to use: Discover available presets before calling ask_preset/ask_batch, check warm models, or diagnose OOM/timeout issues.
+    When NOT to use: Not needed as a pre-flight check before routine queries (inference tools start the server automatically when offline).
+    Behavior: Performs an uncached HTTP probe of llama-server (falling back to standby/offline) without spawning or loading models.
     """
     cfg = load_config()
     supervisor = LlamaSupervisor(cfg)
@@ -893,22 +893,32 @@ def _validate_vision_preset_preflight(
     preset: str,
     meta: dict[str, Any],
 ) -> str | None:
-    """Ensure preset declares 'image' in modalities_in and has a configured mmproj."""
-    modalities_in = [str(m).strip().lower() for m in meta.get("modalities_in", [])]
-    has_image_modality = "image" in modalities_in
+    """Ensure preset has a configured mmproj and supports 'image' (inferred from mmproj when modalities_in is omitted)."""
     has_mmproj = False
+    explicit_modalities = ""
     if models_ini and Path(models_ini).is_file():
         cp = configparser.ConfigParser(interpolation=None)
         try:
             cp.read(models_ini, encoding="utf-8")
-            has_mmproj = cp.has_section(preset) and bool(cp.get(preset, "mmproj", fallback="").strip())
+            if cp.has_section(preset):
+                has_mmproj = bool(cp.get(preset, "mmproj", fallback="").strip())
+                explicit_modalities = cp.get(preset, "modalities_in", fallback="").strip()
         except configparser.Error:
             has_mmproj = False
-    if not has_image_modality or not has_mmproj:
+
+    if not has_mmproj:
         return (
             f"Error: Preset '{preset}' is not configured for image/vision input. "
-            f"Configure 'modalities_in = text,image' and a valid 'mmproj = ...' path under [{preset}] in models.ini."
+            f"Configure a valid 'mmproj = ...' path under [{preset}] in models.ini."
         )
+
+    if explicit_modalities:
+        modalities_in = [str(m).strip().lower() for m in meta.get("modalities_in", [])]
+        if "image" not in modalities_in:
+            return (
+                f"Error: Preset '{preset}' has modalities_in={explicit_modalities!r} without 'image'. "
+                f"Configure 'modalities_in = text,image' under [{preset}] in models.ini."
+            )
     return None
 
 
@@ -967,7 +977,7 @@ def ask_preset(
 
     When to use: Any single-prompt inference task—file-grounded analysis (file_paths + overflow_strategy), vision queries (image_path/image_paths), structured JSON (json_schema), or custom [preset] calls.
     When NOT to use: Running 2+ independent prompts against the same preset in parallel (use ask_batch), or preloading/unloading without inference (use warmup_model / unload_model).
-    Behavior: Ranks file_paths by BM25 relevance against prompt, budgets context via POST /tokenize (truncate, chunk, or error), auto-spawns llama-server if stopped, and returns an Error:-prefixed string (or falls back to digest on OOM if enabled) on failure. Input files are read-only, while output_path writes workspace-bounded artifacts and auto_spawn starts llama-server if offline.
+    Behavior: Ranks file_paths by BM25 relevance against prompt, budgets context via POST /tokenize, starts llama-server automatically when offline if configured, and returns an Error:-prefixed string (or falls back to digest on OOM if enabled) on failure. Input files are read-only, while output_path writes workspace-bounded artifacts.
     """
     from llama_mcp_bridge.presets import resolve_preset_metadata
 
@@ -998,6 +1008,9 @@ def ask_preset(
 
     image_uris: list[str] | None = None
     if image_path or image_paths:
+        vis_err = _validate_vision_preset_preflight(cfg.models_ini, preset, meta)
+        if vis_err:
+            return vis_err
         image_uris, img_err = _collect_image_uris(image_path=image_path, image_paths=image_paths)
         if img_err:
             return img_err
@@ -1145,7 +1158,7 @@ async def ask_batch(
 
     When to use: Fanning out 2+ independent prompts (classifications, per-item extractions, parallel checks) to the same preset in one round-trip.
     When NOT to use: Single prompts or queries requiring file_paths or images (use ask_preset).
-    Behavior: Isolates per-prompt failures so one failing or timed-out item never aborts sibling prompts. Optional audio_paths and output_paths align positionally 1-to-1 by index with prompts (failing validation on length mismatch), and output_paths writes workspace-bounded files to disk.
+    Behavior: Preserves the exact input order of prompts (results[i] maps to prompts[i]) and returns individual item failures inline as Error: entries without aborting sibling prompts. Optional audio_paths and output_paths align positionally 1-to-1 by index with prompts (failing validation on length mismatch), and output_paths writes workspace-bounded files to disk.
     """
     from llama_mcp_bridge.presets import resolve_preset_metadata
 
@@ -1500,7 +1513,7 @@ def warmup_model(
 
 @mcp.tool(annotations=_LIFECYCLE_ANNOTATIONS)
 def unload_model(
-    preset: Annotated[str, Field(description="Target [preset] section name from models.ini to evict from VRAM/RAM.")],
+    preset: Annotated[str, Field(description="Target [preset] section name from models.ini to evict from VRAM/RAM (e.g. 'digest', 'coder', 'vision').")],
 ) -> str:
     """Cancel any active idle lease on a preset and evict it from VRAM/RAM via POST /models/unload.
 

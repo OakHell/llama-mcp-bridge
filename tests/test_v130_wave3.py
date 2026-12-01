@@ -217,3 +217,100 @@ def test_migrate_bridge_ini_v1_to_v2_and_refresh_renderers(
     cp2.read(ini, encoding="utf-8")
     assert cp2.get("renderers", "pdf_renderer") == "mutool"
     assert cp2.get("renderers", "svg_renderer") == "inkscape"
+
+
+def test_vision_preflight_infers_image_from_mmproj_when_modalities_omitted(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    pdf = tmp_path / "doc.pdf"
+    pdf.write_bytes(b"%PDF-1.4")
+
+    ini_path = tmp_path / "models.ini"
+    cp = configparser.ConfigParser(interpolation=None)
+    cp["vision"] = {"model": "/tmp/vision.gguf", "mmproj": "/tmp/mmproj.gguf"}
+    with ini_path.open("w", encoding="utf-8") as fh:
+        cp.write(fh)
+
+    monkeypatch.setattr(
+        "llama_mcp_bridge.bridge.load_config",
+        lambda *a, **kw: BridgeConfig(models_ini=str(ini_path)),
+    )
+    monkeypatch.setattr("llama_mcp_bridge.bridge.LlamaSupervisor.ensure_running", lambda self: None)
+    monkeypatch.setattr("llama_mcp_bridge.discovery.shutil.which", lambda name: f"/usr/bin/{name}")
+
+    def _fake_run(cmd: list[str], **kwargs: Any) -> SimpleNamespace:
+        if Path(cmd[0]).name == "pdftoppm":
+            prefix = Path(cmd[-1])
+            (prefix.parent / f"{prefix.name}-1.png").write_bytes(b"\x89PNGPDF")
+        return SimpleNamespace(returncode=0, stdout="", stderr="")
+
+    monkeypatch.setattr("llama_mcp_bridge.discovery.subprocess.run", _fake_run)
+    monkeypatch.setattr(
+        "llama_mcp_bridge.bridge.requests.post",
+        lambda *a, **kw: SimpleNamespace(
+            status_code=200,
+            json=lambda: {"choices": [{"message": {"content": "inferred-ok"}}]},
+            text="inferred-ok",
+        ),
+    )
+
+    out = ask_preset(preset="vision", prompt="Inspect", render_paths=[str(pdf)])
+    assert "inferred-ok" in out
+
+
+def test_migrate_models_ini_backfills_modalities_and_doctor_warns(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    from llama_mcp_bridge.installer import _run_doctor
+    from llama_mcp_bridge.presets import migrate_models_ini
+
+    models_ini = tmp_path / "models.ini"
+    models_ini.write_text(
+        "# User comment\n"
+        "[*]\n"
+        "models-max = 2\n\n"
+        "[vision]\n"
+        "model = /tmp/vision.gguf\n"
+        "mmproj = /tmp/mmproj.gguf\n\n"
+        "[coder]\n"
+        "model = /tmp/coder.gguf\n\n"
+        "[speaker]\n"
+        "model = /tmp/tts.gguf\n"
+        "modalities_in = text,audio\n"
+        "modalities_out = audio\n",
+        encoding="utf-8",
+    )
+
+    bridge_ini = tmp_path / "bridge.ini"
+    bridge_ini.write_text(
+        "[bridge]\nschema_version = 2\n[renderers]\npdf_renderer = none\nsvg_renderer = none\n",
+        encoding="utf-8",
+    )
+    monkeypatch.setenv("LLAMA_MCP_HOME", str(tmp_path))
+    monkeypatch.setattr("llama_mcp_bridge.installer.load_config", lambda *a, **kw: BridgeConfig(
+        workspace=str(tmp_path),
+        models_dir=str(tmp_path / "models"),
+        models_ini=str(models_ini),
+    ))
+    _run_doctor(json_output=True)
+    doc_out = json.loads(capsys.readouterr().out)
+    mod_checks = [c for c in doc_out["checks"] if c["check"] == "Model modalities"]
+    assert mod_checks and mod_checks[0]["status"] == "WARN"
+
+    changed = migrate_models_ini(models_ini, dry_run=False)
+    assert changed is True
+    text = models_ini.read_text(encoding="utf-8")
+    assert "# User comment" in text
+
+    cp = configparser.ConfigParser(interpolation=None)
+    cp.read(models_ini, encoding="utf-8")
+    assert cp.get("vision", "modalities_in") == "text,image"
+    assert cp.get("vision", "modalities_out") == "text"
+    assert cp.get("coder", "modalities_in") == "text"
+    assert cp.get("coder", "modalities_out") == "text"
+    assert cp.get("speaker", "modalities_in") == "text,audio"
+    assert cp.get("speaker", "modalities_out") == "audio"
+    assert not cp.has_option("*", "modalities_in")
+
+    # Idempotent second run
+    assert migrate_models_ini(models_ini, dry_run=False) is False

@@ -26,6 +26,7 @@ __all__ = [
     "link_canonical_to_preset",
     "merge_custom_preset_ini",
     "merge_models_ini",
+    "migrate_models_ini",
     "migrate_models_layout",
     "probe_model_metadata",
     "prune_unreferenced_models",
@@ -304,12 +305,69 @@ def generate_models_ini(
         selected_set = set(selected_presets)
         section_order = [s for s in section_order if s in selected_set]
     for section_name in section_order:
+        sec_dict = dict(base_config[section_name])
+        if "modalities_in" not in sec_dict:
+            has_mmproj = bool(sec_dict.get("mmproj", "").strip()) or section_name in ("vision", "vision-deep")
+            sec_dict["modalities_in"] = "text,image" if has_mmproj else "text"
+        if "modalities_out" not in sec_dict:
+            sec_dict["modalities_out"] = "text"
         lines.append(f"[{section_name}]")
-        for key, value in base_config[section_name].items():
+        for key, value in sec_dict.items():
             lines.append(f"{key} = {value}")
         lines.append("")
 
     return "\n".join(lines)
+
+
+def migrate_models_ini(models_ini_path: Path, dry_run: bool = False) -> bool:
+    """Backfill missing modalities_in / modalities_out in models.ini while preserving comments and key order."""
+    if not models_ini_path.is_file():
+        return False
+
+    cp = configparser.ConfigParser(interpolation=None)
+    cp.read(models_ini_path, encoding="utf-8")
+
+    missing_by_sec: dict[str, list[str]] = {}
+    for sec in cp.sections():
+        if sec == "*":
+            continue
+        adds: list[str] = []
+        if not cp.has_option(sec, "modalities_in"):
+            has_mmproj = bool(cp.get(sec, "mmproj", fallback="").strip())
+            adds.append(f"modalities_in = {'text,image' if has_mmproj else 'text'}")
+        if not cp.has_option(sec, "modalities_out"):
+            adds.append("modalities_out = text")
+        if adds:
+            missing_by_sec[sec] = adds
+
+    if not missing_by_sec:
+        return False
+    if dry_run:
+        return True
+
+    raw_lines = models_ini_path.read_text(encoding="utf-8").splitlines()
+    out_lines: list[str] = []
+    current_sec: str | None = None
+
+    def _flush_sec() -> None:
+        if current_sec and current_sec in missing_by_sec:
+            # Insert before trailing blank lines of the section
+            trailing_blanks: list[str] = []
+            while out_lines and out_lines[-1] == "":
+                trailing_blanks.append(out_lines.pop())
+            out_lines.extend(missing_by_sec.pop(current_sec))
+            out_lines.extend(reversed(trailing_blanks))
+
+    for line in raw_lines:
+        stripped = line.strip()
+        if stripped.startswith("[") and stripped.endswith("]"):
+            _flush_sec()
+            current_sec = stripped[1:-1].strip()
+        out_lines.append(line)
+    _flush_sec()
+
+    models_ini_path.write_text("\n".join(out_lines) + "\n", encoding="utf-8")
+    return True
 
 
 def _with_urls(specs: list[dict[str, Any]]) -> list[dict[str, Any]]:
