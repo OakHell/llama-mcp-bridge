@@ -1,5 +1,10 @@
 # Changelog
 
+## [1.3.2] - 2026-12-02
+
+- **Added:** Backfilled `modalities_in` and `modalities_out` in `generate_models_ini()` and `llama-mcp-install --migrate-config` (`migrate_models_ini()`), plus missing-modality `WARN` diagnostics in `--doctor`.
+- **Fixed:** Inferred `"image"` modality automatically from configured `mmproj` in `_validate_vision_preset_preflight()` when `modalities_in` is omitted in `models.ini`, and refined MCP tool docstrings/schemas for Glama TDQS.
+
 ## [1.3.1] - 2026-12-02
 
 - **Added:** Bumped `bridge.ini` schema to `schema_version = 2` with explicit `[renderers]` (`pdf_renderer`, `svg_renderer`) persistence in `--migrate-config` and missing-section `WARN` checks in `--doctor`.

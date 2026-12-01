@@ -10,6 +10,10 @@
 
 ---
 
+## Released: v1.3.2
+- [x] **`models.ini` modalities migration & doctor check (`presets.py`, `installer.py`):** Emitted `modalities_in` / `modalities_out` in `generate_models_ini()`, added `migrate_models_ini()` to `--migrate-config`, and added missing-modality `WARN` diagnostics in `_run_doctor()`.
+- [x] **Vision modality inference & Glama TDQS (`bridge.py`, `docs/config.md`, `docs/tools.md`):** Inferred `"image"` support from configured `mmproj` when `modalities_in` is omitted in `_validate_vision_preset_preflight()`, and refined MCP tool docstrings/schemas.
+
 ## Released: v1.3.1
 - [x] **Schema `v2` & `[renderers]` doctor check (`config.py`, `installer.py`, `bridge.example.ini`):** Bumped `CURRENT_SCHEMA_VERSION = 2`, persisted/refreshed `[renderers]` in `--migrate-config`, and enforced `WARN` in `_run_doctor()` when `[renderers]` or `schema_version >= 2` is missing.
 - [x] **Glama TDQS polish (`bridge.py`, `tests/test_tools.py`):** Set `readOnlyHint=False` on `ask_preset` / `ask_batch`, documented positional batch alignment + `output_path` disk writes and `unload_model` in-flight slot eviction, and verified parameter schema descriptions across all 5 tools.
