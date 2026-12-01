@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import base64
 import glob as glob_mod
 import html
 import json
@@ -544,3 +545,50 @@ def chunk_files_for_budget(
         for idx, secs in enumerate(chunks, start=1)
     ]
     return prompts, None
+
+
+MAX_AUDIO_BYTES = 25 * 1024 * 1024
+_SUPPORTED_AUDIO_EXTENSIONS = {".wav", ".wave", ".mp3", ".flac", ".ogg", ".m4a", ".webm"}
+
+
+def encode_audio_parts(
+    audio_path: str | None = None,
+    audio_paths: list[str] | None = None,
+    *,
+    max_bytes: int = MAX_AUDIO_BYTES,
+) -> list[dict[str, object]]:
+    """Validate and base64-encode local audio files as OpenAI input_audio content parts."""
+    raw_list: list[str] = []
+    if audio_path:
+        raw_list.append(audio_path)
+    if audio_paths:
+        raw_list.extend(audio_paths)
+
+    seen: set[Path] = set()
+    parts: list[dict[str, object]] = []
+    for raw in raw_list:
+        p = Path(raw).expanduser()
+        if not p.exists():
+            raise ValueError(f"Audio file not found: {raw}")
+        if not p.is_file():
+            raise ValueError(f"Audio path is not a regular file: {raw}")
+        resolved = p.resolve()
+        if resolved in seen:
+            continue
+        seen.add(resolved)
+
+        ext = p.suffix.lower()
+        if ext not in _SUPPORTED_AUDIO_EXTENSIONS:
+            supported = ", ".join(sorted(_SUPPORTED_AUDIO_EXTENSIONS))
+            raise ValueError(f"Unsupported audio extension {ext!r} for {raw}; supported: {supported}")
+
+        size = p.stat().st_size
+        if size > max_bytes:
+            raise ValueError(
+                f"Audio file {raw} ({size} bytes) exceeds maximum allowed size ({max_bytes} bytes)"
+            )
+
+        fmt = "wav" if ext == ".wave" else ext.lstrip(".")
+        encoded = base64.b64encode(p.read_bytes()).decode("utf-8")
+        parts.append({"type": "input_audio", "input_audio": {"data": encoded, "format": fmt}})
+    return parts

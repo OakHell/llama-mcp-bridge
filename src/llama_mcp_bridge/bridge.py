@@ -304,6 +304,7 @@ def query_llama(
     timeout_s: float | None = None,
     ctx: Any = None,
     show_thinking: bool = False,
+    audio_parts: list[dict[str, Any]] | None = None,
 ) -> str:
     check_and_reload_models_ini(ctx=ctx)
     config = load_config()
@@ -332,10 +333,12 @@ def query_llama(
         if system_prompt:
             messages.append({"role": "system", "content": system_prompt})
 
-        if image_data_uris:
+        if image_data_uris or audio_parts:
             user_content: list[dict[str, Any]] = [{"type": "text", "text": prompt}]
-            for uri in image_data_uris:
+            for uri in image_data_uris or []:
                 user_content.append({"type": "image_url", "image_url": {"url": uri}})
+            if audio_parts:
+                user_content.extend(audio_parts)
             messages.append({"role": "user", "content": user_content})
         else:
             messages.append({"role": "user", "content": prompt})
@@ -382,7 +385,7 @@ def query_llama(
             if is_oom:
                 METRICS.record_oom(model)
             METRICS.record_request(model, "oom" if is_oom else "error", time.perf_counter() - t0)
-            if is_oom and config.fallback_on_oom and model != "digest" and not image_data_uris:
+            if is_oom and config.fallback_on_oom and model != "digest" and not image_data_uris and not audio_parts:
                 fallback_out = query_llama(
                     model="digest",
                     system_prompt=system_prompt,
@@ -453,7 +456,14 @@ def query_llama(
                 stream=stream,
                 timeout_s=timeout_s,
             )
-            dropped_note = " (text-only; images dropped)" if image_data_uris else ""
+            if image_data_uris and audio_parts:
+                dropped_note = " (text-only; images and audio dropped)"
+            elif image_data_uris:
+                dropped_note = " (text-only; images dropped)"
+            elif audio_parts:
+                dropped_note = " (text-only; audio dropped)"
+            else:
+                dropped_note = ""
             return (
                 f"[Notice: Preset '{model}' hit VRAM/RAM OOM; automatically fell back to 'digest'{dropped_note}.]\n\n"
                 f"{fallback_out}"
@@ -819,6 +829,30 @@ def ask_generalist(
     return clean_mcp_output(raw)
 
 
+def _validate_audio_preset_preflight(
+    models_ini: str,
+    preset: str,
+    meta: dict[str, Any],
+) -> str | None:
+    """Ensure preset declares 'audio' in modalities_in and has a configured mmproj."""
+    modalities_in = [str(m).strip().lower() for m in meta.get("modalities_in", [])]
+    has_audio_modality = "audio" in modalities_in
+    has_mmproj = False
+    if models_ini and Path(models_ini).is_file():
+        cp = configparser.ConfigParser(interpolation=None)
+        try:
+            cp.read(models_ini, encoding="utf-8")
+            has_mmproj = cp.has_section(preset) and bool(cp.get(preset, "mmproj", fallback="").strip())
+        except configparser.Error:
+            has_mmproj = False
+    if not has_audio_modality or not has_mmproj:
+        return (
+            f"Error: Preset '{preset}' is not configured for audio input. "
+            f"Configure 'modalities_in = text,audio' and a valid 'mmproj = ...' path under [{preset}] in models.ini."
+        )
+    return None
+
+
 @mcp.tool(annotations=_READONLY_ANNOTATIONS)
 def ask_preset(
     preset: Annotated[str, Field(description="Target [preset] section name from models.ini.")],
@@ -828,6 +862,8 @@ def ask_preset(
     file_paths: Annotated[list[str] | None, Field(description="Optional files, directories, or globs to attach.")] = None,
     image_path: Annotated[str | None, Field(description="Optional single image path for vision presets.")] = None,
     image_paths: Annotated[list[str] | None, Field(description="Optional list of image paths for vision presets.")] = None,
+    audio_path: Annotated[str | None, Field(description="Optional single audio file path for audio-capable presets.")] = None,
+    audio_paths: Annotated[list[str] | None, Field(description="Optional list of audio file paths for audio-capable presets.")] = None,
     ignore: Annotated[list[str] | None, Field(description="Additional glob patterns to ignore.")] = None,
     include: Annotated[list[str] | None, Field(description="Glob patterns overriding .gitignore and ignore.")] = None,
     use_gitignore: Annotated[bool, Field(description="Respect .gitignore rules when expanding directories.")] = True,
@@ -865,6 +901,18 @@ def ask_preset(
         image_uris, img_err = _collect_image_uris(image_path=image_path, image_paths=image_paths)
         if img_err:
             return img_err
+
+    audio_parts: list[dict[str, Any]] | None = None
+    if audio_path or audio_paths:
+        audio_err = _validate_audio_preset_preflight(cfg.models_ini, preset, meta)
+        if audio_err:
+            return audio_err
+        from llama_mcp_bridge.discovery import encode_audio_parts
+
+        try:
+            audio_parts = encode_audio_parts(audio_path=audio_path, audio_paths=audio_paths)
+        except ValueError as exc:
+            return f"Error: {exc}"
 
     if overflow_strategy == "chunk" and file_paths:
         from llama_mcp_bridge.discovery import chunk_files_for_budget
@@ -953,6 +1001,7 @@ def ask_preset(
         timeout_s=timeout_s,
         ctx=ctx,
         show_thinking=effective_show_thinking,
+        audio_parts=audio_parts,
     )
     return clean_mcp_output(
         raw,
@@ -968,6 +1017,7 @@ async def ask_batch(
     system_prompt: Annotated[str | None, Field(description="Optional shared system prompt override.")] = None,
     show_thinking: Annotated[bool | None, Field(description="Optional override to preserve <think> reasoning in output (forced False when json_schema is set).")] = None,
     json_schema: Annotated[str, Field(description="Optional JSON Schema string for structured output.")] = "",
+    audio_paths: Annotated[list[str | list[str] | None] | None, Field(description="Optional per-item audio file path(s) matching prompts.")] = None,
     timeout_s: Annotated[float | None, Field(description="Per-call HTTP timeout override in seconds.")] = None,
     ctx: Context | None = None,
 ) -> str:
@@ -1009,11 +1059,28 @@ async def ask_batch(
         except (configparser.Error, ValueError):
             parallel = 1
 
+    if audio_paths is not None:
+        if len(audio_paths) != len(prompts):
+            return json.dumps({"error": "audio_paths length must match prompts length."})
+        if any(audio_paths):
+            audio_err = _validate_audio_preset_preflight(config.models_ini, preset, meta)
+            if audio_err:
+                return json.dumps({"error": audio_err})
+
     sem = asyncio.Semaphore(parallel)
 
     async def _run_one(idx: int, item_prompt: str) -> dict[str, Any]:
         async with sem:
             try:
+                item_audio_parts: list[dict[str, Any]] | None = None
+                if audio_paths is not None and audio_paths[idx]:
+                    from llama_mcp_bridge.discovery import encode_audio_parts
+
+                    item_spec = audio_paths[idx]
+                    if isinstance(item_spec, str):
+                        item_audio_parts = encode_audio_parts(audio_path=item_spec)
+                    else:
+                        item_audio_parts = encode_audio_parts(audio_paths=item_spec)
                 raw = await asyncio.to_thread(
                     query_llama,
                     preset,
@@ -1027,6 +1094,7 @@ async def ask_batch(
                     timeout_s,
                     ctx,
                     effective_show_thinking,
+                    item_audio_parts,
                 )
                 cleaned = clean_mcp_output(
                     raw,
