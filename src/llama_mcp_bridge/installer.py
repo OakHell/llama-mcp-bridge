@@ -261,13 +261,36 @@ def _run_doctor(json_output: bool = False, verify_sha: bool = False) -> int:
         "PASS",
         f"{workspace} (LLAMA_MCP_HOME={'active' if env_active else 'unset'})",
     )
-    _record(
-        "Renderers",
-        "PASS",
-        f"pdf={cfg.pdf_renderer}, svg={cfg.svg_renderer}",
-    )
 
     bridge_ini = workspace / "bridge.ini"
+    ren_ok = False
+    ren_pdf = cfg.pdf_renderer
+    ren_svg = cfg.svg_renderer
+    if bridge_ini.is_file():
+        try:
+            rcp = configparser.ConfigParser(interpolation=None)
+            rcp.read(bridge_ini, encoding="utf-8")
+            raw_sv = rcp.get("bridge", "schema_version", fallback="0").strip()
+            sv = int(raw_sv) if raw_sv.isdigit() else 0
+            if (
+                sv >= 2
+                and rcp.has_section("renderers")
+                and rcp.has_option("renderers", "pdf_renderer")
+                and rcp.has_option("renderers", "svg_renderer")
+            ):
+                ren_pdf = rcp.get("renderers", "pdf_renderer").strip() or ren_pdf
+                ren_svg = rcp.get("renderers", "svg_renderer").strip() or ren_svg
+                ren_ok = True
+        except configparser.Error:
+            pass
+    if ren_ok:
+        _record("Renderers", "PASS", f"pdf={ren_pdf}, svg={ren_svg}")
+    else:
+        _record(
+            "Renderers",
+            "WARN",
+            f"pdf={ren_pdf}, svg={ren_svg} (missing [renderers] in bridge.ini; run llama-mcp-install --migrate-config)",
+        )
     models_ini = Path(cfg.models_ini)
     ini_ok = True
     for p in (bridge_ini, models_ini):
@@ -548,6 +571,9 @@ def _run_tui_wizard() -> None:
             ]
             if resolved_bin:
                 ini_lines.append(f"llama_server_bin = {resolved_bin}")
+            from llama_mcp_bridge.discovery import detect_renderers
+
+            detected_ren = detect_renderers()
             ini_lines.extend([
                 "# host = 127.0.0.1",
                 "# port = 8080",
@@ -557,6 +583,10 @@ def _run_tui_wizard() -> None:
                 "# fallback_on_oom = false",
                 "# health_timeout_s = 60",
                 "# request_timeout_s = 180",
+                "",
+                "[renderers]",
+                f"pdf_renderer = {detected_ren['pdf_renderer']}",
+                f"svg_renderer = {detected_ren['svg_renderer']}",
             ])
             bridge_ini.write_text("\n".join(ini_lines) + "\n", encoding="utf-8")
 

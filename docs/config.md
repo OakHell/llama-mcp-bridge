@@ -42,4 +42,4 @@ Passing `idle_timeout_seconds` to `warmup_model` overrides `sleep_idle_seconds` 
 
 - `modalities_in = text,audio` (with `mmproj = ...`) enables `audio_path` / `audio_paths` on `ask_preset` and `ask_batch`.
 - `modalities_out = audio` routes `ask_preset` / `ask_batch` to `POST /v1/audio/speech` (falling back to `POST /tts`) and writes the resulting audio file to the workspace-bounded `output_path`.
-- `[renderers]` in `bridge.ini` persists `pdf_renderer` (`pdftoppm` -> `mutool` -> `gs` -> `gswin64c` -> `magick` -> `none`) and `svg_renderer` (`rsvg-convert` -> `inkscape` -> `resvg` -> `magick` -> `none`).
+- `[renderers]` in `bridge.ini` (`schema_version = 2`, updated via `llama-mcp-install --migrate-config`) persists `pdf_renderer` (`pdftoppm` -> `mutool` -> `gs` -> `gswin64c` -> `magick` -> `none`) and `svg_renderer` (`rsvg-convert` -> `inkscape` -> `resvg` -> `magick` -> `none`).

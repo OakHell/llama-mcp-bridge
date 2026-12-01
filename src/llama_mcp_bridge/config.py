@@ -24,7 +24,7 @@ __all__ = [
     "resolve_path",
 ]
 
-CURRENT_SCHEMA_VERSION = 1
+CURRENT_SCHEMA_VERSION = 2
 
 
 @dataclass
@@ -263,8 +263,27 @@ def migrate_bridge_ini(bridge_ini: Path, dry_run: bool = False) -> tuple[bool, s
     except ValueError:
         current_ver = 0
 
+    from llama_mcp_bridge.discovery import detect_renderers
+
+    detected = detect_renderers()
     if current_ver >= CURRENT_SCHEMA_VERSION:
-        return False, f"{bridge_ini} is already at schema_version={current_ver}."
+        if dry_run:
+            return False, f"{bridge_ini} is already at schema_version={current_ver}."
+        old_pdf = cp.get("renderers", "pdf_renderer", fallback="").strip() if cp.has_section("renderers") else ""
+        old_svg = cp.get("renderers", "svg_renderer", fallback="").strip() if cp.has_section("renderers") else ""
+        if cp.has_section("renderers") and old_pdf == detected["pdf_renderer"] and old_svg == detected["svg_renderer"]:
+            return False, f"{bridge_ini} is already at schema_version={current_ver}."
+        cp["renderers"] = {
+            "pdf_renderer": detected["pdf_renderer"],
+            "svg_renderer": detected["svg_renderer"],
+        }
+        with tempfile.NamedTemporaryFile(
+            "w", dir=bridge_ini.parent, encoding="utf-8", delete=False, prefix=".bridge-", suffix=".tmp"
+        ) as tf:
+            cp.write(tf)
+            tmp_path = Path(tf.name)
+        tmp_path.replace(bridge_ini)
+        return True, f"Refreshed [renderers] in {bridge_ini} (schema_version={current_ver})."
 
     if dry_run:
         return True, f"[DRY-RUN] Would back up {bridge_ini} to {bridge_ini}.bak and set schema_version = {CURRENT_SCHEMA_VERSION}."
@@ -272,6 +291,10 @@ def migrate_bridge_ini(bridge_ini: Path, dry_run: bool = False) -> tuple[bool, s
     backup_path = bridge_ini.with_suffix(".ini.bak")
     backup_path.write_bytes(bridge_ini.read_bytes())
     cp["bridge"]["schema_version"] = str(CURRENT_SCHEMA_VERSION)
+    cp["renderers"] = {
+        "pdf_renderer": detected["pdf_renderer"],
+        "svg_renderer": detected["svg_renderer"],
+    }
     with tempfile.NamedTemporaryFile(
         "w", dir=bridge_ini.parent, encoding="utf-8", delete=False, prefix=".bridge-", suffix=".tmp"
     ) as tf:

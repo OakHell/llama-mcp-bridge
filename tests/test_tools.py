@@ -15,11 +15,17 @@ def test_f23_mcp_tools_have_readonly_annotations_and_field_descriptions() -> Non
     assert "ask_preset" in by_name
     assert "ask_batch" in by_name
 
-    for name in ("get_bridge_status", "ask_preset", "ask_batch"):
+    assert by_name["get_bridge_status"].annotations is not None
+    assert by_name["get_bridge_status"].annotations.read_only_hint is True
+    for name in ("ask_preset", "ask_batch"):
         ann = by_name[name].annotations
         assert ann is not None
-        assert ann.read_only_hint is True
-        assert ann.idempotent_hint is True
+        assert ann.read_only_hint is False
+
+    for name in ("get_bridge_status", "ask_preset", "ask_batch", "warmup_model", "unload_model"):
+        props = by_name[name].parameters.get("properties", {})
+        for param_name, schema in props.items():
+            assert schema.get("description"), f"Missing description on {name}.{param_name}"
         assert ann.open_world_hint is False
 
     props = by_name["ask_preset"].parameters.get("properties", {})

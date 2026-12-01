@@ -610,6 +610,11 @@ _READONLY_ANNOTATIONS = ToolAnnotations(
     idempotent_hint=True,
     open_world_hint=False,
 )
+_INFERENCE_ANNOTATIONS = ToolAnnotations(
+    read_only_hint=False,
+    idempotent_hint=False,
+    open_world_hint=False,
+)
 
 
 @mcp.tool(annotations=_READONLY_ANNOTATIONS)
@@ -618,7 +623,7 @@ def get_bridge_status() -> str:
 
     When to use: Discover available configured_presets and preset_metadata before calling ask_preset/ask_batch, check warm models, or diagnose OOM/timeout issues.
     When NOT to use: Not needed as a pre-flight check before routine queries (inference tools auto-start the server).
-    Behavior: Performs a live, uncached HTTP probe of llama-server (with graceful offline/standby fallback) and returns the full active preset catalogue without spawning llama-server or loading models.
+    Behavior: Performs an uncached HTTP probe of llama-server (falling back to standby/offline) and returns active preset metadata without spawning or loading models.
     """
     cfg = load_config()
     supervisor = LlamaSupervisor(cfg)
@@ -931,7 +936,7 @@ def _validate_audio_preset_preflight(
     return None
 
 
-@mcp.tool(annotations=_READONLY_ANNOTATIONS)
+@mcp.tool(annotations=_INFERENCE_ANNOTATIONS)
 def ask_preset(
     preset: Annotated[str, Field(description="Target [preset] section name from models.ini.")],
     prompt: Annotated[str, Field(description="User prompt to send to the preset.")],
@@ -962,7 +967,7 @@ def ask_preset(
 
     When to use: Any single-prompt inference task—file-grounded analysis (file_paths + overflow_strategy), vision queries (image_path/image_paths), structured JSON (json_schema), or custom [preset] calls.
     When NOT to use: Running 2+ independent prompts against the same preset in parallel (use ask_batch), or preloading/unloading without inference (use warmup_model / unload_model).
-    Behavior: Ranks file_paths by BM25 relevance against prompt, budgets context via POST /tokenize (truncate, chunk, or error), auto-spawns llama-server if stopped, and returns an Error:-prefixed string (or falls back to digest on OOM if enabled) on failure.
+    Behavior: Ranks file_paths by BM25 relevance against prompt, budgets context via POST /tokenize (truncate, chunk, or error), auto-spawns llama-server if stopped, and returns an Error:-prefixed string (or falls back to digest on OOM if enabled) on failure. Input files are read-only, while output_path writes workspace-bounded artifacts and auto_spawn starts llama-server if offline.
     """
     from llama_mcp_bridge.presets import resolve_preset_metadata
 
@@ -1124,7 +1129,7 @@ def ask_preset(
     return cleaned
 
 
-@mcp.tool(annotations=_READONLY_ANNOTATIONS)
+@mcp.tool(annotations=_INFERENCE_ANNOTATIONS)
 async def ask_batch(
     preset: Annotated[str, Field(description="Target [preset] section name from models.ini.")],
     prompts: Annotated[list[str], Field(description="List of prompts to execute in parallel.")],
@@ -1140,7 +1145,7 @@ async def ask_batch(
 
     When to use: Fanning out 2+ independent prompts (classifications, per-item extractions, parallel checks) to the same preset in one round-trip.
     When NOT to use: Single prompts or queries requiring file_paths or images (use ask_preset).
-    Behavior: Isolates per-prompt failures so one failing or timed-out item never aborts sibling prompts.
+    Behavior: Isolates per-prompt failures so one failing or timed-out item never aborts sibling prompts. Optional audio_paths and output_paths align positionally 1-to-1 by index with prompts (failing validation on length mismatch), and output_paths writes workspace-bounded files to disk.
     """
     from llama_mcp_bridge.presets import resolve_preset_metadata
 
@@ -1495,13 +1500,13 @@ def warmup_model(
 
 @mcp.tool(annotations=_LIFECYCLE_ANNOTATIONS)
 def unload_model(
-    preset: Annotated[str, Field(description="Preset name from models.ini to unload.")],
+    preset: Annotated[str, Field(description="Target [preset] section name from models.ini to evict from VRAM/RAM.")],
 ) -> str:
-    """Cancel any active idle lease on a preset and immediately evict it from VRAM/RAM via POST /models/unload.
+    """Cancel any active idle lease on a preset and evict it from VRAM/RAM via POST /models/unload.
 
     When to use: Reclaiming GPU memory immediately for external workloads or before loading a larger model under tight models_max.
     When NOT to use: Routine post-query cleanup (idle models unload automatically after sleep_idle_seconds).
-    Behavior: Idempotent; cancels any active session lease and succeeds cleanly whether the preset is resident, already unloaded/idle, or llama-server is in standby/stopped.
+    Behavior: Idempotent; cancels the lease immediately and evicts the model slot via POST /models/unload once active generation completes or aborts (succeeding cleanly in standby/stopped states).
     """
     cfg = load_config()
     if not _is_preset_allowed(preset, cfg):

@@ -182,3 +182,38 @@ def test_ask_preset_render_paths_encodes_png_and_cleans_tmpdir(
     err = ask_preset(preset="vision", prompt="Inspect", render_paths=[str(pdf)])
     assert "500" in err or "Error" in err
     assert all(not d.exists() for d in created_tmpdirs)
+
+
+def test_migrate_bridge_ini_v1_to_v2_and_refresh_renderers(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from llama_mcp_bridge.config import CURRENT_SCHEMA_VERSION, migrate_bridge_ini
+
+    ini = tmp_path / "bridge.ini"
+    ini.write_text("[bridge]\nschema_version = 1\nhost = 127.0.0.1\n", encoding="utf-8")
+    monkeypatch.setattr(
+        "llama_mcp_bridge.discovery.shutil.which",
+        lambda name: f"/usr/bin/{name}" if name in {"pdftoppm", "rsvg-convert"} else None,
+    )
+    changed, msg = migrate_bridge_ini(ini, dry_run=False)
+    assert changed is True
+    assert f"v1 -> v{CURRENT_SCHEMA_VERSION}" in msg
+
+    cp = configparser.ConfigParser(interpolation=None)
+    cp.read(ini, encoding="utf-8")
+    assert cp.get("bridge", "schema_version") == "2"
+    assert cp.get("renderers", "pdf_renderer") == "pdftoppm"
+    assert cp.get("renderers", "svg_renderer") == "rsvg-convert"
+
+    # When already at v2, newly installed renderers are refreshed
+    monkeypatch.setattr(
+        "llama_mcp_bridge.discovery.shutil.which",
+        lambda name: f"/usr/bin/{name}" if name in {"mutool", "inkscape"} else None,
+    )
+    changed2, msg2 = migrate_bridge_ini(ini, dry_run=False)
+    assert changed2 is True
+    assert "Refreshed [renderers]" in msg2
+    cp2 = configparser.ConfigParser(interpolation=None)
+    cp2.read(ini, encoding="utf-8")
+    assert cp2.get("renderers", "pdf_renderer") == "mutool"
+    assert cp2.get("renderers", "svg_renderer") == "inkscape"
