@@ -4,7 +4,7 @@ For shipped milestones (`v0.1.0`–`v1.2.1`), see [SHIPPED.md](SHIPPED.md) and [
 
 ## Current Release
 
-### `v1.2.1` — Two-Tier Canonical Storage, Flattened Symlinks & CLI Inventory
+### `v1.3.0` — Audio, TTS & Ephemeral Multimedia
 - Active `1.x` stability contract ([STABILITY.md](STABILITY.md)) across CLI entrypoints, `--json` schemas, `bridge.ini` `schema_version = 1`, and the 5 static MCP tools (`--enterprise` / `enterprise_mode = true` remains **Pre-1.0 Provisional**).
 
 ## Upcoming

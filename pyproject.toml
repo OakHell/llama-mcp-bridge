@@ -4,7 +4,7 @@ requires = ["hatchling"]
 
 [project]
 name = "llama-mcp-bridge"
-version = "1.2.1"
+version = "1.3.0"
 description = "Hardware-aware local LLM MCP bridge powered by llama.cpp router mode"
 readme = "README.md"
 license = { text = "MIT" }

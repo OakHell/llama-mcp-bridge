@@ -10,6 +10,15 @@
 
 ---
 
+## Released: v1.3.0
+- [x] **C25 — Retry MCP Registry publish & Glama TDQS docstring/schema polish (`.github/workflows/release.yml`, `bridge.py`):** Added retry resilience to `publish-mcp-registry` and tightened `get_bridge_status`, `ask_batch`, and `unload_model` docstrings for Glama TDQS.
+- [x] **F32 — Audio input support (`audio_path` / `audio_paths`) on `ask_preset` & `ask_batch` (`bridge.py`, `discovery.py`):** Encode local audio inputs as OpenAI-compatible `input_audio` base64 content parts and validate `modalities_in` + `mmproj` upfront before querying `llama-server`.
+- [x] **F33 — Workspace-bounded `output_path` & `/v1/audio/speech` TTS routing (`bridge.py`, `discovery.py`, `supervisor.py`):** Add `output_path: str | None = None` on `ask_preset` / `ask_batch` to write generated audio (`modalities_out = audio` via `/v1/audio/speech` or `/tts`) or large text/code outputs to disk and return the saved path + byte size.
+- [x] **S10 — Path-traversal & overwrite bounds for `output_path` (`discovery.py`, `bridge.py`):** Validate that `output_path` resolves inside the active workspace (or an explicitly permitted output directory) and reject symlink escapes or path traversal before writing bytes.
+- [x] **T37 — Regression tests for audio inputs, TTS routing, and `output_path` security (`tests/`):** Cover `audio_paths` modality preflight errors, `input_audio` payload formatting, `/v1/audio/speech` file output, and `output_path` traversal rejection (`S10`).
+- [x] **D62 — Document audio inputs and `output_path` workflows (`README.md`, `docs/tools.md`, `docs/config.md`):** Add usage examples and security bounds for `audio_paths` and `output_path`.
+- [x] **F34 — Ephemeral binary-to-multimedia rendering (`bridge.py`, `discovery.py`, `config.py`, `installer.py`):** Temporary conversion of `.pdf` and `.svg` files into PNGs for `vision` / `vision-deep` via cross-OS optional system tools (`[renderers]` persisted in `bridge.ini`), while `.mmd`/`.mermaid` files remain native plain text via `file_paths`.
+
 ## Released: v1.2.1
 - [x] **Chained symlink flattening (`presets.py`, `tests/test_v120_wave3.py`):** `migrate_models_layout()` checks immediate symlink targets via `os.readlink()` and flattens chained sibling symlinks to point directly to `../canonical/<stem>/<file>.gguf`.
 - [x] **Two-tier layout docs (`skills/llama-mcp-setup/SKILL.md`, `docs/models.md`):** Aligned `import-ollama` and `migrate-layout` documentation with `models/canonical/<model-stem>/` + `models/<preset>/` symlinks.
@@ -18,15 +27,6 @@
 
 ## Released: v1.2.0
 - [x] **Two-tier canonical model storage & lifecycle (`presets.py`, `model_download.py`, `models_cli.py`, `installer.py`):** Added `models/canonical/<model-stem-slug>/` + `models/<preset>/` symlinks, `llama-mcp-models import` / `add --canonical`, two-table `list --no-prompt`, two-pass `prune_unreferenced_models()`, external path preservation in `_rewrite_models_ini_dir()`, and `llama-server.pid` cross-process `--stop`.
-
-## Target: `v1.3.0`
-- [x] **C25 — Retry MCP Registry publish & Glama TDQS docstring/schema polish (`.github/workflows/release.yml`, `bridge.py`):** Added retry resilience to `publish-mcp-registry` and tightened `get_bridge_status`, `ask_batch`, and `unload_model` docstrings for Glama TDQS.
-- [x] **F32 — Audio input support (`audio_path` / `audio_paths`) on `ask_preset` & `ask_batch` (`bridge.py`, `discovery.py`):** Encode local audio inputs as OpenAI-compatible `input_audio` base64 content parts and validate `modalities_in` + `mmproj` upfront before querying `llama-server`.
-- [x] **F33 — Workspace-bounded `output_path` & `/v1/audio/speech` TTS routing (`bridge.py`, `discovery.py`, `supervisor.py`):** Add `output_path: str | None = None` on `ask_preset` / `ask_batch` to write generated audio (`modalities_out = audio` via `/v1/audio/speech` or `/tts`) or large text/code outputs to disk and return the saved path + byte size.
-- [x] **S10 — Path-traversal & overwrite bounds for `output_path` (`discovery.py`, `bridge.py`):** Validate that `output_path` resolves inside the active workspace (or an explicitly permitted output directory) and reject symlink escapes or path traversal before writing bytes.
-- [x] **T37 — Regression tests for audio inputs, TTS routing, and `output_path` security (`tests/`):** Cover `audio_paths` modality preflight errors, `input_audio` payload formatting, `/v1/audio/speech` file output, and `output_path` traversal rejection (`S10`).
-- [x] **D62 — Document audio inputs and `output_path` workflows (`README.md`, `docs/tools.md`, `docs/config.md`):** Add usage examples and security bounds for `audio_paths` and `output_path`.
-- [x] **F34 — Ephemeral binary-to-multimedia rendering (`bridge.py`, `discovery.py`, `config.py`, `installer.py`):** Temporary conversion of `.pdf` and `.svg` files into PNGs for `vision` / `vision-deep` via cross-OS optional system tools (`[renderers]` persisted in `bridge.ini`), while `.mmd`/`.mermaid` files remain native plain text via `file_paths`.
 
 ## Target: `v1.4.0`
 - [ ] **F35 — Targeted `file_slices` (`path:line` / `path:start-end`) range merging (`discovery.py`, `bridge.py`):** Parse line-range slices, merge overlapping ranges per file, and assemble compact line-numbered context blocks.

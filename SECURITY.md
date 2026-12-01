@@ -6,9 +6,9 @@ Security fixes are applied to the latest `main` release line:
 
 | Version | Supported |
 | --- | --- |
-| `1.2.x` | Yes |
-| `1.1.x` | Critical fixes only |
-| `< 1.1.0` | No |
+| `1.3.x` | Yes |
+| `1.2.x` | Critical fixes only |
+| `< 1.2.0` | No |
 
 ## Reporting a Vulnerability
 

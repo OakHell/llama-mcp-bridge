@@ -1,5 +1,12 @@
 # Changelog
 
+## [1.3.0] - 2026-12-01
+
+- **Added:** Audio input grounding (`audio_path` / `audio_paths`) on `ask_preset` and `ask_batch` with OpenAI-compatible `input_audio` base64 encoding, upfront `modalities_in` + `mmproj` preflight checks, and OOM fallback audio-drop notices (`F32`).
+- **Added:** Workspace-bounded `output_path` / `output_paths` artifact writing and TTS audio routing (`POST /v1/audio/speech` with `POST /tts` fallback) for `modalities_out = audio` presets (`F33`), guarded by `resolve_safe_output_path()` symlink and traversal containment (`S10`).
+- **Added:** Ephemeral `.pdf` and `.svg` rasterisation (`render_paths`) into temporary PNGs with cross-OS renderer fallback chains (`pdftoppm` / `mutool` / `gs` / `gswin64c` / `magick` and `rsvg-convert` / `inkscape` / `resvg` / `magick`), `[renderers]` capability persistence in `bridge.ini`, status reporting in `--doctor` and `get_bridge_status()`, and native text handling for `.mmd` / `.mermaid` files (`F34`).
+- **Docs & CI:** Documented multimodal audio, `output_path`, and ephemeral rendering workflows across `README.md`, `docs/tools.md`, `docs/config.md`, and `skills/llama-mcp-setup/SKILL.md` (`D62`), and added retry resilience to MCP Registry publishing (`C25`).
+
 ## [1.2.1] - 2026-12-01
 
 - **Fixed:** `migrate_models_layout()` now checks immediate symlink targets via `os.readlink()` and flattens chained sibling symlinks (such as `models/<peer>/<file>.gguf -> ../<preset>/<file>.gguf`) so they point directly to `../canonical/<stem>/<file>.gguf`.
