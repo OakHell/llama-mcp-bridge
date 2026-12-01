@@ -12,6 +12,7 @@ import re
 import urllib.error
 import urllib.request
 from collections import Counter
+from collections.abc import Sequence
 from fnmatch import fnmatch
 from pathlib import Path
 from typing import Literal
@@ -29,6 +30,7 @@ __all__ = [
     "_standalone_rel_path",
     "_walk_dir_pruned",
     "chunk_files_for_budget",
+    "resolve_safe_output_path",
 ]
 
 DEFAULT_IGNORES: frozenset[str] = frozenset({
@@ -592,3 +594,39 @@ def encode_audio_parts(
         encoded = base64.b64encode(p.read_bytes()).decode("utf-8")
         parts.append({"type": "input_audio", "input_audio": {"data": encoded, "format": fmt}})
     return parts
+
+
+def resolve_safe_output_path(
+    output_path: str,
+    workspace_root: Path,
+    allowed_dirs: Sequence[Path] | None = None,
+) -> Path:
+    """Resolve output_path within workspace_root (or allowed_dirs), rejecting traversal and symlink escapes."""
+    raw = output_path.strip()
+    if not raw:
+        raise ValueError("output_path must not be empty.")
+
+    roots = [workspace_root.expanduser().resolve()]
+    if allowed_dirs:
+        roots.extend(d.expanduser().resolve() for d in allowed_dirs)
+
+    candidate = Path(raw).expanduser()
+    if not candidate.is_absolute():
+        candidate = workspace_root.expanduser() / candidate
+
+    if candidate.is_dir():
+        raise ValueError(f"output_path must be a file, not a directory: {output_path}")
+
+    if candidate.is_symlink():
+        resolved_target = candidate.resolve()
+        if not any(resolved_target.is_relative_to(root) for root in roots):
+            raise ValueError(f"output_path symlink escapes allowed workspace: {output_path}")
+
+    resolved_parent = candidate.parent.resolve()
+    if not any(resolved_parent.is_relative_to(root) for root in roots):
+        raise ValueError(f"output_path escapes allowed workspace: {output_path}")
+
+    resolved_candidate = resolved_parent / candidate.name
+    if not any(resolved_candidate.is_relative_to(root) for root in roots):
+        raise ValueError(f"output_path escapes allowed workspace: {output_path}")
+    return resolved_candidate

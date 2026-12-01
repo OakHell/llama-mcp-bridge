@@ -829,6 +829,54 @@ def ask_generalist(
     return clean_mcp_output(raw)
 
 
+def _query_llama_tts(
+    preset: str,
+    prompt: str,
+    output_file: Path,
+    *,
+    timeout_s: float | None = None,
+) -> str:
+    """Route a TTS request to /v1/audio/speech (with /tts fallback on 404/405) and write audio bytes."""
+    config = load_config()
+    if not _is_preset_allowed(preset, config):
+        return f"Error: Access denied for preset '{preset}' (not in allowed_presets)."
+    supervisor = LlamaSupervisor(config)
+    supervisor.ensure_running()
+
+    effective_timeout: float = timeout_s if (timeout_s is not None and timeout_s > 0) else float(config.request_timeout_s)
+    ext = output_file.suffix.lstrip(".").lower() or "wav"
+    headers = {"Authorization": f"Bearer {config.api_key}"} if config.api_key else {}
+    speech_url = f"http://{config.host}:{config.port}/v1/audio/speech"
+    tts_url = f"http://{config.host}:{config.port}/tts"
+
+    try:
+        resp = requests.post(
+            speech_url,
+            json={"model": preset, "input": prompt, "response_format": ext},
+            headers=headers,
+            timeout=effective_timeout,
+        )
+        if resp.status_code in (404, 405):
+            resp = requests.post(
+                tts_url,
+                json={"prompt": prompt, "model": preset},
+                headers=headers,
+                timeout=effective_timeout,
+            )
+        if resp.status_code != 200:
+            return f"Error: Local TTS endpoint returned status {resp.status_code} ({resp.text[:200]})"
+        audio_bytes = resp.content
+        output_file.parent.mkdir(parents=True, exist_ok=True)
+        tmp_file = output_file.with_name(f"{output_file.name}.tmp")
+        tmp_file.write_bytes(audio_bytes)
+        tmp_file.replace(output_file)
+        return (
+            f"Saved TTS audio ({ext}, {len(audio_bytes)} bytes) to {output_file}"
+        )
+    except (TimeoutError, requests.exceptions.Timeout, requests.exceptions.RequestException, OSError) as exc:
+        return f"Error: TTS request failed: {exc}"
+
+
 def _validate_audio_preset_preflight(
     models_ini: str,
     preset: str,
@@ -864,6 +912,7 @@ def ask_preset(
     image_paths: Annotated[list[str] | None, Field(description="Optional list of image paths for vision presets.")] = None,
     audio_path: Annotated[str | None, Field(description="Optional single audio file path for audio-capable presets.")] = None,
     audio_paths: Annotated[list[str] | None, Field(description="Optional list of audio file paths for audio-capable presets.")] = None,
+    output_path: Annotated[str | None, Field(description="Optional workspace-bounded output file path (used for TTS audio or saving text output).")] = None,
     ignore: Annotated[list[str] | None, Field(description="Additional glob patterns to ignore.")] = None,
     include: Annotated[list[str] | None, Field(description="Glob patterns overriding .gitignore and ignore.")] = None,
     use_gitignore: Annotated[bool, Field(description="Respect .gitignore rules when expanding directories.")] = True,
@@ -895,6 +944,21 @@ def ask_preset(
     effective_system_prompt = str(meta["system_prompt"])
     effective_show_thinking = False if json_schema is not None else bool(meta["show_thinking"])
     server_url = f"http://{cfg.host}:{cfg.port}"
+    is_audio_out = "audio" in [str(m).strip().lower() for m in meta.get("modalities_out", [])]
+    workspace_root = Path(getattr(cfg, "workspace_dir", "") or (Path(cfg.models_dir).parent if cfg.models_dir else Path.cwd()))
+
+    safe_out_path: Path | None = None
+    if output_path is not None or is_audio_out:
+        from llama_mcp_bridge.discovery import resolve_safe_output_path
+
+        raw_out = output_path if output_path is not None else f".llama-mcp/outputs/{preset}-{int(time.time())}.wav"
+        try:
+            safe_out_path = resolve_safe_output_path(raw_out, workspace_root)
+        except ValueError as exc:
+            return f"Error: {exc}"
+
+    if is_audio_out and safe_out_path is not None:
+        return _query_llama_tts(preset, prompt, safe_out_path, timeout_s=timeout_s)
 
     image_uris: list[str] | None = None
     if image_path or image_paths:
@@ -1003,11 +1067,17 @@ def ask_preset(
         show_thinking=effective_show_thinking,
         audio_parts=audio_parts,
     )
-    return clean_mcp_output(
+    cleaned = clean_mcp_output(
         raw,
         include_audit_notice=(json_schema is None and getattr(cfg, "include_audit_notice", True)),
         show_thinking=effective_show_thinking,
     )
+    if safe_out_path is not None and not cleaned.startswith("Error:"):
+        safe_out_path.parent.mkdir(parents=True, exist_ok=True)
+        encoded_bytes = cleaned.encode("utf-8")
+        safe_out_path.write_bytes(encoded_bytes)
+        return f"Saved output ({len(encoded_bytes)} bytes) to {safe_out_path}"
+    return cleaned
 
 
 @mcp.tool(annotations=_READONLY_ANNOTATIONS)
@@ -1018,6 +1088,7 @@ async def ask_batch(
     show_thinking: Annotated[bool | None, Field(description="Optional override to preserve <think> reasoning in output (forced False when json_schema is set).")] = None,
     json_schema: Annotated[str, Field(description="Optional JSON Schema string for structured output.")] = "",
     audio_paths: Annotated[list[str | list[str] | None] | None, Field(description="Optional per-item audio file path(s) matching prompts.")] = None,
+    output_paths: Annotated[list[str | None] | None, Field(description="Optional per-item workspace-bounded output file paths matching prompts.")] = None,
     timeout_s: Annotated[float | None, Field(description="Per-call HTTP timeout override in seconds.")] = None,
     ctx: Context | None = None,
 ) -> str:
@@ -1067,11 +1138,44 @@ async def ask_batch(
             if audio_err:
                 return json.dumps({"error": audio_err})
 
+    is_audio_out = "audio" in [str(m).strip().lower() for m in meta.get("modalities_out", [])]
+    workspace_root = Path(getattr(config, "workspace_dir", "") or (Path(config.models_dir).parent if config.models_dir else Path.cwd()))
+    safe_out_paths: list[Path | None] = [None] * len(prompts)
+    if output_paths is not None:
+        if len(output_paths) != len(prompts):
+            return json.dumps({"error": "output_paths length must match prompts length."})
+        from llama_mcp_bridge.discovery import resolve_safe_output_path
+
+        for idx, raw_out in enumerate(output_paths):
+            if raw_out is not None:
+                try:
+                    safe_out_paths[idx] = resolve_safe_output_path(raw_out, workspace_root)
+                except ValueError as exc:
+                    return json.dumps({"error": f"Item {idx} output_path invalid: {exc}"})
+    elif is_audio_out:
+        from llama_mcp_bridge.discovery import resolve_safe_output_path
+
+        ts = int(time.time())
+        for idx in range(len(prompts)):
+            safe_out_paths[idx] = resolve_safe_output_path(
+                f".llama-mcp/outputs/{preset}-{ts}-{idx}.wav", workspace_root
+            )
+
     sem = asyncio.Semaphore(parallel)
 
     async def _run_one(idx: int, item_prompt: str) -> dict[str, Any]:
         async with sem:
             try:
+                item_out = safe_out_paths[idx]
+                if is_audio_out and item_out is not None:
+                    tts_out = await asyncio.to_thread(
+                        _query_llama_tts,
+                        preset,
+                        item_prompt,
+                        item_out,
+                        timeout_s=timeout_s,
+                    )
+                    return {"index": idx, "ok": not tts_out.startswith("Error:"), "output": tts_out}
                 item_audio_parts: list[dict[str, Any]] | None = None
                 if audio_paths is not None and audio_paths[idx]:
                     from llama_mcp_bridge.discovery import encode_audio_parts
@@ -1102,6 +1206,11 @@ async def ask_batch(
                     show_thinking=effective_show_thinking,
                 )
                 ok = not cleaned.startswith("Error:")
+                if ok and item_out is not None:
+                    item_out.parent.mkdir(parents=True, exist_ok=True)
+                    encoded_bytes = cleaned.encode("utf-8")
+                    item_out.write_bytes(encoded_bytes)
+                    cleaned = f"Saved output ({len(encoded_bytes)} bytes) to {item_out}"
                 return {"index": idx, "ok": ok, "output": cleaned}
             except (RuntimeError, OSError, ValueError) as exc:
                 return {"index": idx, "ok": False, "output": f"Error: {exc}"}
