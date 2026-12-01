@@ -218,6 +218,25 @@ def _ps_render(json_output: bool = False) -> None:
     console.print(table)
 
 
+def ensure_renderers_in_bridge_ini(bridge_ini: Path) -> None:
+    """Persist detected [renderers] (pdf_renderer, svg_renderer) into bridge.ini if missing."""
+    if not bridge_ini.is_file():
+        return
+    from llama_mcp_bridge.discovery import detect_renderers
+
+    cp = configparser.ConfigParser(interpolation=None)
+    cp.read(bridge_ini, encoding="utf-8")
+    if cp.has_section("renderers"):
+        return
+    detected = detect_renderers()
+    cp["renderers"] = {
+        "pdf_renderer": detected["pdf_renderer"],
+        "svg_renderer": detected["svg_renderer"],
+    }
+    with bridge_ini.open("w", encoding="utf-8") as fh:
+        cp.write(fh)
+
+
 def _run_doctor(json_output: bool = False, verify_sha: bool = False) -> int:
     """Run an end-to-end diagnostic check and return exit code (0=ok/warn, 1=fail)."""
     console = Console()
@@ -241,6 +260,11 @@ def _run_doctor(json_output: bool = False, verify_sha: bool = False) -> int:
         "Workspace",
         "PASS",
         f"{workspace} (LLAMA_MCP_HOME={'active' if env_active else 'unset'})",
+    )
+    _record(
+        "Renderers",
+        "PASS",
+        f"pdf={cfg.pdf_renderer}, svg={cfg.svg_renderer}",
     )
 
     bridge_ini = workspace / "bridge.ini"

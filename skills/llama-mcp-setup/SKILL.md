@@ -92,3 +92,8 @@ Always run black-box CLI diagnostics before inspecting source code or logs:
 
 ## Enterprise Extra (`--enterprise`)
 - Opt-in `[enterprise]` mode (`E3` audit log, `E7` `/livez` + `/readyz` + `sd_notify` watchdog, `E11` multi-tenant isolation). Verified in automated tests only; unvalidated in production.
+
+### Audio, TTS & Ephemeral Rendering (`v1.3.0`)
+- Use `audio_path` / `audio_paths` on `ask_preset` or `ask_batch` when a preset declares `modalities_in = text,audio` and `mmproj`.
+- Use `output_path` (workspace-bounded) to save text or TTS audio (`modalities_out = audio` via `/v1/audio/speech` -> `/tts`).
+- Use `render_paths` on `ask_preset` to render `.pdf` or `.svg` files ephemerally to PNGs for `vision` / `vision-deep` via optional cross-OS system tools (`pdftoppm`/`mutool`/`gs`/`gswin64c`/`magick` for PDF; `rsvg-convert`/`inkscape`/`resvg`/`magick` for SVG). Pass `.mmd`/`.mermaid` files via `file_paths` as plain text.

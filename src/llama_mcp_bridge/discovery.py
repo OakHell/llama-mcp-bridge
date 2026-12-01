@@ -9,10 +9,14 @@ import json
 import math
 import os
 import re
+import shutil
+import subprocess
+import tempfile
 import urllib.error
 import urllib.request
 from collections import Counter
-from collections.abc import Sequence
+from collections.abc import Iterator, Sequence
+from contextlib import contextmanager
 from fnmatch import fnmatch
 from pathlib import Path
 from typing import Literal
@@ -30,6 +34,8 @@ __all__ = [
     "_standalone_rel_path",
     "_walk_dir_pruned",
     "chunk_files_for_budget",
+    "detect_renderers",
+    "render_ephemeral_images",
     "resolve_safe_output_path",
 ]
 
@@ -630,3 +636,122 @@ def resolve_safe_output_path(
     if not any(resolved_candidate.is_relative_to(root) for root in roots):
         raise ValueError(f"output_path escapes allowed workspace: {output_path}")
     return resolved_candidate
+
+
+_SUPPORTED_RENDER_EXTENSIONS = {".pdf", ".svg"}
+_PDF_RENDERER_CHAIN = ("pdftoppm", "mutool", "gs", "gswin64c", "magick")
+_SVG_RENDERER_CHAIN = ("rsvg-convert", "inkscape", "resvg", "magick")
+
+
+def _safe_which(tool: str) -> str | None:
+    try:
+        return shutil.which(tool)
+    except (AttributeError, OSError):
+        return None
+
+
+def detect_renderers() -> dict[str, str]:
+    """Probe cross-OS PDF and SVG renderer binaries on PATH."""
+    pdf = next((tool for tool in _PDF_RENDERER_CHAIN if _safe_which(tool)), "none")
+    svg = next((tool for tool in _SVG_RENDERER_CHAIN if _safe_which(tool)), "none")
+    return {"pdf_renderer": pdf, "svg_renderer": svg}
+
+
+@contextmanager
+def render_ephemeral_images(
+    render_paths: Sequence[str],
+    *,
+    max_pages: int = 5,
+    max_bytes: int = MAX_AUDIO_BYTES,
+) -> Iterator[list[Path]]:
+    """Render .pdf and .svg files into ephemeral PNGs inside a TemporaryDirectory."""
+    validated: list[Path] = []
+    for raw in render_paths:
+        p = Path(raw).expanduser()
+        if not p.exists():
+            raise ValueError(f"Render file not found: {raw}")
+        if not p.is_file():
+            raise ValueError(f"Render path is not a regular file: {raw}")
+        ext = p.suffix.lower()
+        if ext in {".mmd", ".mermaid"}:
+            raise ValueError(
+                f"Mermaid file {raw} is plain text and should be passed via target_files rather than render_paths."
+            )
+        if ext not in _SUPPORTED_RENDER_EXTENSIONS:
+            supported = ", ".join(sorted(_SUPPORTED_RENDER_EXTENSIONS))
+            raise ValueError(f"Unsupported render extension {ext!r} for {raw}; supported: {supported}")
+        size = p.stat().st_size
+        if size > max_bytes:
+            raise ValueError(f"Render file {raw} ({size} bytes) exceeds maximum allowed size ({max_bytes} bytes)")
+        validated.append(p)
+
+    renderers = detect_renderers()
+    with tempfile.TemporaryDirectory(prefix="llama-mcp-render-") as tmp_dir:
+        tmp_root = Path(tmp_dir)
+        out_pngs: list[Path] = []
+        for idx, src in enumerate(validated):
+            ext = src.suffix.lower()
+            if ext == ".pdf":
+                tool = renderers["pdf_renderer"]
+                exe = shutil.which(tool) if tool != "none" else None
+                if not exe:
+                    raise RuntimeError(
+                        f"Missing system PDF renderer on PATH (checked: {', '.join(_PDF_RENDERER_CHAIN)})."
+                    )
+                prefix = tmp_root / f"page_{idx}"
+                if tool == "pdftoppm":
+                    subprocess.run(
+                        [exe, "-png", "-r", "150", "-f", "1", "-l", str(max_pages), str(src), str(prefix)],
+                        check=True,
+                        capture_output=True,
+                    )
+                elif tool == "mutool":
+                    subprocess.run(
+                        [exe, "draw", "-r", "150", "-o", str(tmp_root / f"page_{idx}-%d.png"), str(src), f"1-{max_pages}"],
+                        check=True,
+                        capture_output=True,
+                    )
+                elif tool in {"gs", "gswin64c"}:
+                    subprocess.run(
+                        [
+                            exe,
+                            "-dNOPAUSE",
+                            "-dBATCH",
+                            "-sDEVICE=png16m",
+                            "-r150",
+                            "-dFirstPage=1",
+                            f"-dLastPage={max_pages}",
+                            f"-sOutputFile={tmp_root / f'page_{idx}-%d.png'}",
+                            str(src),
+                        ],
+                        check=True,
+                        capture_output=True,
+                    )
+                else:
+                    subprocess.run(
+                        [exe, "-density", "150", f"{src}[0-{max_pages - 1}]", str(tmp_root / f"page_{idx}-%d.png")],
+                        check=True,
+                        capture_output=True,
+                    )
+                out_pngs.extend(sorted(tmp_root.glob(f"page_{idx}*.png")))
+            else:
+                tool = renderers["svg_renderer"]
+                exe = shutil.which(tool) if tool != "none" else None
+                if not exe:
+                    raise RuntimeError(
+                        f"Missing system SVG renderer on PATH (checked: {', '.join(_SVG_RENDERER_CHAIN)})."
+                    )
+                out_png = tmp_root / f"svg_{idx}.png"
+                if tool == "rsvg-convert":
+                    subprocess.run([exe, "-f", "png", "-o", str(out_png), str(src)], check=True, capture_output=True)
+                elif tool == "inkscape":
+                    subprocess.run(
+                        [exe, str(src), "--export-type=png", f"--export-filename={out_png}"],
+                        check=True,
+                        capture_output=True,
+                    )
+                else:
+                    subprocess.run([exe, str(src), str(out_png)], check=True, capture_output=True)
+                if out_png.is_file():
+                    out_pngs.append(out_png)
+        yield out_pngs

@@ -64,6 +64,8 @@ class BridgeConfig:
     timeout: int = 180
     max_images: int = 8
     max_total_chars: int = 100_000
+    pdf_renderer: str = "none"
+    svg_renderer: str = "none"
     default_ignores: frozenset[str] = field(
         default_factory=lambda: frozenset({
             ".git",
@@ -201,6 +203,23 @@ def load_config(explicit_dir: Path | str | None = None) -> BridgeConfig:
         raise ValueError(
             f"Invalid residency profile {config.residency!r}; expected one of 'stingy', 'moderate', 'snappy'"
         )
+
+    from llama_mcp_bridge.discovery import detect_renderers
+
+    detected_renderers = detect_renderers()
+    ini_file = config_home / "bridge.ini"
+    cp_ren = configparser.ConfigParser(interpolation=None)
+    if ini_file.is_file():
+        try:
+            cp_ren.read(ini_file, encoding="utf-8")
+        except configparser.Error:
+            pass
+    if cp_ren.has_section("renderers"):
+        config.pdf_renderer = cp_ren.get("renderers", "pdf_renderer", fallback=detected_renderers["pdf_renderer"]).strip() or detected_renderers["pdf_renderer"]
+        config.svg_renderer = cp_ren.get("renderers", "svg_renderer", fallback=detected_renderers["svg_renderer"]).strip() or detected_renderers["svg_renderer"]
+    else:
+        config.pdf_renderer = detected_renderers["pdf_renderer"]
+        config.svg_renderer = detected_renderers["svg_renderer"]
 
     workspace = resolve_path(config.workspace, config_home) if config.workspace else config_home
     config.workspace = str(workspace)

@@ -44,3 +44,9 @@ All presets use `reasoning-format = deepseek` with a shared `reasoning-budget-me
 
 - `warmup_model(preset, idle_timeout_seconds=None)`: Enforces `models_max` concurrency, extends warm leases without reloading, evicts the oldest unleased idle model when full, and calls `POST /models/load` (`idle_timeout_seconds` overrides `sleep_idle_seconds` in-memory for the session).
 - `unload_model(preset)`: Cancels any active lease for `preset` and calls `POST /models/unload`.
+
+## Audio, TTS & Ephemeral Multimedia (`v1.3.0`)
+
+- **Audio Input (`audio_path` / `audio_paths`):** Pass local `.wav`, `.mp3`, `.flac`, `.ogg`, `.m4a`, or `.webm` files to `ask_preset` or `ask_batch`. Requires `modalities_in = text,audio` and a configured `mmproj` in `models.ini`.
+- **Workspace-Bounded `output_path` & TTS Routing:** Pass `output_path` (validated inside the active workspace) on `ask_preset` or `output_paths` on `ask_batch` to save text outputs or generated TTS audio (`modalities_out = audio` via `POST /v1/audio/speech` with `POST /tts` fallback).
+- **Ephemeral Rendering (`render_paths`):** Pass `.pdf` or `.svg` files to `ask_preset` for vision presets (`modalities_in = text,image` + `mmproj`); temporary PNGs are rendered via optional cross-OS system tools (`pdftoppm`/`mutool`/`gs`/`gswin64c`/`magick` for PDF; `rsvg-convert`/`inkscape`/`resvg`/`magick` for SVG) and deleted immediately after encoding. Pass `.mmd` / `.mermaid` files via `file_paths` as plain text.

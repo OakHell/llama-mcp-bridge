@@ -620,8 +620,14 @@ def get_bridge_status() -> str:
     When NOT to use: Not needed as a pre-flight check before routine queries (inference tools auto-start the server).
     Behavior: Performs a live, uncached HTTP probe of llama-server (with graceful offline/standby fallback) and returns the full active preset catalogue without spawning llama-server or loading models.
     """
-    supervisor = LlamaSupervisor(load_config())
-    return json.dumps(supervisor.get_status(), indent=2)
+    cfg = load_config()
+    supervisor = LlamaSupervisor(cfg)
+    status = supervisor.get_status()
+    status["renderers"] = {
+        "pdf_renderer": cfg.pdf_renderer,
+        "svg_renderer": cfg.svg_renderer,
+    }
+    return json.dumps(status, indent=2)
 
 
 def ask_coder_long(
@@ -877,6 +883,30 @@ def _query_llama_tts(
         return f"Error: TTS request failed: {exc}"
 
 
+def _validate_vision_preset_preflight(
+    models_ini: str,
+    preset: str,
+    meta: dict[str, Any],
+) -> str | None:
+    """Ensure preset declares 'image' in modalities_in and has a configured mmproj."""
+    modalities_in = [str(m).strip().lower() for m in meta.get("modalities_in", [])]
+    has_image_modality = "image" in modalities_in
+    has_mmproj = False
+    if models_ini and Path(models_ini).is_file():
+        cp = configparser.ConfigParser(interpolation=None)
+        try:
+            cp.read(models_ini, encoding="utf-8")
+            has_mmproj = cp.has_section(preset) and bool(cp.get(preset, "mmproj", fallback="").strip())
+        except configparser.Error:
+            has_mmproj = False
+    if not has_image_modality or not has_mmproj:
+        return (
+            f"Error: Preset '{preset}' is not configured for image/vision input. "
+            f"Configure 'modalities_in = text,image' and a valid 'mmproj = ...' path under [{preset}] in models.ini."
+        )
+    return None
+
+
 def _validate_audio_preset_preflight(
     models_ini: str,
     preset: str,
@@ -910,6 +940,7 @@ def ask_preset(
     file_paths: Annotated[list[str] | None, Field(description="Optional files, directories, or globs to attach.")] = None,
     image_path: Annotated[str | None, Field(description="Optional single image path for vision presets.")] = None,
     image_paths: Annotated[list[str] | None, Field(description="Optional list of image paths for vision presets.")] = None,
+    render_paths: Annotated[list[str] | None, Field(description="Optional .pdf/.svg/.mmd paths rendered ephemerally to PNGs for vision presets.")] = None,
     audio_path: Annotated[str | None, Field(description="Optional single audio file path for audio-capable presets.")] = None,
     audio_paths: Annotated[list[str] | None, Field(description="Optional list of audio file paths for audio-capable presets.")] = None,
     output_path: Annotated[str | None, Field(description="Optional workspace-bounded output file path (used for TTS audio or saving text output).")] = None,
@@ -965,6 +996,19 @@ def ask_preset(
         image_uris, img_err = _collect_image_uris(image_path=image_path, image_paths=image_paths)
         if img_err:
             return img_err
+
+    if render_paths:
+        vis_err = _validate_vision_preset_preflight(cfg.models_ini, preset, meta)
+        if vis_err:
+            return vis_err
+        from llama_mcp_bridge.discovery import render_ephemeral_images
+
+        try:
+            with render_ephemeral_images(render_paths) as rendered_pngs:
+                rendered_uris = [_encode_image_data_uri(str(png)) for png in rendered_pngs]
+                image_uris = [*(image_uris or []), *rendered_uris]
+        except (ValueError, RuntimeError, OSError) as exc:
+            return f"Error: {exc}"
 
     audio_parts: list[dict[str, Any]] | None = None
     if audio_path or audio_paths:
