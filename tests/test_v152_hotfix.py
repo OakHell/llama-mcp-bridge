@@ -51,7 +51,7 @@ def test_relative_paths_resolve_against_cwd_not_llama_mcp_home(
     search_raw = search_files(query="hello", file_paths=["src"], use_embeddings=False)
     search_data = json.loads(search_raw)
     assert "results" in search_data
-    assert any("src/app.py" in r["path"] for r in search_data["results"])
+    assert any("src/app.py" in Path(r["path"]).as_posix() for r in search_data["results"])
 
     # 2. ask_preset resolves relative 'src' against cwd (repo), not home
     mock_resp = SimpleNamespace(
