@@ -6,9 +6,9 @@ Security fixes are applied to the latest `main` release line:
 
 | Version | Supported |
 | --- | --- |
-| `1.4.x` | Yes |
-| `1.3.x` | Critical fixes only |
-| `< 1.3.0` | No |
+| `1.5.x` | Yes |
+| `1.4.x` | Critical fixes only |
+| `< 1.4.0` | No |
 
 ## Reporting a Vulnerability
 
@@ -25,6 +25,9 @@ Include:
 We aim to acknowledge reports within 72 hours and provide a remediation timeline once reproduced.
 
 ## Security Boundaries
+
+- **`S11` `sandbox_root` Containment (`sandbox.py`):** All file reads (`file_paths`, `image_paths`, `render_paths`, `audio_paths`, `gitignore_paths`), `search_files` queries, `inspect_mode` actions (`read_slice`, `list_dir`, `search_code`), and `output_path` writes (`resolve_safe_output_path()`) are validated against `sandbox_root` (defaulting to `workspace` or `models_ini.parent`) with symlink escape protection and Windows drive-letter case normalisation.
+- **Layered Ignore Precedence:** `build_ignore_matcher()` enforces `include` > `ignore` > `gitignore_paths` > `policy_root` `.gitignore` (stopping at `.git` or `sandbox_root` so parent `.gitignore` files outside the sandbox are never read).
 - `[enterprise]` multi-tenant isolation (`E11`) and audit logging (`E3`) have only been verified in automated tests and require independent security review prior to multi-tenant production deployment.
 - **File Discovery & Prompt Framing:** Structural `DEFAULT_IGNORES` (`.git`, `.venv`, `node_modules`, `__pycache__`) remain enforced even when matched by `include` patterns (`S6`), and `<file path="...">` attributes/closing tags are escaped to prevent prompt-framing injection (`S8`).
 - **Multi-Tenant & Audit Hardening:** `resolve_tenant_workspace` rejects symlinks before `chmod 0o700` (`S7`), and `AuditLogger` stores 16-char SHA-256 hashes of `files_accessed` paths (`S9`).

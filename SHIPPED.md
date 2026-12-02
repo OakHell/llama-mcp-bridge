@@ -2,6 +2,9 @@
 
 For upcoming milestones, see [ROADMAP.md](ROADMAP.md). For the full issue and feature checklist, see [TRACKER.md](TRACKER.md).
 
+### `v1.5.0` — Config-Driven Presets, Two-Tier Sandbox & Bounded Inspection (Shipped)
+Made `models.ini` the sole source of truth for `system-prompt`, cycle-guarded `fallback-preset`, and cascading `embeddings-preset`, retiring hardcoded per-preset tools and adding `llama-mcp-install --regenerate-config`. Added `S11` `sandbox_root` containment and `policy_root` `.gitignore` layering (`sandbox.py`), unified `file_paths` inline slicing with cross-deduplication and linear-time `extract_implicit_search_query()`, the standalone `search_files` MCP tool, unified multi-prompt `ask_preset` (deprecating `ask_batch`), and `F38` bounded read-only workspace inspection (`inspector.py`).
+
 ### `v0.1.0` — Core Router, Hygiene & Cross-Platform Setup
 Introduced 9 specialist MCP tools (`ask_digest`, `ask_coder_fast`, `ask_coder`, `ask_coder_long`, `ask_vision`, `ask_vision_deep`, `ask_reasoner`, `ask_analyst`, `ask_generalist`) routed to `llama-server`, alongside the output hygiene engine (`hygiene.py`) and `.gitignore`-aware file discovery. Added lazy `llama-server` process supervision (`supervisor.py`), cross-platform hardware profiling (`hardware.py`), VRAM-tier `models.ini` generation (`presets.py`), and the installer (`installer.py`) with `--mode` and `--install-service`.
 

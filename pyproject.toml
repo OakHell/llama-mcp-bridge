@@ -4,7 +4,7 @@ requires = ["hatchling"]
 
 [project]
 name = "llama-mcp-bridge"
-version = "1.4.3"
+version = "1.5.0"
 description = "Hardware-aware MCP bridge for llama.cpp with multimodal, hybrid search, and token-budgeted context."
 readme = "README.md"
 license = { text = "MIT" }

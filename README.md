@@ -98,7 +98,7 @@ Hit an issue? Jump to [Troubleshooting](docs/troubleshooting.md).
 | `analyst` (`ask_preset`) | Deep technical auditing and edge-case analysis | Mistral / Ministral 3 |
 | `generalist` (`ask_preset`) | General technical writing and synthesis | Google Gemma 4 |
 
-See [docs/tools.md](docs/tools.md) for dispatcher tools (`ask_preset`, `ask_batch`), `get_bridge_status`, `json_schema` grammar constraints, and the Reasoning Management stack.
+See [docs/tools.md](docs/tools.md) for `ask_preset` (routing to pre-made specialist presets like `digest`, `coder`, `coder-long`, `vision`, `reasoner`, and `analyst`, with single & multi-prompt `prompt=[...]`, inline `file_paths` slices, and `inspect_mode`), `search_files` (standalone hybrid BM25 + `/v1/embeddings` search), `get_bridge_status`, `json_schema` grammar constraints, and the Reasoning Management stack. (`ask_batch` and `file_slices` are deprecated in `v1.5.0` and scheduled for removal in `v1.6.0`.)
 
 ## Hardware Tiers
 

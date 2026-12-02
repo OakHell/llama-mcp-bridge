@@ -21,7 +21,9 @@ All specialist tools support `stream=True` (opt-in SSE accumulation) and `timeou
 | Tool | Role |
 | :--- | :--- |
 | `ask_preset` | Immediate invocation of any `[preset]` in `models.ini` (supports `system_prompt`, `show_thinking`, `json_schema`, `stream=True`, `timeout_s`). |
-| `ask_batch` | Batch prompt execution bounded by the preset's `parallel` slot count (supports `system_prompt`, `show_thinking`); when `parallel = 1`, `asyncio.Semaphore(1)` serializes requests and returns results in submission order. |
+| `ask_preset` | Run a single prompt (`prompt="..."`) or slot-bounded parallel batch (`prompt=[...]`, `parallel=N`) against any configured `[preset]` in `models.ini`. |
+| `search_files` | Standalone sandboxed hybrid BM25 + `/v1/embeddings` RRF search returning `path:start-end` slices, scores, and snippets without invoking a generative LLM. |
+| `ask_batch` | *(Deprecated; slated for removal in `v1.6.0`)* Compatibility wrapper around `ask_preset(prompt=[...])`. |
 
 `system_prompt` and `show_thinking` resolve in order: per-call argument -> `[preset]` -> `[*]` -> built-in default (`show_thinking = False`). When `json_schema` is provided, `show_thinking` is forced to `False`. `get_bridge_status()` exposes resolved `preset_metadata` (`system_prompt`, `show_thinking`, `modalities_in`, `modalities_out`) per preset.
 
@@ -47,13 +49,13 @@ All presets use `reasoning-format = deepseek` with a shared `reasoning-budget-me
 
 ## Audio, TTS & Ephemeral Multimedia (`v1.3.0`)
 
-- **Audio Input (`audio_path` / `audio_paths`):** Pass local `.wav`, `.mp3`, `.flac`, `.ogg`, `.m4a`, or `.webm` files to `ask_preset` or `ask_batch`. Requires `modalities_in = text,audio` and a configured `mmproj` in `models.ini`.
+- **Audio Input (`audio_paths`):** Pass local `.wav`, `.mp3`, `.flac`, `.ogg`, `.m4a`, or `.webm` files to `ask_preset`. Requires `modalities_in = text,audio` and a configured `mmproj` in `models.ini`.
 - **Workspace-Bounded `output_path` & TTS Routing:** Pass `output_path` (validated inside the active workspace) on `ask_preset` or `output_paths` on `ask_batch` to save text outputs or generated TTS audio (`modalities_out = audio` via `POST /v1/audio/speech` with `POST /tts` fallback).
 - **Ephemeral Rendering (`render_paths`):** Pass `.pdf` or `.svg` files to `ask_preset` for vision presets (any preset with `mmproj` configured, or explicit `modalities_in = text,image`); temporary PNGs are rendered via optional cross-OS system tools (`pdftoppm`/`mutool`/`gs`/`gswin64c`/`magick` for PDF; `rsvg-convert`/`inkscape`/`resvg`/`magick` for SVG) and deleted immediately after encoding. Pass `.mmd` / `.mermaid` files via `file_paths` as plain text.
 
 ## Targeted Slices & Keyword Search (`v1.4.0`)
 
-- **`file_slices`:** Pass `["path/to/file.py:42", "path/to/file.py:10-55"]` to `ask_preset` or per-item `file_slices` to `ask_batch` to prepend line-numbered `<file_slice>` blocks ahead of `file_paths`.
+- **Inline `file_paths` Slicing & `inspect_mode` (`v1.5.0`):** Pass `["path/to/file.py:42", "path/to/file.py:10-55"]` in `file_paths` on `ask_preset` to prepend line-numbered `<file_slice>` blocks with automatic cross-deduplication. Set `inspect_mode=True` (`max_inspect_steps=4`) for a bounded read-only workspace inspection loop (`read_slice`, `list_dir`, `search_code`). (`file_slices` is deprecated in `v1.5.0`.)
 - **`search_query`:** Pass a keyword query to `ask_preset` to search `file_paths` (or the active workspace) using `search_backend` (`rg` -> `findstr`/`grep` -> `python`) with structural `adaptive_window` expansion.
 - **`use_embeddings` & 3-Tier `/tokenize` Budgeting:** Set `use_embeddings = True` on `ask_preset` to fuse `/v1/embeddings` cosine ranks with BM25 via Reciprocal Rank Fusion (RRF), falling back to pure BM25 if `/v1/embeddings` is unavailable. Context is packed in 3 priority tiers: Tier 1 (`file_slices`), Tier 2 (`search_query`), and Tier 3 (hybrid-ranked `file_paths` sections).
 - **Embedding Presets (`--enable-embeddings` / `--enable-embeddings=lite`):** `[embed]` (`Qwen3-Embedding-0.6B-Q8_0`) and `[embed-lite]` (`nomic-embed-text-v1.5.Q8_0`) are internal to `POST /v1/embeddings` when `use_embeddings = True` and cannot be called directly via `ask_preset` or `ask_batch`.

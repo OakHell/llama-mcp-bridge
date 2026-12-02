@@ -53,7 +53,7 @@ Non-login shells often omit `~/.local/bin` (POSIX) or `%USERPROFILE%\.local\bin`
    llama-mcp-install --configure-client <claude-code|cursor|cline|windsurf|zed|antigravity|other>
    ```
    Only pass `--apply` if the user explicitly authorises modifying their harness config (`~/.gemini/config/mcp_config.json`, `~/.claude.json`, `~/.cursor/mcp.json`, etc.).
-3. The bridge exposes **5 static MCP tools only** (`get_bridge_status`, `ask_preset`, `ask_batch`, `warmup_model`, `unload_model`). Newly added `[preset]` sections in `models.ini` are callable immediately via `ask_preset(preset="<name>", ...)` without restarting the MCP client.
+3. The bridge exposes **static MCP tools** (`get_bridge_status`, `ask_preset`, `search_files`, `warmup_model`, `unload_model`, plus deprecated `ask_batch` until `v1.6.0`). Newly added `[preset]` sections in `models.ini` are callable immediately via `ask_preset(preset="<name>", ...)` without restarting the MCP client.
 
 ## 4. Model Management, Transparency & Black-Box Troubleshooting
 
@@ -91,12 +91,15 @@ Always run black-box CLI diagnostics before inspecting source code or logs:
    - *VRAM OOM or cold-swap timeout*: Set `residency = stingy` (or explicit `models_max` / `sleep_idle_seconds` overrides) or `fallback_on_oom = true` in `bridge.ini`, or re-run `llama-mcp-models add` with `--tune-mode conservative`.
 
 ### Audio, TTS & Ephemeral Rendering (`v1.3.0`)
-- Use `audio_path` / `audio_paths` on `ask_preset` or `ask_batch` when a preset declares `modalities_in = text,audio` and `mmproj`.
+- Use `audio_paths` on `ask_preset` when a preset declares `modalities_in = text,audio` and `mmproj`.
 - Use `output_path` (workspace-bounded) to save text or TTS audio (`modalities_out = audio` via `/v1/audio/speech` -> `/tts`).
 - Use `render_paths` on `ask_preset` to render `.pdf` or `.svg` files ephemerally to PNGs for `vision` / `vision-deep` via optional cross-OS system tools (`pdftoppm`/`mutool`/`gs`/`gswin64c`/`magick` for PDF; `rsvg-convert`/`inkscape`/`resvg`/`magick` for SVG). Pass `.mmd`/`.mermaid` files via `file_paths` as plain text.
 
 ### Targeted Slices, Hybrid Search & `/tokenize` Budgeting (`v1.4.0`)
-- Pass `file_slices` (`["path/to/file.py:42", "path/to/file.py:10-55"]`) to `ask_preset` or `ask_batch` to prepend line-numbered `<file_slice>` blocks.
+- Pass inline slices in `file_paths` (`["path/to/file.py:42", "path/to/file.py:10-55"]`) to `ask_preset` to prepend line-numbered `<file_slice>` blocks.
+- Use `search_files` for standalone sandboxed hybrid BM25 + `/v1/embeddings` search without invoking a generative LLM.
+- Pass `prompt=[...]` (with optional `parallel=N`) to `ask_preset` for slot-bounded parallel execution (instead of deprecated `ask_batch`), and `inspect_mode=True` for bounded read-only workspace inspection.
+- Run `llama-mcp-install --migrate-config` (non-destructive) or `llama-mcp-install --regenerate-config` (recalculates GGUF `ctx-size` / `reasoning-budget`) to upgrade configs; `models.ini` edits are hot-reloaded automatically on the next tool call.
 - Pass `search_query` to `ask_preset` to search via `[search]` `search_backend` (`rg` -> `findstr`/`grep` -> `python`, `schema_version = 3` in `bridge.ini`) with structural `adaptive_window` expansion.
 - Pass `use_embeddings = True` on `ask_preset` to fuse `/v1/embeddings` cosine ranks with BM25 via RRF, packed by the 3-tier `/tokenize` budgeter (Tier 1 `file_slices`, Tier 2 `search_query`, Tier 3 hybrid-ranked `file_paths`).
 - Run `llama-mcp-install --enable-embeddings` (or `--enable-embeddings=lite`) to add `[embed]` / `[embed-lite]` and set `[search] embeddings_preset` in `bridge.ini`; embedding-only presets are internal to `use_embeddings=True` and cannot be called directly via `ask_preset` or `ask_batch`.

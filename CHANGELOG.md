@@ -1,5 +1,15 @@
 # Changelog
 
+## [1.5.0] - 2026-12-02
+
+- **Added:** `S11` workspace sandbox containment (`sandbox.py`: `sandbox_root`, symlink escape blocking, `include` > `ignore` > `gitignore_paths` > `policy_root` `.gitignore` precedence, and cross-drive Windows `_resolve_effective_sandbox_root()`).
+- **Added:** Standalone sandboxed `search_files` MCP tool (`_search_ranked_chunks`) for hybrid BM25 + `/v1/embeddings` RRF search without invoking a generative LLM.
+- **Added:** Unified `file_paths` inline slicing (`path:line`, `path:start-end`, `path:10-20,45-60`), per-file range merging, Tier 1/2/3 cross-deduplication, and linear-time `O(n)` `extract_implicit_search_query()`.
+- **Added:** Unified multi-prompt `ask_preset(prompt: str | list[str], parallel=...)` with shared media/context preparation and slot-bounded parallel execution.
+- **Added:** `F38` opt-in bounded read-only workspace inspection loop (`inspector.py`: `inspect_mode`, `max_inspect_steps`, `read_slice`, `list_dir`, `search_code`, binary/NUL-byte checks, per-observation character cap, and malformed-action recovery).
+- **Added:** Config-driven `models.ini` `system-prompt` / `system-prompt-file`, cycle-guarded `fallback-preset`, cascading `embeddings-preset`, and `llama-mcp-install --regenerate-config`.
+- **Deprecated:** `ask_batch` (slated for removal in `v1.6.0`; pass `prompt=[...]` to `ask_preset` instead) and `file_slices` (slated for removal in `v1.6.0`; pass inline `path:start-end` in `file_paths` instead).
+
 ## [1.4.3] - 2026-12-02
 
 - **Fixed:** Enforced per-preset `ctx-size` budgets and a pre-flight `/tokenize` safety trim in `_assemble_tiered_context()`, routed `file_paths` exclusively through tiered `<file_slice>` assembly to eliminate duplicate whole-file dumps, and deduplicated overlapping Tier 1/2/3 line ranges.
