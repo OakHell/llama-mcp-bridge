@@ -953,6 +953,7 @@ def ask_preset(
     system_prompt: Annotated[str | None, Field(description="Optional system prompt override (defaults to models.ini or built-in persona).")] = None,
     show_thinking: Annotated[bool | None, Field(description="Optional override to preserve <think> reasoning in output (forced False when json_schema is set).")] = None,
     file_paths: Annotated[list[str] | None, Field(description="Optional files, directories, or globs to attach.")] = None,
+    file_slices: Annotated[list[str] | None, Field(description="Optional 'path:line' or 'path:start-end' slices prepended ahead of file_paths.")] = None,
     image_path: Annotated[str | None, Field(description="Optional single image path for vision presets.")] = None,
     image_paths: Annotated[list[str] | None, Field(description="Optional list of image paths for vision presets.")] = None,
     render_paths: Annotated[list[str] | None, Field(description="Optional .pdf/.svg/.mmd paths rendered ephemerally to PNGs for vision presets.")] = None,
@@ -1040,6 +1041,17 @@ def ask_preset(
         except ValueError as exc:
             return f"Error: {exc}"
 
+    slice_prefix = ""
+    if file_slices:
+        from llama_mcp_bridge.discovery import build_file_slices_context
+
+        try:
+            slice_prefix, _ = build_file_slices_context(file_slices, max_total_chars=cfg.max_total_chars)
+        except ValueError as exc:
+            return f"Error: {exc}"
+
+    effective_prompt = f"{slice_prefix}\n\n{prompt}" if slice_prefix else prompt
+
     if overflow_strategy == "chunk" and file_paths:
         from llama_mcp_bridge.discovery import chunk_files_for_budget
 
@@ -1102,7 +1114,7 @@ def ask_preset(
         full_prompt = chunk_prompts[0]
     else:
         full_prompt, err = _build_prompt_with_files(
-            prompt,
+            effective_prompt,
             file_paths,
             ignore=ignore,
             include=include,
@@ -1151,6 +1163,7 @@ async def ask_batch(
     json_schema: Annotated[str, Field(description="Optional JSON Schema string for structured output.")] = "",
     audio_paths: Annotated[list[str | list[str] | None] | None, Field(description="Optional per-item audio file path(s) matching prompts.")] = None,
     output_paths: Annotated[list[str | None] | None, Field(description="Optional per-item workspace-bounded output file paths matching prompts.")] = None,
+    file_slices: Annotated[list[list[str] | None] | None, Field(description="Optional per-item 'path:line' / 'path:start-end' slice lists matching prompts.")] = None,
     timeout_s: Annotated[float | None, Field(description="Per-call HTTP timeout override in seconds.")] = None,
     ctx: Context | None = None,
 ) -> str:
@@ -1223,6 +1236,9 @@ async def ask_batch(
                 f".llama-mcp/outputs/{preset}-{ts}-{idx}.wav", workspace_root
             )
 
+    if file_slices is not None and len(file_slices) != len(prompts):
+        return json.dumps({"error": "file_slices length must match prompts length."})
+
     sem = asyncio.Semaphore(parallel)
 
     async def _run_one(idx: int, item_prompt: str) -> dict[str, Any]:
@@ -1247,11 +1263,20 @@ async def ask_batch(
                         item_audio_parts = encode_audio_parts(audio_path=item_spec)
                     else:
                         item_audio_parts = encode_audio_parts(audio_paths=item_spec)
+                item_prompt_eff = item_prompt
+                if file_slices is not None and file_slices[idx]:
+                    from llama_mcp_bridge.discovery import build_file_slices_context
+
+                    slice_ctx, _ = build_file_slices_context(
+                        file_slices[idx] or [], max_total_chars=config.max_total_chars
+                    )
+                    if slice_ctx:
+                        item_prompt_eff = f"{slice_ctx}\n\n{item_prompt}"
                 raw = await asyncio.to_thread(
                     query_llama,
                     preset,
                     effective_system_prompt,
-                    item_prompt,
+                    item_prompt_eff,
                     4096,
                     int(config.request_timeout_s),
                     None,

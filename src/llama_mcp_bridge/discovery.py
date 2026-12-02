@@ -33,8 +33,11 @@ __all__ = [
     "_matches_any_pattern",
     "_standalone_rel_path",
     "_walk_dir_pruned",
+    "build_file_slices_context",
     "chunk_files_for_budget",
     "detect_renderers",
+    "merge_line_ranges",
+    "parse_file_slice_spec",
     "render_ephemeral_images",
     "resolve_safe_output_path",
 ]
@@ -755,3 +758,84 @@ def render_ephemeral_images(
                 if out_png.is_file():
                     out_pngs.append(out_png)
         yield out_pngs
+
+
+_SLICE_SUFFIX_RE = re.compile(r"^(?P<path>.+):(?P<start>\d+)(?:-(?P<end>\d+))?$")
+
+
+def parse_file_slice_spec(spec: str, context_lines: int = 8) -> tuple[str, int, int]:
+    """Parse 'path:line' or 'path:start-end' (handling Windows drive letters) into (path, start, end)."""
+    m = _SLICE_SUFFIX_RE.match(spec.strip())
+    if not m:
+        raise ValueError(f"Invalid file slice spec {spec!r}; expected 'path:line' or 'path:start-end'.")
+    file_path = m.group("path")
+    start = int(m.group("start"))
+    end_raw = m.group("end")
+    if end_raw is None:
+        if start < 1:
+            raise ValueError(f"Invalid line number {start} in slice spec {spec!r}; must be >= 1.")
+        return file_path, max(1, start - context_lines), start + context_lines
+    end = int(end_raw)
+    if start < 1 or end < start:
+        raise ValueError(f"Invalid line range {start}-{end} in slice spec {spec!r}; require 1 <= start <= end.")
+    return file_path, start, end
+
+
+def merge_line_ranges(
+    ranges: Sequence[tuple[int, int]],
+    gap_tolerance: int = 2,
+) -> list[tuple[int, int]]:
+    """Sort and merge overlapping or nearly-adjacent (<= gap_tolerance) 1-based inclusive line ranges."""
+    if not ranges:
+        return []
+    ordered = sorted(ranges, key=lambda r: (r[0], r[1]))
+    merged: list[tuple[int, int]] = [ordered[0]]
+    for start, end in ordered[1:]:
+        cur_start, cur_end = merged[-1]
+        if start <= cur_end + 1 + gap_tolerance:
+            merged[-1] = (cur_start, max(cur_end, end))
+        else:
+            merged.append((start, end))
+    return merged
+
+
+def build_file_slices_context(
+    file_slices: Sequence[str],
+    max_total_chars: int = 100_000,
+    context_lines: int = 8,
+) -> tuple[str, list[str]]:
+    """Group, clamp, merge, and format line-numbered <file_slice> blocks within max_total_chars."""
+    grouped: dict[Path, list[tuple[int, int]]] = {}
+    display_paths: dict[Path, str] = {}
+    for raw_spec in file_slices:
+        raw_path, start, end = parse_file_slice_spec(raw_spec, context_lines=context_lines)
+        p = Path(raw_path).expanduser()
+        if not p.is_file():
+            raise ValueError(f"Slice target file not found: {raw_path}")
+        resolved = p.resolve()
+        grouped.setdefault(resolved, []).append((start, end))
+        display_paths.setdefault(resolved, raw_path)
+
+    blocks: list[str] = []
+    accessed: list[str] = []
+    total_chars = 0
+    for resolved, raw_ranges in grouped.items():
+        lines = resolved.read_text(encoding="utf-8", errors="replace").splitlines()
+        line_count = len(lines)
+        if line_count == 0:
+            continue
+        clamped = [(max(1, s), min(line_count, e)) for s, e in raw_ranges if s <= line_count]
+        if not clamped:
+            continue
+        merged = merge_line_ranges(clamped)
+        disp = html.escape(display_paths[resolved], quote=True)
+        accessed.append(str(resolved))
+        for s, e in merged:
+            numbered = "\n".join(f"{ln:4d} | {lines[ln - 1]}" for ln in range(s, e + 1))
+            numbered = numbered.replace("</file_slice>", "&lt;/file_slice&gt;")
+            block = f'<file_slice path="{disp}" lines="{s}-{e}">\n{numbered}\n</file_slice>'
+            if total_chars + len(block) > max_total_chars and blocks:
+                break
+            blocks.append(block)
+            total_chars += len(block) + 2
+    return "\n\n".join(blocks), accessed
