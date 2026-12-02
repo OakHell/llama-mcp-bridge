@@ -926,6 +926,8 @@ def ask_preset(
     stream: Annotated[bool, Field(description="Accumulate SSE stream chunks if true.")] = False,
     timeout_s: Annotated[float | None, Field(description="Per-call HTTP timeout override in seconds.")] = None,
     parallel: Annotated[int | None, Field(description="Optional concurrency override for multi-prompt execution (capped by preset slot count).")] = None,
+    inspect_mode: Annotated[bool, Field(description="Enable bounded read-only workspace inspection loop so the preset can request additional slices, directory listings, or searches within sandbox_root.")] = False,
+    max_inspect_steps: Annotated[int, Field(description="Maximum inspection turns when inspect_mode=True (1-6).")] = 4,
     overflow_strategy: Annotated[
         Literal["truncate", "chunk", "error"],
         Field(description="Context overflow handling: truncate (default), chunk, or error."),
@@ -1030,6 +1032,160 @@ def ask_preset(
             audio_parts = encode_audio_parts(audio_paths=audio_paths)
         except ValueError as exc:
             return _fmt_err(f"Error: {exc}")
+
+    if inspect_mode:
+        if isinstance(prompt, list):
+            return json.dumps({"error": "inspect_mode=True is only supported for a single string prompt."})
+        from llama_mcp_bridge.inspector import run_bounded_inspection
+
+        seeded_prompt = prompt
+        if file_paths or search_query:
+            preset_ctx_size = _resolve_preset_ctx_size(cfg.models_ini, preset)
+            token_budget = max(512, min(cfg.max_total_chars // 4, preset_ctx_size - max_tokens - 256))
+            seeded_prompt, tier_err = _assemble_tiered_context(
+                prompt=prompt,
+                file_slices=None,
+                search_query=search_query,
+                file_paths=file_paths,
+                search_backend=cfg.search_backend,
+                ignore=ignore,
+                max_total_chars=cfg.max_total_chars,
+                token_budget=token_budget,
+                server_url=server_url,
+                api_key=cfg.api_key,
+                use_embeddings=use_embeddings,
+                embeddings_model=meta.get("embeddings_preset") or cfg.embeddings_preset,
+                system_prompt=effective_system_prompt,
+                max_tokens=max_tokens,
+                preset_ctx_size=preset_ctx_size,
+                sandbox_root=sandbox_root if getattr(cfg, "sandbox_root", "") else None,
+                include=include,
+                gitignore_paths=gitignore_paths,
+                use_gitignore=use_gitignore,
+            )
+            if tier_err:
+                return tier_err
+
+        def _inspect_query(step_prompt: str, *, use_schema: bool = False) -> str:
+            return query_llama(
+                model=preset,
+                system_prompt=effective_system_prompt,
+                prompt=step_prompt,
+                max_tokens=max_tokens,
+                timeout=int(cfg.request_timeout_s),
+                image_data_uris=image_uris,
+                json_schema=json_schema if use_schema else None,
+                stream=stream,
+                fallback_preset=meta.get("fallback_preset"),
+                timeout_s=timeout_s,
+                ctx=ctx,
+                show_thinking=effective_show_thinking,
+                audio_parts=audio_parts,
+            )
+
+        raw_insp = run_bounded_inspection(
+            seeded_prompt,
+            query_fn=lambda sp: _inspect_query(sp, use_schema=False),
+            final_query_fn=(lambda sp: _inspect_query(sp, use_schema=True)) if json_schema is not None else None,
+            sandbox_root=sandbox_root,
+            models_ini=cfg.models_ini,
+            server_url=server_url,
+            api_key=cfg.api_key,
+            max_steps=max_inspect_steps,
+            use_embeddings=use_embeddings,
+            include=include,
+            ignore=ignore,
+            gitignore_paths=gitignore_paths,
+            use_gitignore=use_gitignore,
+        )
+        cleaned_insp = clean_mcp_output(
+            raw_insp,
+            include_audit_notice=(json_schema is None and getattr(cfg, "include_audit_notice", True)),
+            show_thinking=effective_show_thinking,
+        )
+        if safe_out_path is not None and not cleaned_insp.startswith("Error:"):
+            safe_out_path.parent.mkdir(parents=True, exist_ok=True)
+            encoded_bytes = cleaned_insp.encode("utf-8")
+            safe_out_path.write_bytes(encoded_bytes)
+            return f"Saved output ({len(encoded_bytes)} bytes) to {safe_out_path}"
+        return cleaned_insp
+
+    if inspect_mode:
+        if isinstance(prompt, list):
+            return json.dumps({"error": "inspect_mode=True is only supported for a single string prompt."})
+        from llama_mcp_bridge.inspector import run_bounded_inspection
+
+        seeded_prompt = prompt
+        if file_paths or search_query:
+            preset_ctx_size = _resolve_preset_ctx_size(cfg.models_ini, preset)
+            token_budget = max(512, min(cfg.max_total_chars // 4, preset_ctx_size - max_tokens - 256))
+            seeded_prompt, tier_err = _assemble_tiered_context(
+                prompt=prompt,
+                file_slices=None,
+                search_query=search_query,
+                file_paths=file_paths,
+                search_backend=cfg.search_backend,
+                ignore=ignore,
+                max_total_chars=cfg.max_total_chars,
+                token_budget=token_budget,
+                server_url=server_url,
+                api_key=cfg.api_key,
+                use_embeddings=use_embeddings,
+                embeddings_model=meta.get("embeddings_preset") or cfg.embeddings_preset,
+                system_prompt=effective_system_prompt,
+                max_tokens=max_tokens,
+                preset_ctx_size=preset_ctx_size,
+                sandbox_root=sandbox_root if getattr(cfg, "sandbox_root", "") else None,
+                include=include,
+                gitignore_paths=gitignore_paths,
+                use_gitignore=use_gitignore,
+            )
+            if tier_err:
+                return tier_err
+
+        def _inspect_query(step_prompt: str, *, use_schema: bool = False) -> str:
+            return query_llama(
+                model=preset,
+                system_prompt=effective_system_prompt,
+                prompt=step_prompt,
+                max_tokens=max_tokens,
+                timeout=int(cfg.request_timeout_s),
+                image_data_uris=image_uris,
+                json_schema=json_schema if use_schema else None,
+                stream=stream,
+                fallback_preset=meta.get("fallback_preset"),
+                timeout_s=timeout_s,
+                ctx=ctx,
+                show_thinking=effective_show_thinking,
+                audio_parts=audio_parts,
+            )
+
+        raw_insp = run_bounded_inspection(
+            seeded_prompt,
+            query_fn=lambda sp: _inspect_query(sp, use_schema=False),
+            final_query_fn=(lambda sp: _inspect_query(sp, use_schema=True)) if json_schema is not None else None,
+            sandbox_root=sandbox_root,
+            models_ini=cfg.models_ini,
+            server_url=server_url,
+            api_key=cfg.api_key,
+            max_steps=max_inspect_steps,
+            use_embeddings=use_embeddings,
+            include=include,
+            ignore=ignore,
+            gitignore_paths=gitignore_paths,
+            use_gitignore=use_gitignore,
+        )
+        cleaned_insp = clean_mcp_output(
+            raw_insp,
+            include_audit_notice=(json_schema is None and getattr(cfg, "include_audit_notice", True)),
+            show_thinking=effective_show_thinking,
+        )
+        if safe_out_path is not None and not cleaned_insp.startswith("Error:"):
+            safe_out_path.parent.mkdir(parents=True, exist_ok=True)
+            encoded_bytes = cleaned_insp.encode("utf-8")
+            safe_out_path.write_bytes(encoded_bytes)
+            return f"Saved output ({len(encoded_bytes)} bytes) to {safe_out_path}"
+        return cleaned_insp
 
     if isinstance(prompt, list):
         if not prompt or any(not isinstance(p, str) or not p.strip() for p in prompt):

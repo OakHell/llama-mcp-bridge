@@ -57,7 +57,7 @@
 - [ ] **Wave 3 — Unified `file_paths` & Implicit Semantic Search (`bridge.py`, `discovery.py`):** Support inline `path:line` / `path:start-end` slicing inside `file_paths` with directory+slice cross-deduplication, automatic prompt keyword extraction when `use_embeddings=True` and `search_query` is omitted, and consolidation of `file_slices`, `image_path`, and `audio_path`.
 - [x] **Standalone `search_files` MCP Tool (`discovery.py`, `bridge.py`):** Sandboxed hybrid BM25 + `/v1/embeddings` RRF search tool returning `path:start-end` slices, scores, and snippets without invoking a generative LLM.
 - [ ] **Wave 4 — Unified Multi-Prompt `ask_preset` & `ask_batch` Deprecation (`bridge.py`):** Upgrade `ask_preset` to accept `prompt: str | list[str]` with shared file/embedding preparation and slot-bounded parallel execution, and deprecate `ask_batch` as a compatibility wrapper slated for removal in `v1.6.0`.
-- [ ] **Wave 5 — `F38` Opt-In Bounded Read-Only Inspection Loop (`src/llama_mcp_bridge/inspector.py`, `bridge.py`, `presets.py`):** Provide sandboxed `read_slice`, `search_code`, and `list_files` actions bounded by `inspect_steps`, cumulative byte/token ceilings, and loop detection.
+- [x] **Wave 5 — `F38` Opt-In Bounded Read-Only Inspection Loop (`src/llama_mcp_bridge/inspector.py`, `bridge.py`, `presets.py`):** Provide sandboxed `read_slice`, `search_code`, and `list_files` actions bounded by `inspect_steps`, cumulative byte/token ceilings, and loop detection.
 - [ ] **Wave 6 — `T40` & `D65` Documentation Overhaul & Release (`README.md`, `SKILL.md`, `docs/`, `tests/`):** Comprehensive update of `README.md`, `SKILL.md`, CLI/migration/security guides, `tests/test_docs_parity.py`, regression tests (`T40`), and `1.5.0` release prep.
 
 ---

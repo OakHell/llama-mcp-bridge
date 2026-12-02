@@ -17,8 +17,8 @@ class SandboxViolationError(ValueError):
 
 def _is_within_root(target: Path, root: Path) -> bool:
     """Check containment with Windows drive-letter case normalisation."""
-    norm_target = Path(os.path.normcase(str(target)))
-    norm_root = Path(os.path.normcase(str(root)))
+    norm_target = Path(os.path.normcase(os.path.abspath(os.path.normpath(str(target)))))
+    norm_root = Path(os.path.normcase(os.path.abspath(os.path.normpath(str(root)))))
     return norm_target.is_relative_to(norm_root)
 
 
