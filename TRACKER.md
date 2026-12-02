@@ -10,6 +10,10 @@
 
 ---
 
+## Released: v1.4.3
+- [x] **Context-budget guard & deduplication (`bridge.py`, `tests/test_v142_ctx_budget.py`):** Enforced per-preset `ctx-size` budgets + pre-flight `/tokenize` trim in `_assemble_tiered_context()`, routed `file_paths` exclusively through `<file_slice>` assembly, deduplicated Tier 1/2/3 ranges, and updated `server.json` / `pyproject.toml` descriptions.
+- [x] **Fast loopback fallback (`discovery.py`, `bridge.py`):** Skipped dead `/v1/embeddings` probes when unconfigured, shortened probe timeouts, and cached unreachable `/tokenize` state per request.
+
 ## Released: v1.4.1
 - [x] **Embedding presets & installer (`presets.py`, `installer.py`, `config.py`):** Added `embed` (`Qwen3-Embedding-0.6B-Q8_0`) and `embed-lite` (`nomic-embed-text-v1.5.Q8_0`), `--enable-embeddings` / `--enable-embeddings=lite`, interactive TUI selection, `[search] embeddings_preset`, and `--doctor` diagnostics.
 - [x] **Embedding guards & `/v1/embeddings` prefixes (`bridge.py`, `discovery.py`):** Blocked direct `ask_preset` / `ask_batch` calls on embedding-only presets, excluded them from `configured_presets` in `get_bridge_status()`, and added Qwen3/Nomic instruction prefixes.

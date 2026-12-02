@@ -1,5 +1,11 @@
 # Changelog
 
+## [1.4.3] - 2026-12-02
+
+- **Fixed:** Enforced per-preset `ctx-size` budgets and a pre-flight `/tokenize` safety trim in `_assemble_tiered_context()`, routed `file_paths` exclusively through tiered `<file_slice>` assembly to eliminate duplicate whole-file dumps, and deduplicated overlapping Tier 1/2/3 line ranges.
+- **Fixed:** Skipped dead `/v1/embeddings` probes when no embedding preset is configured, shortened `/tokenize` and `/v1/embeddings` probe timeouts, and cached unreachable `/tokenize` state per request to eliminate multi-minute Windows loopback timeout stalls.
+- **Changed:** Updated package and MCP Registry metadata descriptions in `server.json` and `pyproject.toml` to reflect multimodal, hybrid search, and token-budgeted context capabilities.
+
 ## [1.4.1] - 2026-12-02
 
 - **Added:** Guided `embed` (`Qwen/Qwen3-Embedding-0.6B-GGUF`, `pooling = last`) and `embed-lite` (`nomic-ai/nomic-embed-text-v1.5-GGUF`, `pooling = mean`) presets via `llama-mcp-install --enable-embeddings` / `--enable-embeddings=lite`, interactive TUI selection, `[search] embeddings_preset` config routing, and `--doctor` diagnostics.
