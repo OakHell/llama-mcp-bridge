@@ -915,7 +915,7 @@ def ask_preset(
         Field(
             description=(
                 "Optional text/code/doc files, directories, globs, or inline 'path:line' / 'path:start-end' slices. "
-                "Paths MUST be absolute unless sandbox_root is set."
+                "Relative paths resolve against cwd when sandbox_root is omitted, or inside sandbox_root when set."
             )
         ),
     ] = None,
@@ -924,7 +924,7 @@ def ask_preset(
         Field(
             description=(
                 "Optional absolute workspace root directory for resolving relative paths and enforcing S11 containment. "
-                "Required whenever relative file_paths, gitignore_paths, or media paths are passed."
+                "Recommended when querying a directory outside cwd, running a shared daemon, or using inspect_mode=True."
             )
         ),
     ] = None,
@@ -966,7 +966,7 @@ def ask_preset(
 
     When to use: Any single-prompt or multi-prompt inference task—file-grounded analysis (file_paths + overflow_strategy), vision queries (image_paths), structured JSON (json_schema), parallel batches (prompt=[...]), or bounded multi-step exploration (inspect_mode=True).
     When NOT to use: Preloading/unloading without inference (use warmup_model / unload_model), or pure file/symbol search without LLM synthesis (use search_files).
-    Behavior: Ranks file_paths by BM25/RRF relevance, budgets context via POST /tokenize, starts llama-server when offline if configured, and enforces S11 sandbox_root containment (relative paths require sandbox_root or absolute paths).
+    Behavior: Ranks file_paths by BM25/RRF relevance, budgets context via POST /tokenize, starts llama-server when offline if configured, and resolves relative paths against cwd (or strictly inside sandbox_root when set).
     """
     from llama_mcp_bridge.presets import resolve_preset_metadata
 
@@ -1726,7 +1726,7 @@ def search_files(
         Field(
             description=(
                 "Target files, directories, globs, or inline 'path:line' / 'path:start-end' slices. "
-                "Paths MUST be absolute unless sandbox_root is set."
+                "Relative paths resolve against cwd when sandbox_root is omitted, or inside sandbox_root when set."
             )
         ),
     ],
@@ -1735,7 +1735,7 @@ def search_files(
         Field(
             description=(
                 "Optional absolute workspace root directory for resolving relative paths and enforcing S11 containment. "
-                "Required whenever relative file_paths or gitignore_paths are passed."
+                "Recommended when querying a directory outside cwd or running a shared daemon."
             )
         ),
     ] = None,
@@ -1753,7 +1753,7 @@ def search_files(
 
     When to use: Fast, zero-LLM-generation code/doc retrieval returning exact path:start-end slices, RRF scores, and snippets.
     When NOT to use: When you need LLM synthesis, reasoning, or multi-step exploration (use ask_preset with inspect_mode=True).
-    Behavior: Paths in file_paths and gitignore_paths must be absolute unless sandbox_root is set; enforces S11 containment and layered .gitignore rules.
+    Behavior: Resolves relative paths against cwd when sandbox_root is omitted, or enforces S11 containment inside sandbox_root when set, with layered .gitignore rules.
     """
     from llama_mcp_bridge.config import _resolve_effective_sandbox_root
     from llama_mcp_bridge.discovery import run_semantic_search
