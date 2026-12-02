@@ -16,9 +16,13 @@ def _project_version() -> str:
 
 
 def test_version_parity_across_server_json_roadmap_and_wheel_docs() -> None:
-    version = _project_version()
+    pyproject = tomllib.loads((ROOT / "pyproject.toml").read_text(encoding="utf-8"))
+    version = str(pyproject["project"]["version"])
     server = json.loads((ROOT / "server.json").read_text(encoding="utf-8"))
     assert server["version"] == version
+    assert server["description"] == pyproject["project"]["description"]
+    assert len(server["description"]) <= 100
+    assert "7 GGUF models" not in server["description"]
     for pkg in server.get("packages", []):
         if "version" in pkg:
             assert pkg["version"] == version

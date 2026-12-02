@@ -15,6 +15,7 @@ import json
 import logging
 import mimetypes
 import os
+import re
 import threading
 import time
 from collections.abc import Sequence
@@ -959,6 +960,20 @@ def _validate_audio_preset_preflight(
     return None
 
 
+def _resolve_preset_ctx_size(models_ini: str, preset: str, default: int = 8192) -> int:
+    """Read ctx-size for [preset] (or [*]) from models.ini, falling back to default."""
+    if not models_ini or not Path(models_ini).is_file():
+        return default
+    cp = configparser.ConfigParser(interpolation=None)
+    try:
+        cp.read(models_ini, encoding="utf-8")
+        raw = cp.get(preset, "ctx-size", fallback="") or cp.get("*", "ctx-size", fallback="")
+        val = int(raw.strip()) if raw.strip().isdigit() else default
+        return max(1024, val)
+    except (configparser.Error, ValueError):
+        return default
+
+
 def _count_tokens_or_chars(text: str, server_url: str, api_key: str = "") -> int:
     """Measure token count via POST /tokenize with a fast char//4 fallback."""
     if not text:
@@ -995,6 +1010,9 @@ def _assemble_tiered_context(
     api_key: str,
     use_embeddings: bool = False,
     embeddings_model: str = "",
+    system_prompt: str = "",
+    max_tokens: int = 4096,
+    preset_ctx_size: int = 0,
 ) -> tuple[str, str | None]:
     """Pack Tier 1 (file_slices), Tier 2 (search_query), and Tier 3 (hybrid-ranked file_paths) within token_budget."""
     from llama_mcp_bridge.discovery import (
@@ -1004,8 +1022,29 @@ def _assemble_tiered_context(
         split_structural_sections,
     )
 
-    parts: list[str] = []
-    used_tokens = _count_tokens_or_chars(prompt, server_url, api_key)
+    sys_toks = _count_tokens_or_chars(system_prompt, server_url, api_key) if system_prompt else 0
+    prompt_toks = _count_tokens_or_chars(prompt, server_url, api_key)
+    if preset_ctx_size > 0:
+        eff_budget = max(256, preset_ctx_size - max_tokens - sys_toks - prompt_toks - 256)
+        eff_budget = min(eff_budget, max(256, max_total_chars // 4))
+    else:
+        eff_budget = max(1, token_budget - prompt_toks)
+
+    t1_parts: list[str] = []
+    t2_parts: list[str] = []
+    t3_parts: list[str] = []
+    used_ctx_tokens = 0
+    seen_ranges: dict[Path, list[tuple[int, int]]] = {}
+
+    def _overlaps_seen(p: Path, s: int, e: int) -> bool:
+        res = p.resolve() if p.exists() else p
+        return any(not (e < rs or s > re_) for rs, re_ in seen_ranges.get(res, []))
+
+    def _record_ranges_from_ctx(ctx_str: str) -> None:
+        for m in re.finditer(r'<file_slice path="([^"]+)" lines="(\d+)-(\d+)">', ctx_str):
+            rp = Path(m.group(1))
+            res = rp.resolve() if rp.exists() else rp
+            seen_ranges.setdefault(res, []).append((int(m.group(2)), int(m.group(3))))
 
     # Tier 1: file_slices
     if file_slices:
@@ -1015,12 +1054,13 @@ def _assemble_tiered_context(
             return "", f"Error: {exc}"
         if t1_ctx:
             t1_toks = _count_tokens_or_chars(t1_ctx, server_url, api_key)
-            if used_tokens + t1_toks <= token_budget or not parts:
-                parts.append(t1_ctx)
-                used_tokens += t1_toks
+            if used_ctx_tokens + t1_toks <= eff_budget or not t1_parts:
+                t1_parts.append(t1_ctx)
+                used_ctx_tokens += t1_toks
+                _record_ranges_from_ctx(t1_ctx)
 
     # Tier 2: search_query
-    if search_query and used_tokens < token_budget:
+    if search_query and used_ctx_tokens < eff_budget:
         roots = [Path(p).expanduser() for p in file_paths] if file_paths else [Path(".")]
         t2_ctx, _ = search_keyword_slices(
             search_query,
@@ -1031,12 +1071,13 @@ def _assemble_tiered_context(
         )
         if t2_ctx:
             t2_toks = _count_tokens_or_chars(t2_ctx, server_url, api_key)
-            if used_tokens + t2_toks <= token_budget:
-                parts.append(t2_ctx)
-                used_tokens += t2_toks
+            if used_ctx_tokens + t2_toks <= eff_budget:
+                t2_parts.append(t2_ctx)
+                used_ctx_tokens += t2_toks
+                _record_ranges_from_ctx(t2_ctx)
 
     # Tier 3: hybrid BM25 + optional /v1/embeddings RRF sections from file_paths
-    if file_paths and used_tokens < token_budget:
+    if file_paths and used_ctx_tokens < eff_budget:
         sections = []
         for raw_p in file_paths:
             p = Path(raw_p).expanduser()
@@ -1055,18 +1096,35 @@ def _assemble_tiered_context(
             api_key=api_key,
         )
         for sec in ranked:
+            if _overlaps_seen(Path(sec.rel_path), sec.start_line, sec.end_line):
+                continue
             numbered = "\n".join(
                 f"{ln:4d} | {line}"
                 for ln, line in enumerate(sec.text.splitlines(), start=sec.start_line)
             ).replace("</file_slice>", "&lt;/file_slice&gt;")
             block = f'<file_slice path="{sec.rel_path}" lines="{sec.start_line}-{sec.end_line}">\n{numbered}\n</file_slice>'
             b_toks = _count_tokens_or_chars(block, server_url, api_key)
-            if used_tokens + b_toks > token_budget:
+            if used_ctx_tokens + b_toks > eff_budget:
                 break
-            parts.append(block)
-            used_tokens += b_toks
+            t3_parts.append(block)
+            used_ctx_tokens += b_toks
 
-    assembled = f"{chr(10).join(parts)}\n\n{prompt}" if parts else prompt
+    def _join(p1: list[str], p2: list[str], p3: list[str]) -> str:
+        all_p = [*p1, *p2, *p3]
+        return f"{chr(10).join(all_p)}\n\n{prompt}" if all_p else prompt
+
+    assembled = _join(t1_parts, t2_parts, t3_parts)
+    if preset_ctx_size > 0:
+        ceiling = max(256, preset_ctx_size - max_tokens - 128)
+        while (sys_toks + _count_tokens_or_chars(assembled, server_url, api_key)) > ceiling:
+            if t3_parts:
+                t3_parts.pop()
+            elif t2_parts:
+                t2_parts.pop()
+            else:
+                break
+            assembled = _join(t1_parts, t2_parts, t3_parts)
+
     return assembled, None
 
 
@@ -1189,8 +1247,9 @@ def ask_preset(
         except ValueError as exc:
             return f"Error: {exc}"
 
-    if (file_slices or search_query) and overflow_strategy != "chunk":
-        token_budget = max(512, min(cfg.max_total_chars // 4, 32768 - max_tokens - 512))
+    if (file_slices or search_query or file_paths) and overflow_strategy != "chunk":
+        preset_ctx_size = _resolve_preset_ctx_size(cfg.models_ini, preset)
+        token_budget = max(512, min(cfg.max_total_chars // 4, preset_ctx_size - max_tokens - 256))
         full_prompt, tier_err = _assemble_tiered_context(
             prompt=prompt,
             file_slices=file_slices,
@@ -1204,6 +1263,9 @@ def ask_preset(
             api_key=cfg.api_key,
             use_embeddings=use_embeddings,
             embeddings_model=cfg.embeddings_preset,
+            system_prompt=effective_system_prompt,
+            max_tokens=max_tokens,
+            preset_ctx_size=preset_ctx_size,
         )
         if tier_err:
             return tier_err
