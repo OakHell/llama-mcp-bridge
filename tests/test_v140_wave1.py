@@ -94,7 +94,7 @@ def test_ask_preset_and_ask_batch_with_file_slices(
 
     monkeypatch.setattr("llama_mcp_bridge.bridge.requests.post", _fake_post)
 
-    out = ask_preset(preset="digest", prompt="Check foo", file_slices=[f"{f}:1-2"])
+    out = ask_preset(preset="digest", prompt="Check foo", file_paths=[f"{f}:1-2"])
     assert "ok" in out
     assert '<file_slice path="' in captured[0]
     assert "def foo():" in captured[0]

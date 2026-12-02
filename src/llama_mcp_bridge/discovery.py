@@ -791,6 +791,50 @@ def render_ephemeral_images(
 _SLICE_SUFFIX_RE = re.compile(r"^(?P<path>.+):(?P<start>\d+)(?:-(?P<end>\d+))?$")
 
 
+_IMPLICIT_QUERY_STOPWORDS = frozenset(
+    {
+        "a", "an", "and", "are", "as", "at", "be", "but", "by", "can", "check",
+        "code", "concise", "could", "describe", "do", "does", "explain", "file",
+        "files", "find", "for", "from", "give", "how", "i", "in", "into", "is",
+        "it", "its", "list", "look", "make", "me", "my", "of", "on", "or",
+        "please", "review", "show", "summarize", "summarise", "tell", "that",
+        "the", "their", "them", "these", "this", "to", "use", "using", "what",
+        "when", "where", "which", "who", "why", "will", "with", "would", "write",
+    }
+)
+
+
+def extract_implicit_search_query(prompt: str) -> str:
+    """Extract high-signal code identifiers and domain terms from prompt when search_query is omitted."""
+    if not prompt or not prompt.strip():
+        return ""
+    tokens: list[str] = []
+    seen: set[str] = set()
+
+    def _add(tok: str) -> None:
+        cleaned = tok.strip("`.,:;!?()[]{}\"'")
+        low = cleaned.lower()
+        if len(cleaned) < 2 or low in _IMPLICIT_QUERY_STOPWORDS or low in seen:
+            return
+        seen.add(low)
+        tokens.append(cleaned)
+
+    # 1. Backticked symbols
+    for m in re.finditer(r"`([^`]+)`", prompt):
+        for part in re.split(r"\s+", m.group(1)):
+            _add(part)
+
+    # 2. Code identifiers (snake_case, camelCase/PascalCase, dotted/file stems)
+    for m in re.finditer(r"\b[A-Za-z_][A-Za-z0-9_.]*(?:_[A-Za-z0-9_]+|[A-Z][a-z0-9]+|\.[A-Za-z0-9]+)+\b", prompt):
+        _add(m.group(0))
+
+    # 3. Remaining non-stopword domain terms
+    for m in re.finditer(r"\b[A-Za-z_][A-Za-z0-9_-]{2,}\b", prompt):
+        _add(m.group(0))
+
+    return " ".join(tokens[:12])
+
+
 def parse_file_slice_spec(spec: str, context_lines: int = 8) -> tuple[str, int, int]:
     """Parse 'path:line' or 'path:start-end' (handling Windows drive letters) into (path, start, end)."""
     m = _SLICE_SUFFIX_RE.match(spec.strip())

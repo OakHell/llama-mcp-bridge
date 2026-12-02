@@ -127,9 +127,8 @@ def test_assemble_tiered_context_priority_and_ask_preset(
     out = ask_preset(
         preset="digest",
         prompt="Inspect",
-        file_slices=[f"{f1}:1-1"],
         search_query="hit_symbol",
-        file_paths=[str(f2)],
+        file_paths=[f"{f1}:1-1", str(f2)],
         use_embeddings=False,
     )
     assert "tiered-ok" in out

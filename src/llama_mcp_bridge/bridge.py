@@ -741,11 +741,14 @@ def _assemble_tiered_context(
 ) -> tuple[str, str | None]:
     """Pack Tier 1 (file_slices), Tier 2 (search_query), and Tier 3 (hybrid-ranked file_paths) within token_budget."""
     from llama_mcp_bridge.discovery import (
+        _expand_target_files,
         build_file_slices_context,
+        extract_implicit_search_query,
         rank_sections_hybrid,
         search_keyword_slices,
         split_structural_sections,
     )
+    from llama_mcp_bridge.sandbox import parse_file_path_spec
 
     probe_state = [bool(server_url)]
     sys_toks = _count_tokens_or_chars(system_prompt, server_url, api_key, _probe_state=probe_state) if system_prompt else 0
@@ -772,10 +775,24 @@ def _assemble_tiered_context(
             res = rp.resolve() if rp.exists() else rp
             seen_ranges.setdefault(res, []).append((int(m.group(2)), int(m.group(3))))
 
-    # Tier 1: file_slices
-    if file_slices:
+    # Partition file_paths into inline pinned slices (Tier 1) and unsliced targets (Tier 2/3)
+    pinned_slices: list[str] = list(file_slices or ())
+    unsliced_paths: list[str] = []
+    for raw_spec in file_paths or ():
         try:
-            t1_ctx, _ = build_file_slices_context(file_slices, max_total_chars=max_total_chars)
+            path_part, ranges = parse_file_path_spec(raw_spec)
+        except ValueError as exc:
+            return "", f"Error: {exc}"
+        if ranges is not None:
+            for s, e in ranges:
+                pinned_slices.append(f"{path_part}:{s}-{e}")
+        else:
+            unsliced_paths.append(raw_spec)
+
+    # Tier 1: file_slices (including inline slices from file_paths)
+    if pinned_slices:
+        try:
+            t1_ctx, _ = build_file_slices_context(pinned_slices, max_total_chars=max_total_chars)
         except ValueError as exc:
             return "", f"Error: {exc}"
         if t1_ctx:
@@ -785,11 +802,15 @@ def _assemble_tiered_context(
                 used_ctx_tokens += t1_toks
                 _record_ranges_from_ctx(t1_ctx)
 
-    # Tier 2: search_query
-    if search_query and used_ctx_tokens < eff_budget:
-        roots = [Path(p).expanduser() for p in file_paths] if file_paths else [Path(".")]
+    eff_search_query = (search_query or "").strip()
+    if not eff_search_query and use_embeddings:
+        eff_search_query = extract_implicit_search_query(prompt)
+
+    # Tier 2: search_query (or implicit semantic query)
+    if eff_search_query and used_ctx_tokens < eff_budget:
+        roots = [Path(p).expanduser() for p in unsliced_paths] if unsliced_paths else [Path(".")]
         t2_ctx, _ = search_keyword_slices(
-            search_query,
+            eff_search_query,
             roots,
             backend=search_backend,
             max_total_chars=max_total_chars,
@@ -802,11 +823,11 @@ def _assemble_tiered_context(
                 used_ctx_tokens += t2_toks
                 _record_ranges_from_ctx(t2_ctx)
 
-    # Tier 3: hybrid BM25 + optional /v1/embeddings RRF sections from file_paths
-    if file_paths and used_ctx_tokens < eff_budget:
+    # Tier 3: hybrid BM25 + optional /v1/embeddings RRF sections from unsliced file_paths
+    if unsliced_paths and used_ctx_tokens < eff_budget:
         sections = []
-        for raw_p in file_paths:
-            p = Path(raw_p).expanduser()
+        expanded, _ = _expand_target_files(unsliced_paths, ignore=ignore)
+        for p in expanded:
             if p.is_file():
                 try:
                     txt = p.read_text(encoding="utf-8", errors="replace")
@@ -814,7 +835,7 @@ def _assemble_tiered_context(
                     continue
                 sections.extend(split_structural_sections(str(p), txt))
         ranked = rank_sections_hybrid(
-            prompt,
+            eff_search_query or prompt,
             sections,
             embeddings_enabled=use_embeddings,
             server_url=server_url,
@@ -879,14 +900,11 @@ def ask_preset(
     prompt: Annotated[str, Field(description="User prompt to send to the preset.")],
     system_prompt: Annotated[str | None, Field(description="Optional system prompt override (defaults to models.ini or built-in persona).")] = None,
     show_thinking: Annotated[bool | None, Field(description="Optional override to preserve <think> reasoning in output (forced False when json_schema is set).")] = None,
-    file_paths: Annotated[list[str] | None, Field(description="Optional files, directories, or globs to attach.")] = None,
-    file_slices: Annotated[list[str] | None, Field(description="Optional 'path:line' or 'path:start-end' slices prepended ahead of file_paths.")] = None,
+    file_paths: Annotated[list[str] | None, Field(description="Optional text/code/doc files, directories, globs, or inline 'path:line' / 'path:start-end' slices.")] = None,
     search_query: Annotated[str | None, Field(description="Optional keyword query to locate matching code/doc slices via adaptive_window expansion.")] = None,
     use_embeddings: Annotated[bool, Field(description="Optional flag to fuse /v1/embeddings semantic ranks with BM25 via RRF.")] = False,
-    image_path: Annotated[str | None, Field(description="Optional single image path for vision presets.")] = None,
     image_paths: Annotated[list[str] | None, Field(description="Optional list of image paths for vision presets.")] = None,
     render_paths: Annotated[list[str] | None, Field(description="Optional .pdf/.svg/.mmd paths rendered ephemerally to PNGs for vision presets.")] = None,
-    audio_path: Annotated[str | None, Field(description="Optional single audio file path for audio-capable presets.")] = None,
     audio_paths: Annotated[list[str] | None, Field(description="Optional list of audio file paths for audio-capable presets.")] = None,
     output_path: Annotated[str | None, Field(description="Optional workspace-bounded output file path (used for TTS audio or saving text output).")] = None,
     ignore: Annotated[list[str] | None, Field(description="Additional glob patterns to ignore.")] = None,
@@ -905,7 +923,7 @@ def ask_preset(
 ) -> str:
     """Run a single prompt (with optional workspace files, images, JSON schema, or SSE streaming) against any configured [preset].
 
-    When to use: Any single-prompt inference task—file-grounded analysis (file_paths + overflow_strategy), vision queries (image_path/image_paths), structured JSON (json_schema), or custom [preset] calls.
+    When to use: Any single-prompt inference task—file-grounded analysis (file_paths + overflow_strategy), vision queries (image_paths), structured JSON (json_schema), or custom [preset] calls.
     When NOT to use: Running 2+ independent prompts against the same preset in parallel (use ask_batch), or preloading/unloading without inference (use warmup_model / unload_model).
     Behavior: Ranks file_paths by BM25 relevance against prompt, budgets context via POST /tokenize, starts llama-server automatically when offline if configured, and returns an Error:-prefixed string (or falls back to digest on OOM if enabled) on failure. Input files are read-only, while output_path writes workspace-bounded artifacts.
     """
@@ -928,14 +946,16 @@ def ask_preset(
     sandbox_root = Path(getattr(cfg, "sandbox_root", "") or workspace_root)
 
     if getattr(cfg, "sandbox_root", ""):
-        from llama_mcp_bridge.sandbox import SandboxViolationError, resolve_sandbox_path
+        from llama_mcp_bridge.sandbox import (
+            SandboxViolationError,
+            parse_file_path_spec,
+            resolve_sandbox_path,
+        )
 
         for raw_p in (
-            *(file_paths or ()),
-            *([image_path] if image_path else ()),
+            *(parse_file_path_spec(p)[0] for p in (file_paths or ())),
             *(image_paths or ()),
             *(render_paths or ()),
-            *([audio_path] if audio_path else ()),
             *(audio_paths or ()),
             *(gitignore_paths or ()),
         ):
@@ -960,11 +980,11 @@ def ask_preset(
         return _query_llama_tts(preset, prompt, safe_out_path, timeout_s=timeout_s)
 
     image_uris: list[str] | None = None
-    if image_path or image_paths:
+    if image_paths:
         vis_err = _validate_vision_preset_preflight(cfg.models_ini, preset, meta)
         if vis_err:
             return vis_err
-        image_uris, img_err = _collect_image_uris(image_path=image_path, image_paths=image_paths)
+        image_uris, img_err = _collect_image_uris(image_paths=image_paths)
         if img_err:
             return img_err
 
@@ -982,23 +1002,23 @@ def ask_preset(
             return f"Error: {exc}"
 
     audio_parts: list[dict[str, Any]] | None = None
-    if audio_path or audio_paths:
+    if audio_paths:
         audio_err = _validate_audio_preset_preflight(cfg.models_ini, preset, meta)
         if audio_err:
             return audio_err
         from llama_mcp_bridge.discovery import encode_audio_parts
 
         try:
-            audio_parts = encode_audio_parts(audio_path=audio_path, audio_paths=audio_paths)
+            audio_parts = encode_audio_parts(audio_paths=audio_paths)
         except ValueError as exc:
             return f"Error: {exc}"
 
-    if (file_slices or search_query or file_paths) and overflow_strategy != "chunk":
+    if (search_query or file_paths) and overflow_strategy != "chunk":
         preset_ctx_size = _resolve_preset_ctx_size(cfg.models_ini, preset)
         token_budget = max(512, min(cfg.max_total_chars // 4, preset_ctx_size - max_tokens - 256))
         full_prompt, tier_err = _assemble_tiered_context(
             prompt=prompt,
-            file_slices=file_slices,
+            file_slices=None,
             search_query=search_query,
             file_paths=file_paths,
             search_backend=cfg.search_backend,
@@ -1043,13 +1063,6 @@ def ask_preset(
         return cleaned
 
     slice_prefix = ""
-    if file_slices:
-        from llama_mcp_bridge.discovery import build_file_slices_context
-
-        try:
-            slice_prefix, _ = build_file_slices_context(file_slices, max_total_chars=cfg.max_total_chars)
-        except ValueError as exc:
-            return f"Error: {exc}"
 
     if search_query:
         from llama_mcp_bridge.discovery import search_keyword_slices

@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import fnmatch
 import os
+import re
 from collections.abc import Callable, Sequence
 from pathlib import Path
 
@@ -155,3 +156,32 @@ def build_ignore_matcher(
         return False
 
     return _is_ignored
+
+
+_PATH_SLICE_RE = re.compile(r"^(?P<path>.+?):(?P<ranges>\d+(?:-\d+)?(?:,\d+(?:-\d+)?)*)$")
+
+
+def parse_file_path_spec(
+    spec: str,
+    context_lines: int = 8,
+) -> tuple[str, list[tuple[int, int]] | None]:
+    """Parse 'path', 'path:line', 'path:start-end', or 'path:10-20,45-60' preserving Windows drive letters."""
+    raw = spec.strip()
+    m = _PATH_SLICE_RE.match(raw)
+    if not m:
+        return raw, None
+    path_part = m.group("path")
+    ranges: list[tuple[int, int]] = []
+    for token in m.group("ranges").split(","):
+        if "-" in token:
+            s_str, e_str = token.split("-", 1)
+            start, end = int(s_str), int(e_str)
+            if start < 1 or end < start:
+                raise ValueError(f"Invalid line range {start}-{end} in path spec {spec!r}; require 1 <= start <= end.")
+            ranges.append((start, end))
+        else:
+            line_no = int(token)
+            if line_no < 1:
+                raise ValueError(f"Invalid line number {line_no} in path spec {spec!r}; must be >= 1.")
+            ranges.append((max(1, line_no - context_lines), line_no + context_lines))
+    return path_part, ranges

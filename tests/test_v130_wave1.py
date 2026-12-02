@@ -63,7 +63,7 @@ def test_ask_preset_audio_preflight_rejection(tmp_path: Path, monkeypatch: pytes
         "llama_mcp_bridge.bridge.load_config",
         lambda *a, **kw: BridgeConfig(models_ini=str(ini_no_audio)),
     )
-    out = ask_preset(preset="audio_preset", prompt="Transcribe", audio_path=str(wav))
+    out = ask_preset(preset="audio_preset", prompt="Transcribe", audio_paths=[str(wav)])
     assert out.startswith("Error:")
     assert "modalities_in = text,audio" in out
 
@@ -107,8 +107,7 @@ def test_ask_preset_encodes_wav_and_mp3_in_payload(tmp_path: Path, monkeypatch: 
     out = ask_preset(
         preset="audio_preset",
         prompt="Describe audio",
-        audio_path=str(wav),
-        audio_paths=[str(mp3), str(wav)],
+        audio_paths=[str(wav), str(mp3)],
     )
     assert "ok" in out
     assert len(captured_payloads) == 1
