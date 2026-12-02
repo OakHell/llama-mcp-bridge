@@ -1,5 +1,12 @@
 # Changelog
 
+## [1.5.1] - 2026-12-03
+
+- **Fixed:** Decoupled per-call `sandbox_root` from `bridge.ini` `workspace`; when `sandbox_root` is unset, relative read paths resolve against `Path.cwd()` and return explicit `Error:` messages for missing or unreadable paths.
+- **Added:** Two-phase project-anchored `.gitignore` discovery (`find_confirmed_project_root()` + `collect_policy_gitignores()`) so stray `.gitignore` files without a confirmed project marker are ignored.
+- **Added:** Configurable `[search] max_file_bytes = 1048576` (1 MB default; `<= 0` disables) with pre-decode binary extension, `stat()`, and `4096`-byte `b"\x00"` head-read skipping in `discovery.py` and `inspector.py`.
+- **Changed:** Expanded `search_files` and `ask_preset` docstrings and `Field(description=...)` schemas for Glama/MCP clients, plus `SKILL.md` and `docs/tools.md` / `docs/config.md`.
+
 ## [1.5.0] - 2026-12-02
 
 - **Added:** `S11` workspace sandbox containment (`sandbox.py`: `sandbox_root`, symlink escape blocking, `include` > `ignore` > `gitignore_paths` > `policy_root` `.gitignore` precedence, and cross-drive Windows `_resolve_effective_sandbox_root()`).

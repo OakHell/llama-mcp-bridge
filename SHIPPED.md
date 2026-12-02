@@ -2,6 +2,9 @@
 
 For upcoming milestones, see [ROADMAP.md](ROADMAP.md). For the full issue and feature checklist, see [TRACKER.md](TRACKER.md).
 
+### `v1.5.1` — Explicit `sandbox_root`, Two-Phase `.gitignore` & Pre-Decode Guards (Shipped)
+Decoupled per-call `sandbox_root` from `bridge.ini` `workspace`, restored `Path.cwd()` relative resolution when `sandbox_root` is unset, added two-phase project-anchored `.gitignore` discovery, added configurable `[search] max_file_bytes` with pre-decode binary/size skipping, and expanded Glama/MCP tool schemas and docs.
+
 ### `v1.5.0` — Config-Driven Presets, Two-Tier Sandbox & Bounded Inspection (Shipped)
 Made `models.ini` the sole source of truth for `system-prompt`, cycle-guarded `fallback-preset`, and cascading `embeddings-preset`, retiring hardcoded per-preset tools and adding `llama-mcp-install --regenerate-config`. Added `S11` `sandbox_root` containment and `policy_root` `.gitignore` layering (`sandbox.py`), unified `file_paths` inline slicing with cross-deduplication and linear-time `extract_implicit_search_query()`, the standalone `search_files` MCP tool, unified multi-prompt `ask_preset` (deprecating `ask_batch`), and `F38` bounded read-only workspace inspection (`inspector.py`).
 

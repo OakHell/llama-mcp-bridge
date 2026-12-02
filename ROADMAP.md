@@ -4,7 +4,7 @@ For shipped milestones (`v0.1.0`–`v1.2.1`), see [SHIPPED.md](SHIPPED.md) and [
 
 ## Current Release
 
-### `v1.5.0` — Config-Driven Presets, Two-Tier Sandbox & Bounded Inspection
+### `v1.5.1` — Explicit `sandbox_root`, Two-Phase `.gitignore` & Pre-Decode Guards
 - Active `1.x` stability contract ([STABILITY.md](STABILITY.md)) across CLI entrypoints, `--json` schemas, `bridge.ini` `schema_version = 3`, and the static MCP tools (`--enterprise` / `enterprise_mode = true` remains **Pre-1.0 Provisional**).
 
 ## Upcoming
