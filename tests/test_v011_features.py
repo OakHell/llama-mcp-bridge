@@ -246,11 +246,11 @@ def test_f8_f11_f16_f19_f21_diagnostics_and_config_introspection(
     assert has_update is True
 
     # F16: run_selftest
-    with patch("llama_mcp_bridge.bridge.ask_digest", return_value="pong"):
+    with patch("llama_mcp_bridge.bridge.ask_preset", return_value="pong"):
         assert run_selftest(json_output=True) == 0
     assert json.loads(capsys.readouterr().out)["passed"] is True
 
-    with patch("llama_mcp_bridge.bridge.ask_digest", return_value="Error: offline"):
+    with patch("llama_mcp_bridge.bridge.ask_preset", return_value="Error: offline"):
         assert run_selftest(json_output=True) == 1
     assert json.loads(capsys.readouterr().out)["passed"] is False
 

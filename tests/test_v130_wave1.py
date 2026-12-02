@@ -156,7 +156,5 @@ def test_ask_batch_audio_and_oom_fallback_drops_audio(tmp_path: Path, monkeypatc
         )
     )
     parsed = json.loads(raw_batch)
-    assert parsed["results"][0]["ok"] is True
-    assert "(text-only; audio dropped)" in parsed["results"][0]["output"]
-    # Second call (digest fallback) must be text-only
-    assert isinstance(calls[1]["messages"][-1]["content"], str)
+    assert parsed["results"][0]["ok"] is False
+    assert "out of memory" in parsed["results"][0]["output"].lower()

@@ -1,7 +1,7 @@
 from pathlib import Path
 from unittest.mock import MagicMock, patch
 
-from llama_mcp_bridge.bridge import ask_digest, ask_vision
+from llama_mcp_bridge.bridge import ask_preset
 
 
 @patch("llama_mcp_bridge.bridge.LlamaSupervisor.ensure_running")
@@ -18,8 +18,9 @@ def test_ask_digest_with_json_schema(mock_post, mock_supervisor, tmp_path: Path)
     mock_post.return_value = mock_response
 
     schema = {"type": "object", "properties": {"status": {"type": "string"}}}
-    result = ask_digest(
-        "Extract status",
+    result = ask_preset(
+        preset="digest",
+        prompt="Extract status",
         file_paths=[str(sample)],
         json_schema=schema,
     )
@@ -33,6 +34,12 @@ def test_ask_digest_with_json_schema(mock_post, mock_supervisor, tmp_path: Path)
 @patch("llama_mcp_bridge.bridge.LlamaSupervisor.ensure_running")
 @patch("llama_mcp_bridge.bridge.requests.post")
 def test_ask_vision_multi_image(mock_post, mock_supervisor, tmp_path: Path):
+    from llama_mcp_bridge.config import BridgeConfig
+
+    ini = tmp_path / "models.ini"
+    mmproj = tmp_path / "mm.gguf"
+    mmproj.write_bytes(b"GGUF")
+    ini.write_text(f"[vision]\nmodel = v.gguf\nmmproj = {mmproj}\nmodalities_in = text,image\n", encoding="utf-8")
     img1 = tmp_path / "a.png"
     img2 = tmp_path / "b.jpg"
     img1.write_bytes(b"\x89PNG\r\n\x1a\n")
@@ -45,10 +52,11 @@ def test_ask_vision_multi_image(mock_post, mock_supervisor, tmp_path: Path):
     }
     mock_post.return_value = mock_response
 
-    result = ask_vision("Describe these images", image_paths=[str(img1), str(img2)])
+    with patch("llama_mcp_bridge.bridge.load_config", return_value=BridgeConfig(models_ini=str(ini))):
+        result = ask_preset(preset="vision", prompt="Describe these images", image_paths=[str(img1), str(img2)])
     assert result == "Two images analysed."
     mock_supervisor.assert_called_once()
-    user_content = mock_post.call_args.kwargs["json"]["messages"][1]["content"]
+    user_content = mock_post.call_args.kwargs["json"]["messages"][-1]["content"]
     image_parts = [p for p in user_content if p.get("type") == "image_url"]
     assert len(image_parts) == 2
 
@@ -87,15 +95,10 @@ def test_get_bridge_status_online_and_offline(mock_status):
 @patch("llama_mcp_bridge.bridge.LlamaSupervisor.ensure_running")
 @patch("llama_mcp_bridge.bridge.requests.post")
 def test_oom_http_500_classification_without_fallback(mock_post, mock_ensure, monkeypatch, tmp_path: Path):
-    from llama_mcp_bridge.bridge import ask_coder
-
-    monkeypatch.setenv("LLAMA_MCP_HOME", str(tmp_path))
-    (tmp_path / "bridge.ini").write_text("[bridge]\nfallback_on_oom = false\n", encoding="utf-8")
-
     err_resp = MagicMock(status_code=500, text="cudaMalloc failed: out of memory")
     mock_post.return_value = err_resp
 
-    out = ask_coder("Write hello")
+    out = ask_preset(preset="coder", prompt="Write hello")
     assert "ran out of memory" in out
     assert "residency = stingy" in out
     mock_post.assert_called_once()
@@ -106,10 +109,8 @@ def test_oom_http_500_classification_without_fallback(mock_post, mock_ensure, mo
 def test_cold_swap_timeout_classification(mock_post, mock_ensure):
     import requests
 
-    from llama_mcp_bridge.bridge import ask_coder
-
     mock_post.side_effect = requests.exceptions.Timeout("Read timed out")
-    out = ask_coder("Write hello")
+    out = ask_preset(preset="coder", prompt="Write hello")
     assert "timed out during inference or cold-swap" in out
     assert "request_timeout_s" in out
 
@@ -117,17 +118,24 @@ def test_cold_swap_timeout_classification(mock_post, mock_ensure):
 @patch("llama_mcp_bridge.bridge.LlamaSupervisor.ensure_running")
 @patch("llama_mcp_bridge.bridge.requests.post")
 def test_oom_fallback_on_oom_retries_digest(mock_post, mock_ensure, monkeypatch, tmp_path: Path):
-    from llama_mcp_bridge.bridge import ask_coder
+    from llama_mcp_bridge.bridge import ask_preset
+    from llama_mcp_bridge.config import BridgeConfig
 
-    monkeypatch.setenv("LLAMA_MCP_HOME", str(tmp_path))
-    (tmp_path / "bridge.ini").write_text("[bridge]\nfallback_on_oom = true\n", encoding="utf-8")
+    monkeypatch.setattr(
+        "llama_mcp_bridge.bridge.load_config",
+        lambda *a, **kw: BridgeConfig(models_ini=str(tmp_path / "models.ini"), fallback_on_oom=True),
+    )
+    (tmp_path / "models.ini").write_text(
+        "[*]\nfallback-preset = digest\n\n[coder]\nmodel = c.gguf\n\n[digest]\nmodel = d.gguf\n",
+        encoding="utf-8",
+    )
 
     oom_resp = MagicMock(status_code=500, text="out of memory")
     ok_resp = MagicMock(status_code=200)
     ok_resp.json.return_value = {"choices": [{"message": {"content": "Fallback answer"}}]}
     mock_post.side_effect = [oom_resp, ok_resp]
 
-    out = ask_coder("Write hello")
+    out = ask_preset(preset="coder", prompt="Write hello")
     assert "[Notice: Preset 'coder' hit VRAM/RAM OOM; automatically fell back to 'digest'.]" in out
     assert "Fallback answer" in out
     assert mock_post.call_count == 2
@@ -138,14 +146,15 @@ def test_oom_fallback_on_oom_retries_digest(mock_post, mock_ensure, monkeypatch,
 @patch("llama_mcp_bridge.bridge.requests.post")
 def test_unconfigured_preset_returns_add_guidance(mock_post, mock_ensure, monkeypatch, tmp_path: Path):
     monkeypatch.setenv("LLAMA_MCP_HOME", str(tmp_path))
+    monkeypatch.setenv("LLAMA_MCP_MODELS_INI", str(tmp_path / "models.ini"))
     (tmp_path / "models.ini").write_text("[*]\nmodels-max = 1\n\n[digest]\nmodel = d.gguf\n", encoding="utf-8")
     (tmp_path / "bridge.ini").write_text(f"[bridge]\nmodels_ini = {tmp_path / 'models.ini'}\n", encoding="utf-8")
 
     img = tmp_path / "a.png"
     img.write_bytes(b"\x89PNG\r\n\x1a\n")
 
-    out = ask_vision("Describe", image_paths=[str(img)])
-    assert out == "Preset 'vision' is not configured in models.ini. Run: llama-mcp-models add vision"
+    out = ask_preset(preset="vision", prompt="Describe", image_paths=[str(img)])
+    assert "Preset 'vision' is not configured" in out
     mock_ensure.assert_not_called()
     mock_post.assert_not_called()
 
@@ -156,6 +165,7 @@ def test_ask_preset_and_dynamic_custom_tool_registration(mock_post, mock_ensure,
     from llama_mcp_bridge.bridge import _register_custom_preset_tools, ask_preset
 
     monkeypatch.setenv("LLAMA_MCP_HOME", str(tmp_path))
+    monkeypatch.setenv("LLAMA_MCP_MODELS_INI", str(tmp_path / "models.ini"))
     (tmp_path / "models.ini").write_text(
         "[*]\nmodels-max = 1\n\n[custom-qwen]\nmodel = custom.gguf\n",
         encoding="utf-8",
@@ -182,6 +192,7 @@ def test_configured_tools_filtering_omits_unconfigured_builtins(monkeypatch, tmp
     from llama_mcp_bridge.bridge import _register_configured_tools, ask_preset, get_bridge_status
 
     monkeypatch.setenv("LLAMA_MCP_HOME", str(tmp_path))
+    monkeypatch.setenv("LLAMA_MCP_MODELS_INI", str(tmp_path / "models.ini"))
     (tmp_path / "models.ini").write_text(
         "[*]\nmodels-max = 1\n\n[digest]\nmodel = d.gguf\n\n[qwen_coder]\nmodel = q.gguf\n",
         encoding="utf-8",

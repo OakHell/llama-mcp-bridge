@@ -319,24 +319,47 @@ def generate_models_ini(
     return "\n".join(lines)
 
 
+def _format_ini_value(value: str) -> str:
+    """Indent embedded newlines so configparser parses multi-line INI values cleanly."""
+    return value.replace("\n", "\n    ")
+
+
 def migrate_models_ini(models_ini_path: Path, dry_run: bool = False) -> bool:
-    """Backfill missing modalities_in / modalities_out in models.ini while preserving comments and key order."""
+    """Backfill missing modalities, default system-prompt, fallback-preset, and embeddings-preset."""
     if not models_ini_path.is_file():
         return False
 
     cp = configparser.ConfigParser(interpolation=None)
     cp.read(models_ini_path, encoding="utf-8")
 
+    has_digest = cp.has_section("digest")
+    first_embed = next(
+        (s for s in cp.sections() if s != "*" and is_embedding_only_preset(cp[s])),
+        None,
+    )
+
     missing_by_sec: dict[str, list[str]] = {}
     for sec in cp.sections():
-        if sec == "*":
-            continue
         adds: list[str] = []
-        if not cp.has_option(sec, "modalities_in"):
-            has_mmproj = bool(cp.get(sec, "mmproj", fallback="").strip())
-            adds.append(f"modalities_in = {'text,image' if has_mmproj else 'text'}")
-        if not cp.has_option(sec, "modalities_out"):
-            adds.append("modalities_out = text")
+        if sec == "*":
+            if has_digest and not cp.has_option("*", "fallback-preset") and not cp.has_option("*", "fallback_preset"):
+                adds.append("fallback-preset = digest")
+            if first_embed and not cp.has_option("*", "embeddings-preset") and not cp.has_option("*", "embeddings_preset"):
+                adds.append(f"embeddings-preset = {first_embed}")
+        else:
+            if not cp.has_option(sec, "modalities_in"):
+                has_mmproj = bool(cp.get(sec, "mmproj", fallback="").strip())
+                adds.append(f"modalities_in = {'text,image' if has_mmproj else 'text'}")
+            if not cp.has_option(sec, "modalities_out"):
+                adds.append("modalities_out = text")
+            if (
+                sec in _BUILTIN_SYSTEM_PROMPTS
+                and not cp.has_option(sec, "system-prompt")
+                and not cp.has_option(sec, "system_prompt")
+                and not cp.has_option(sec, "system-prompt-file")
+                and not cp.has_option(sec, "system_prompt_file")
+            ):
+                adds.append(f"system-prompt = {_format_ini_value(_BUILTIN_SYSTEM_PROMPTS[sec])}")
         if adds:
             missing_by_sec[sec] = adds
 
@@ -394,6 +417,101 @@ EMBEDDING_PRESET_SPECS: dict[str, dict[str, Any]] = {
         "modalities_out": "embedding",
     },
 }
+
+
+def _backup_ini_timestamped(ini_path: Path) -> Path | None:
+    """Create a timestamped .bak.<epoch> copy of ini_path if it exists."""
+    if not ini_path.is_file():
+        return None
+    ts = int(time.time())
+    bak = ini_path.with_name(f"{ini_path.name}.bak.{ts}")
+    bak.write_bytes(ini_path.read_bytes())
+    return bak
+
+
+def regenerate_models_ini(
+    models_ini_path: Path,
+    *,
+    dry_run: bool = False,
+) -> tuple[bool, str]:
+    """Upgrade models.ini, backfill default system-prompts, and recalculate ctx-size/reasoning-budget from GGUF."""
+    if not models_ini_path.is_file():
+        return False, f"models.ini not found at {models_ini_path}."
+    if not dry_run:
+        _backup_ini_timestamped(models_ini_path)
+    migrated = migrate_models_ini(models_ini_path, dry_run=dry_run)
+
+    cp = configparser.ConfigParser(interpolation=None)
+    cp.read(models_ini_path, encoding="utf-8")
+
+    import logging
+
+    from llama_mcp_bridge.gguf_header import parse_gguf_header, recommend_gguf_tuning
+    from llama_mcp_bridge.hardware import detect_hardware
+
+    profile = detect_hardware()
+    updates_by_sec: dict[str, dict[str, str]] = {}
+    for sec in cp.sections():
+        if sec == "*":
+            continue
+        sec_updates: dict[str, str] = {}
+        model_raw = cp.get(sec, "model", fallback="").strip()
+        if model_raw:
+            model_path = Path(model_raw).expanduser()
+            if not model_path.is_absolute():
+                model_path = models_ini_path.parent / model_path
+            if model_path.is_file():
+                try:
+                    meta = parse_gguf_header(model_path)
+                    tuning = recommend_gguf_tuning(meta, profile)
+                    sec_updates["ctx-size"] = str(tuning.ctx_size)
+                    rb = getattr(tuning, "reasoning_budget", None)
+                    if rb is not None:
+                        sec_updates["reasoning-budget"] = str(rb)
+                except (OSError, ValueError) as exc:
+                    logging.getLogger(__name__).debug("Skipping GGUF tuning for [%s]: %s", sec, exc)
+        if sec_updates:
+            updates_by_sec[sec] = sec_updates
+
+    if not updates_by_sec:
+        if migrated:
+            verb = "[DRY-RUN] Would regenerate" if dry_run else "Regenerated"
+            return True, f"{verb} {models_ini_path} (migrated metadata)."
+        return False, f"{models_ini_path} is already up to date."
+    if dry_run:
+        return True, f"[DRY-RUN] Would update {len(updates_by_sec)} section(s) in {models_ini_path}."
+
+    lines = models_ini_path.read_text(encoding="utf-8").splitlines(keepends=True)
+    out: list[str] = []
+    cur_sec: str | None = None
+    seen_keys: set[str] = set()
+
+    def _flush() -> None:
+        if cur_sec is None or cur_sec not in updates_by_sec:
+            return
+        for k, v in updates_by_sec[cur_sec].items():
+            if k.lower() not in seen_keys:
+                out.append(f"{k} = {v}\n")
+
+    for line in lines:
+        stripped = line.strip()
+        if stripped.startswith("[") and stripped.endswith("]"):
+            _flush()
+            cur_sec = stripped[1:-1].strip()
+            seen_keys = set()
+            out.append(line)
+            continue
+        if cur_sec in updates_by_sec and "=" in stripped and not stripped.startswith(("#", ";")):
+            key = stripped.split("=", 1)[0].strip()
+            if key in updates_by_sec[cur_sec]:
+                seen_keys.add(key.lower())
+                out.append(f"{key} = {updates_by_sec[cur_sec][key]}\n")
+                continue
+            seen_keys.add(key.lower())
+        out.append(line)
+    _flush()
+    models_ini_path.write_text("".join(out), encoding="utf-8")
+    return True, f"Regenerated {models_ini_path} ({len(updates_by_sec)} section(s) updated)."
 
 
 def is_embedding_only_preset(preset_cfg: dict[str, str] | configparser.SectionProxy) -> bool:
@@ -1103,37 +1221,99 @@ def resolve_preset_metadata(
     system_prompt: str | None = None,
     show_thinking: bool | None = None,
 ) -> dict[str, Any]:
-    """Resolve system_prompt, show_thinking, modalities_in, and modalities_out for a preset."""
+    """Resolve system-prompt, fallback-preset, embeddings-preset, show_thinking, and modalities."""
     cp = configparser.ConfigParser(interpolation=None)
-    if models_ini:
-        ini_path = Path(models_ini)
-        if ini_path.is_file():
-            try:
-                cp.read(ini_path, encoding="utf-8")
-            except configparser.Error:
-                pass
+    ini_path = Path(models_ini) if models_ini else None
+    if ini_path and ini_path.is_file():
+        try:
+            cp.read(ini_path, encoding="utf-8")
+        except configparser.Error:
+            pass
 
-    def _get_opt(key: str) -> str | None:
-        if cp.has_section(preset) and cp.has_option(preset, key):
-            return cp.get(preset, key).strip()
-        if cp.has_section("*") and cp.has_option("*", key):
-            return cp.get("*", key).strip()
+    def _get_opt(*keys: str) -> str | None:
+        for key in keys:
+            if cp.has_section(preset) and cp.has_option(preset, key):
+                return cp.get(preset, key).strip()
+        for key in keys:
+            if cp.has_section("*") and cp.has_option("*", key):
+                return cp.get("*", key).strip()
         return None
 
-    ini_prompt = _get_opt("system_prompt")
+    def _read_prompt_file(raw_path: str | None) -> str | None:
+        if not raw_path:
+            return None
+        p = Path(raw_path).expanduser()
+        if not p.is_absolute() and ini_path is not None:
+            p = ini_path.parent / p
+        if p.is_file():
+            try:
+                return p.read_text(encoding="utf-8").strip()
+            except OSError:
+                return None
+        return None
+
+    ini_prompt = _get_opt("system-prompt", "system_prompt")
     if system_prompt is not None:
         resolved_prompt = system_prompt
     elif ini_prompt is not None:
         resolved_prompt = ini_prompt
     else:
-        resolved_prompt = _BUILTIN_SYSTEM_PROMPTS.get(preset, "You are a helpful local assistant.")
+        file_prompt = _read_prompt_file(_get_opt("system-prompt-file", "system_prompt_file"))
+        resolved_prompt = file_prompt if file_prompt is not None else ""
+
+    # fallback-preset: explicit empty-value opt-out on [preset], self-exclusion on [*] inheritance.
+    resolved_fallback: str | None = None
+    preset_has_fb = cp.has_section(preset) and (
+        cp.has_option(preset, "fallback-preset") or cp.has_option(preset, "fallback_preset")
+    )
+    if preset_has_fb:
+        fb_raw = (
+            cp.get(preset, "fallback-preset").strip()
+            if cp.has_option(preset, "fallback-preset")
+            else cp.get(preset, "fallback_preset").strip()
+        )
+        if fb_raw and fb_raw.lower() != preset.lower():
+            resolved_fallback = fb_raw
+    elif cp.has_section("*") and (
+        cp.has_option("*", "fallback-preset") or cp.has_option("*", "fallback_preset")
+    ):
+        fb_raw = (
+            cp.get("*", "fallback-preset").strip()
+            if cp.has_option("*", "fallback-preset")
+            else cp.get("*", "fallback_preset").strip()
+        )
+        if fb_raw and fb_raw.lower() != preset.lower():
+            resolved_fallback = fb_raw
+
+    # embeddings-preset: [preset] -> [*] -> topmost embedding preset in models.ini -> None.
+    resolved_embeddings: str | None = None
+    emb_opt = _get_opt("embeddings-preset", "embeddings_preset")
+    if emb_opt:
+        resolved_embeddings = emb_opt
+    else:
+        for sec in cp.sections():
+            if sec == "*":
+                continue
+            if is_embedding_only_preset(cp[sec]):
+                resolved_embeddings = sec
+                break
 
     if show_thinking is not None:
         resolved_thinking = show_thinking
     else:
-        preset_think = _parse_bool_flag(cp.get(preset, "show_thinking")) if (cp.has_section(preset) and cp.has_option(preset, "show_thinking")) else None
-        wild_think = _parse_bool_flag(cp.get("*", "show_thinking")) if (cp.has_section("*") and cp.has_option("*", "show_thinking")) else None
-        resolved_thinking = preset_think if preset_think is not None else (wild_think if wild_think is not None else False)
+        preset_think = (
+            _parse_bool_flag(cp.get(preset, "show_thinking"))
+            if (cp.has_section(preset) and cp.has_option(preset, "show_thinking"))
+            else None
+        )
+        wild_think = (
+            _parse_bool_flag(cp.get("*", "show_thinking"))
+            if (cp.has_section("*") and cp.has_option("*", "show_thinking"))
+            else None
+        )
+        resolved_thinking = (
+            preset_think if preset_think is not None else (wild_think if wild_think is not None else False)
+        )
     raw_in = _get_opt("modalities_in")
     raw_out = _get_opt("modalities_out")
     modalities_in = [m.strip() for m in raw_in.split(",") if m.strip()] if raw_in else ["text"]
@@ -1141,6 +1321,8 @@ def resolve_preset_metadata(
 
     return {
         "system_prompt": resolved_prompt,
+        "fallback_preset": resolved_fallback,
+        "embeddings_preset": resolved_embeddings,
         "show_thinking": bool(resolved_thinking),
         "modalities_in": modalities_in,
         "modalities_out": modalities_out,

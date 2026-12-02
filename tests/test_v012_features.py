@@ -15,7 +15,6 @@ from llama_mcp_bridge.bridge import (
     _register_configured_tools,
     _start_progress_heartbeat,
     ask_batch,
-    ask_digest,
     ask_preset,
     check_and_reload_models_ini,
     mcp,
@@ -68,7 +67,7 @@ def test_f1_streaming_sse_assembly_and_hygiene(tmp_path: Path, monkeypatch: pyte
         patch("llama_mcp_bridge.bridge.LlamaSupervisor.ensure_running", return_value=True),
         patch("llama_mcp_bridge.bridge.requests.post", return_value=mock_resp) as mock_post,
     ):
-        out = ask_digest("say hi", stream=True)
+        out = ask_preset(preset="digest", prompt="say hi", stream=True)
 
     assert out == "Hello stream!"
     assert mock_post.call_args.kwargs["json"]["stream"] is True
@@ -81,7 +80,7 @@ def test_f1_streaming_sse_assembly_and_hygiene(tmp_path: Path, monkeypatch: pyte
         patch("llama_mcp_bridge.bridge.LlamaSupervisor.get_stderr_tail", return_value="cudaMalloc failed: out of memory"),
         patch("llama_mcp_bridge.bridge.requests.post", return_value=err_resp),
     ):
-        err_out = ask_digest("say hi", stream=True)
+        err_out = ask_preset(preset="digest", prompt="say hi", stream=True)
     assert "out of memory" in err_out.lower() or "oom" in err_out.lower()
 
 
@@ -300,7 +299,7 @@ def test_f22_per_call_timeout_s_override(tmp_path: Path, monkeypatch: pytest.Mon
         patch("llama_mcp_bridge.bridge.LlamaSupervisor.ensure_running", return_value=True),
         patch("llama_mcp_bridge.bridge.requests.post", return_value=mock_resp) as mock_post,
     ):
-        out = ask_digest("hi", timeout_s=12.5)
+        out = ask_preset(preset="digest", prompt="hi", timeout_s=12.5)
     assert out == "fast"
     assert mock_post.call_args.kwargs["timeout"] == 12.5
 
@@ -309,5 +308,5 @@ def test_f22_per_call_timeout_s_override(tmp_path: Path, monkeypatch: pytest.Mon
         patch("llama_mcp_bridge.bridge.LlamaSupervisor.ensure_running", return_value=True),
         patch("llama_mcp_bridge.bridge.requests.post", return_value=mock_resp) as mock_post2,
     ):
-        ask_digest("hi", timeout_s=0)
+        ask_preset(preset="digest", prompt="hi", timeout_s=0)
     assert mock_post2.call_args.kwargs["timeout"] == 90.0

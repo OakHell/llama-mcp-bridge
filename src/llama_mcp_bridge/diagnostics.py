@@ -144,10 +144,10 @@ def get_model_info(models_ini: Path, preset: str) -> dict[str, Any]:
 
 def run_selftest(json_output: bool = False) -> int:
     """Run an end-to-end ask_digest('ping') live smoke test against llama-server."""
-    from llama_mcp_bridge.bridge import ask_digest
+    from llama_mcp_bridge.bridge import ask_preset
 
     t0 = time.perf_counter()
-    reply = ask_digest("ping")
+    reply = ask_preset(preset="digest", prompt="ping")
     elapsed = time.perf_counter() - t0
     passed = bool(reply and reply.strip() and not reply.startswith("Error:"))
     if json_output:

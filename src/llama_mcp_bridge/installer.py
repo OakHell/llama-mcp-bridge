@@ -787,6 +787,7 @@ def main() -> None:
         help="Logging output format (text or json).",
     )
     parser.add_argument("--migrate-config", action="store_true", help="Migrate bridge.ini to the current schema_version with .bak backup.")
+    parser.add_argument("--regenerate-config", action="store_true", help="Upgrade config, recalculate GGUF ctx-size/reasoning-budget, and backfill system prompts in place.")
     parser.add_argument(
         "--enable-embeddings",
         nargs="?",
@@ -938,6 +939,15 @@ def main() -> None:
             print(f"{verb} {models_ini} (backfilled missing modalities_in / modalities_out).")
         elif models_ini.is_file():
             print(f"{models_ini} modalities_in / modalities_out are already up to date.")
+        return
+    if args.regenerate_config:
+        from llama_mcp_bridge.presets import regenerate_models_ini
+
+        cfg = load_config()
+        _, b_msg = migrate_bridge_ini(Path(cfg.workspace) / "bridge.ini", dry_run=args.dry_run)
+        print(b_msg)
+        _, m_msg = regenerate_models_ini(Path(cfg.models_ini), dry_run=args.dry_run)
+        print(m_msg)
         return
     if args.selftest:
         sys.exit(run_selftest(json_output=args.json))

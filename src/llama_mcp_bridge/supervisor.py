@@ -599,6 +599,13 @@ def create_supervisor(
 
 _BRIDGE_OWNED_INI_KEYS = (
     "system_prompt",
+    "system-prompt",
+    "system_prompt_file",
+    "system-prompt-file",
+    "fallback_preset",
+    "fallback-preset",
+    "embeddings_preset",
+    "embeddings-preset",
     "show_thinking",
     "modalities_in",
     "modalities_out",

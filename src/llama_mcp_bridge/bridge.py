@@ -237,17 +237,8 @@ __all__ = [
     "_register_custom_preset_tools",
     "_standalone_rel_path",
     "_walk_dir_pruned",
-    "ask_analyst",
     "ask_batch",
-    "ask_coder",
-    "ask_coder_fast",
-    "ask_coder_long",
-    "ask_digest",
-    "ask_generalist",
     "ask_preset",
-    "ask_reasoner",
-    "ask_vision",
-    "ask_vision_deep",
     "check_and_reload_models_ini",
     "get_bridge_status",
     "main",
@@ -293,6 +284,69 @@ def _collect_image_uris(
     return uris, None
 
 
+def _try_oom_fallback(
+    *,
+    config: BridgeConfig,
+    model: str,
+    fallback_preset: str | None,
+    attempted_presets: set[str],
+    system_prompt: str,
+    prompt: str,
+    max_tokens: int,
+    timeout: int,
+    image_data_uris: list[str] | None,
+    audio_parts: list[dict[str, Any]] | None,
+    json_schema: dict[str, Any] | None,
+    stream: bool,
+    timeout_s: float | None,
+    ctx: Any,
+    show_thinking: bool,
+) -> str | None:
+    """Attempt OOM fallback to fallback_preset if configured, unvisited, and modality-compatible."""
+    if not fallback_preset or fallback_preset.lower() in attempted_presets:
+        return None
+    if not config.models_ini:
+        return None
+    ini_path = Path(config.models_ini)
+    if not ini_path.is_file():
+        return None
+    cp = configparser.ConfigParser(interpolation=None)
+    try:
+        cp.read(ini_path, encoding="utf-8")
+    except configparser.Error:
+        return None
+    if not cp.has_section(fallback_preset):
+        return None
+    from llama_mcp_bridge.presets import resolve_preset_metadata
+
+    fb_meta = resolve_preset_metadata(config.models_ini, fallback_preset)
+    fb_mods_in = [str(m).strip().lower() for m in fb_meta.get("modalities_in", ["text"])]
+    if image_data_uris and "image" not in fb_mods_in:
+        return None
+    if audio_parts and "audio" not in fb_mods_in:
+        return None
+    fallback_out = query_llama(
+        model=fallback_preset,
+        system_prompt=system_prompt,
+        prompt=prompt,
+        max_tokens=max_tokens,
+        timeout=timeout,
+        image_data_uris=image_data_uris,
+        audio_parts=audio_parts,
+        json_schema=json_schema,
+        stream=stream,
+        timeout_s=timeout_s,
+        ctx=ctx,
+        show_thinking=show_thinking,
+        fallback_preset=fb_meta.get("fallback_preset"),
+        attempted_presets=attempted_presets,
+    )
+    return (
+        f"[Notice: Preset '{model}' hit VRAM/RAM OOM; automatically fell back to '{fallback_preset}'.]\n\n"
+        f"{fallback_out}"
+    )
+
+
 def query_llama(
     model: str,
     system_prompt: str,
@@ -306,7 +360,11 @@ def query_llama(
     ctx: Any = None,
     show_thinking: bool = False,
     audio_parts: list[dict[str, Any]] | None = None,
+    fallback_preset: str | None = None,
+    attempted_presets: set[str] | None = None,
 ) -> str:
+    attempted = set(attempted_presets or set())
+    attempted.add(model.lower())
     check_and_reload_models_ini(ctx=ctx)
     config = load_config()
     if not _is_preset_allowed(model, config):
@@ -386,22 +444,26 @@ def query_llama(
             if is_oom:
                 METRICS.record_oom(model)
             METRICS.record_request(model, "oom" if is_oom else "error", time.perf_counter() - t0)
-            if is_oom and config.fallback_on_oom and model != "digest" and not image_data_uris and not audio_parts:
-                fallback_out = query_llama(
-                    model="digest",
+            if is_oom:
+                fb_result = _try_oom_fallback(
+                    config=config,
+                    model=model,
+                    fallback_preset=fallback_preset,
+                    attempted_presets=attempted,
                     system_prompt=system_prompt,
                     prompt=prompt,
                     max_tokens=max_tokens,
                     timeout=timeout,
-                    image_data_uris=None,
+                    image_data_uris=image_data_uris,
+                    audio_parts=audio_parts,
                     json_schema=json_schema,
                     stream=stream,
                     timeout_s=timeout_s,
+                    ctx=ctx,
+                    show_thinking=show_thinking,
                 )
-                return (
-                    f"[Notice: Preset '{model}' hit VRAM/RAM OOM; automatically fell back to 'digest'.]\n\n"
-                    f"{fallback_out}"
-                )
+                if fb_result is not None:
+                    return fb_result
             return diag
         if response.status_code != 200:
             METRICS.record_request(model, "error", time.perf_counter() - t0)
@@ -445,177 +507,32 @@ def query_llama(
         if is_oom:
             METRICS.record_oom(model)
         METRICS.record_request(model, "oom" if is_oom else "error", time.perf_counter() - t0)
-        if is_oom and config.fallback_on_oom and model != "digest":
-            fallback_out = query_llama(
-                model="digest",
+        if is_oom:
+            fb_result = _try_oom_fallback(
+                config=config,
+                model=model,
+                fallback_preset=fallback_preset,
+                attempted_presets=attempted,
                 system_prompt=system_prompt,
                 prompt=prompt,
                 max_tokens=max_tokens,
                 timeout=timeout,
-                image_data_uris=None,
+                image_data_uris=image_data_uris,
+                audio_parts=audio_parts,
                 json_schema=json_schema,
                 stream=stream,
                 timeout_s=timeout_s,
+                ctx=ctx,
+                show_thinking=show_thinking,
             )
-            if image_data_uris and audio_parts:
-                dropped_note = " (text-only; images and audio dropped)"
-            elif image_data_uris:
-                dropped_note = " (text-only; images dropped)"
-            elif audio_parts:
-                dropped_note = " (text-only; audio dropped)"
-            else:
-                dropped_note = ""
-            return (
-                f"[Notice: Preset '{model}' hit VRAM/RAM OOM; automatically fell back to 'digest'{dropped_note}.]\n\n"
-                f"{fallback_out}"
-            )
+            if fb_result is not None:
+                return fb_result
         return diag
     finally:
         stop_event.set()
 
 
-def ask_digest(
-    prompt: str,
-    file_paths: list[str] | None = None,
-    ignore: list[str] | None = None,
-    include: list[str] | None = None,
-    use_gitignore: bool = True,
-    gitignore_paths: list[str] | None = None,
-    json_schema: dict[str, Any] | None = None,
-    stream: bool = False,
-    timeout_s: float | None = None,
-    ctx: Context | None = None,
-) -> str:
-    """Use Liquid LFM3 1.7B (non-thinking, 64K context) for bulk log summarisation, doc digestion, and strict JSON extraction.
-
-    Supports files, directories, and globs in `file_paths` with automatic `.gitignore` discovery (`use_gitignore=True`), custom `gitignore_paths`, and `include > ignore` precedence.
-    Pass `json_schema` (a JSON Schema dict) to enforce grammar-constrained valid JSON output.
-    Limits: 65536 context (~200K chars), 4096 max_tokens. Timeout: 90s.
-    """
-    full_prompt, err = _build_prompt_with_files(
-        prompt,
-        file_paths,
-        max_total_chars=200_000,
-        ignore=ignore,
-        include=include,
-        use_gitignore=use_gitignore,
-        gitignore_paths=gitignore_paths,
-    )
-    if err:
-        return err
-
-    system_prompt = (
-        "You are a high-speed closed-context extraction and summarisation engine. "
-        "Extract exact facts, errors, or structured JSON strictly from the provided text and attached files without hallucinating."
-    )
-    raw = query_llama(
-        model="digest",
-        system_prompt=system_prompt,
-        prompt=full_prompt,
-        max_tokens=4096,
-        timeout=90,
-        json_schema=json_schema,
-        stream=stream,
-        timeout_s=timeout_s,
-        ctx=ctx,
-    )
-    return clean_mcp_output(raw)
-
-
-def ask_coder_fast(
-    prompt: str,
-    file_paths: list[str] | None = None,
-    ignore: list[str] | None = None,
-    include: list[str] | None = None,
-    use_gitignore: bool = True,
-    gitignore_paths: list[str] | None = None,
-    stream: bool = False,
-    timeout_s: float | None = None,
-    ctx: Context | None = None,
-) -> str:
-    """Use Qwen 2.5 Coder 7B (non-thinking) for rapid single-file code generation, boilerplate, regexes, and quick syntax edits.
-
-    Supports files, directories, and globs in `file_paths` with `.gitignore` discovery (`use_gitignore=True`), custom `gitignore_paths`, and `include > ignore` precedence.
-    Limits: 16384 context (~50K chars), 2048 max_tokens. Timeout: 90s.
-    """
-    full_prompt, err = _build_prompt_with_files(
-        prompt,
-        file_paths,
-        max_total_chars=50_000,
-        ignore=ignore,
-        include=include,
-        use_gitignore=use_gitignore,
-        gitignore_paths=gitignore_paths,
-    )
-    if err:
-        return err
-
-    system_prompt = "You are an expert software engineer. Provide clean, concise, production-ready code without unnecessary preamble."
-    raw = query_llama(
-        model="coder-fast",
-        system_prompt=system_prompt,
-        prompt=full_prompt,
-        max_tokens=2048,
-        timeout=90,
-        stream=stream,
-        timeout_s=timeout_s,
-        ctx=ctx,
-    )
-    return clean_mcp_output(raw)
-
-
-def ask_coder(
-    prompt: str,
-    file_paths: list[str] | None = None,
-    ignore: list[str] | None = None,
-    include: list[str] | None = None,
-    use_gitignore: bool = True,
-    gitignore_paths: list[str] | None = None,
-    stream: bool = False,
-    timeout_s: float | None = None,
-    ctx: Context | None = None,
-) -> str:
-    """Use Qwen 3.5 9B for standard code generation, refactoring, and routine syntax tasks.
-
-    Supports files, directories, and globs in `file_paths` with `.gitignore` discovery (`use_gitignore=True`), custom `gitignore_paths`, and `include > ignore` precedence.
-    Limits: 16384 context (~50K chars), 6144 max_tokens (2048 thinking budget + 4096 answer headroom). Timeout: 150s.
-    """
-    full_prompt, err = _build_prompt_with_files(
-        prompt,
-        file_paths,
-        max_total_chars=50_000,
-        ignore=ignore,
-        include=include,
-        use_gitignore=use_gitignore,
-        gitignore_paths=gitignore_paths,
-    )
-    if err:
-        return err
-
-    system_prompt = "You are an expert software engineer. Provide clean, efficient, production-grade code."
-    raw = query_llama(
-        model="coder",
-        system_prompt=system_prompt,
-        prompt=full_prompt,
-        max_tokens=6144,
-        timeout=150,
-        stream=stream,
-        timeout_s=timeout_s,
-        ctx=ctx,
-    )
-    return clean_mcp_output(raw)
-
-
-_READONLY_ANNOTATIONS = ToolAnnotations(
-    read_only_hint=True,
-    idempotent_hint=True,
-    open_world_hint=False,
-)
-_INFERENCE_ANNOTATIONS = ToolAnnotations(
-    read_only_hint=False,
-    idempotent_hint=False,
-    open_world_hint=False,
-)
+_READONLY_ANNOTATIONS = ToolAnnotations(read_only_hint=True, idempotent_hint=True, open_world_hint=False)
 
 
 @mcp.tool(annotations=_READONLY_ANNOTATIONS)
@@ -649,209 +566,8 @@ def get_bridge_status() -> str:
     return json.dumps(status, indent=2)
 
 
-def ask_coder_long(
-    prompt: str,
-    file_paths: list[str] | None = None,
-    ignore: list[str] | None = None,
-    include: list[str] | None = None,
-    use_gitignore: bool = True,
-    gitignore_paths: list[str] | None = None,
-    stream: bool = False,
-    timeout_s: float | None = None,
-    ctx: Context | None = None,
-) -> str:
-    """Use Qwen 3.5 9B with a 32K context window for multi-file codebase analysis and architectural debugging."""
-    full_prompt, err = _build_prompt_with_files(
-        prompt,
-        file_paths,
-        max_total_chars=100_000,
-        ignore=ignore,
-        include=include,
-        use_gitignore=use_gitignore,
-        gitignore_paths=gitignore_paths,
-    )
-    if err:
-        return err
-    raw = query_llama(
-        model="coder-long",
-        system_prompt="You are a senior software engineer analysing a multi-file codebase. Be thorough, precise, and cite exact file paths and symbols.",
-        prompt=full_prompt,
-        max_tokens=6144,
-        timeout=300,
-        stream=stream,
-        timeout_s=timeout_s,
-        ctx=ctx,
-    )
-    cleaned = clean_mcp_output(raw)
-    if file_paths:
-        files, _ = _expand_target_files(
-            file_paths,
-            ignore=ignore,
-            include=include,
-            use_gitignore=use_gitignore,
-            gitignore_paths=gitignore_paths,
-        )
-        total_files = len(files)
-        included_count = full_prompt.count("<file path=")
-        omitted = [str(f) for f in files[included_count:]] if included_count < total_files else []
-        footer = f"\n\n[Context Budget: {included_count}/{total_files} files included, {len(full_prompt)} chars]"
-        if omitted:
-            footer += f" Omitted: {', '.join(omitted[:5])}"
-        return cleaned + footer
-    return cleaned
 
-
-def ask_vision(
-    prompt: str,
-    image_paths: list[str] | str,
-    stream: bool = False,
-    timeout_s: float | None = None,
-    ctx: Context | None = None,
-) -> str:
-    """Use Qwen 3.5 4B Vision for rapid UI inspection, screenshot reading, and OCR."""
-    paths = [image_paths] if isinstance(image_paths, str) else list(image_paths)
-    uris = [_encode_image_data_uri(p) for p in paths]
-    raw = query_llama(
-        model="vision",
-        system_prompt="You are a fast, accurate vision assistant. Describe what you see clearly and concisely.",
-        prompt=prompt,
-        max_tokens=2048,
-        timeout=120,
-        image_data_uris=uris,
-        stream=stream,
-        timeout_s=timeout_s,
-        ctx=ctx,
-    )
-    return clean_mcp_output(raw)
-
-
-def ask_vision_deep(
-    prompt: str,
-    image_paths: list[str] | str,
-    stream: bool = False,
-    timeout_s: float | None = None,
-    ctx: Context | None = None,
-) -> str:
-    """Use Qwen 3.5 9B Vision for complex visual reasoning, diagrams, and dense UI analysis."""
-    paths = [image_paths] if isinstance(image_paths, str) else list(image_paths)
-    uris = [_encode_image_data_uri(p) for p in paths]
-    raw = query_llama(
-        model="vision-deep",
-        system_prompt="You are a thorough visual reasoning assistant. Analyse diagrams, layouts, and text in detail.",
-        prompt=prompt,
-        max_tokens=4096,
-        timeout=240,
-        image_data_uris=uris,
-        stream=stream,
-        timeout_s=timeout_s,
-        ctx=ctx,
-    )
-    return clean_mcp_output(raw)
-
-
-def ask_reasoner(
-    prompt: str,
-    file_paths: list[str] | None = None,
-    ignore: list[str] | None = None,
-    include: list[str] | None = None,
-    use_gitignore: bool = True,
-    gitignore_paths: list[str] | None = None,
-    stream: bool = False,
-    timeout_s: float | None = None,
-    ctx: Context | None = None,
-) -> str:
-    """Use DeepSeek-R1-Distill-Qwen-7B for deep mathematical, algorithmic, and logical reasoning."""
-    full_prompt, err = _build_prompt_with_files(
-        prompt,
-        file_paths,
-        ignore=ignore,
-        include=include,
-        use_gitignore=use_gitignore,
-        gitignore_paths=gitignore_paths,
-    )
-    if err:
-        return err
-    raw = query_llama(
-        model="reasoner",
-        system_prompt="You are a rigorous mathematical and algorithmic reasoner. Verify every step carefully.",
-        prompt=full_prompt,
-        max_tokens=4096,
-        timeout=240,
-        stream=stream,
-        timeout_s=timeout_s,
-        ctx=ctx,
-    )
-    return clean_mcp_output(raw)
-
-
-def ask_analyst(
-    prompt: str,
-    file_paths: list[str] | None = None,
-    ignore: list[str] | None = None,
-    include: list[str] | None = None,
-    use_gitignore: bool = True,
-    gitignore_paths: list[str] | None = None,
-    stream: bool = False,
-    timeout_s: float | None = None,
-    ctx: Context | None = None,
-) -> str:
-    """Use Gemma-3-12B-IT for deep technical analysis, auditing, and nuanced prose."""
-    full_prompt, err = _build_prompt_with_files(
-        prompt,
-        file_paths,
-        ignore=ignore,
-        include=include,
-        use_gitignore=use_gitignore,
-        gitignore_paths=gitignore_paths,
-    )
-    if err:
-        return err
-    raw = query_llama(
-        model="analyst",
-        system_prompt="You are a senior technical analyst. Provide structured, thorough, and objective analysis.",
-        prompt=full_prompt,
-        max_tokens=4096,
-        timeout=240,
-        stream=stream,
-        timeout_s=timeout_s,
-        ctx=ctx,
-    )
-    return clean_mcp_output(raw)
-
-
-def ask_generalist(
-    prompt: str,
-    file_paths: list[str] | None = None,
-    ignore: list[str] | None = None,
-    include: list[str] | None = None,
-    use_gitignore: bool = True,
-    gitignore_paths: list[str] | None = None,
-    stream: bool = False,
-    timeout_s: float | None = None,
-    ctx: Context | None = None,
-) -> str:
-    """Use Qwen 3.5 9B for general-purpose writing, documentation, and synthesis."""
-    full_prompt, err = _build_prompt_with_files(
-        prompt,
-        file_paths,
-        ignore=ignore,
-        include=include,
-        use_gitignore=use_gitignore,
-        gitignore_paths=gitignore_paths,
-    )
-    if err:
-        return err
-    raw = query_llama(
-        model="generalist",
-        system_prompt="You are a helpful, concise technical writer and generalist assistant.",
-        prompt=full_prompt,
-        max_tokens=4096,
-        timeout=180,
-        stream=stream,
-        timeout_s=timeout_s,
-        ctx=ctx,
-    )
-    return clean_mcp_output(raw)
+_INFERENCE_ANNOTATIONS = ToolAnnotations(read_only_hint=False, idempotent_hint=False, open_world_hint=False)
 
 
 def _query_llama_tts(
@@ -1272,7 +988,7 @@ def ask_preset(
             server_url=server_url,
             api_key=cfg.api_key,
             use_embeddings=use_embeddings,
-            embeddings_model=cfg.embeddings_preset,
+            embeddings_model=meta.get("embeddings_preset") or cfg.embeddings_preset,
             system_prompt=effective_system_prompt,
             max_tokens=max_tokens,
             preset_ctx_size=preset_ctx_size,
@@ -1288,6 +1004,7 @@ def ask_preset(
             image_data_uris=image_uris,
             json_schema=json_schema,
             stream=stream,
+            fallback_preset=meta.get("fallback_preset"),
             timeout_s=timeout_s,
             ctx=ctx,
             show_thinking=effective_show_thinking,
@@ -1418,6 +1135,7 @@ def ask_preset(
         ctx=ctx,
         show_thinking=effective_show_thinking,
         audio_parts=audio_parts,
+        fallback_preset=meta.get("fallback_preset"),
     )
     cleaned = clean_mcp_output(
         raw,
@@ -1585,19 +1303,6 @@ async def ask_batch(
 
     results = await asyncio.gather(*[_run_one(i, p) for i, p in enumerate(prompts)])
     return json.dumps({"preset": preset, "parallel": parallel, "results": list(results)}, indent=2)
-
-
-_BUILTIN_TOOL_MAP = {
-    "digest": ask_digest,
-    "coder-fast": ask_coder_fast,
-    "coder": ask_coder,
-    "coder-long": ask_coder_long,
-    "vision": ask_vision,
-    "vision-deep": ask_vision_deep,
-    "reasoner": ask_reasoner,
-    "analyst": ask_analyst,
-    "generalist": ask_generalist,
-}
 
 
 def _register_configured_tools(target_mcp: FastMCP | None = None) -> list[str]:
