@@ -1,5 +1,12 @@
 # Changelog
 
+## [1.4.0] - 2026-12-02
+
+- **Added:** Targeted `file_slices` (`path:line` / `path:start-end`) line-range parsing, per-file overlapping range merging, and line-numbered `<file_slice>` context assembly across `ask_preset` and `ask_batch` (`F35`).
+- **Added:** Cross-OS keyword search (`rg` -> `findstr` on Windows / `grep` on POSIX -> pure-Python fallback) with structural `adaptive_window` expansion (`search_query`) and `bridge.ini` `schema_version = 3` `[search]` persistence (`F36`).
+- **Added:** Zero-DB Okapi BM25 + optional `/v1/embeddings` Reciprocal Rank Fusion (RRF) section ranking (`use_embeddings`) and a unified 3-tier `/tokenize` context budgeter (`F37`).
+- **Docs & Tests:** Added `v1.4.0` regression suites (`T39`) and documented `file_slices`, hybrid RRF search, `/tokenize` budgeting, and `schema_version = 3` across `README.md`, `docs/tools.md`, `docs/config.md`, and `skills/llama-mcp-setup/SKILL.md` (`D64`).
+
 ## [1.3.2] - 2026-12-02
 
 - **Added:** Backfilled `modalities_in` and `modalities_out` in `generate_models_ini()` and `llama-mcp-install --migrate-config` (`migrate_models_ini()`), plus missing-modality `WARN` diagnostics in `--doctor`.

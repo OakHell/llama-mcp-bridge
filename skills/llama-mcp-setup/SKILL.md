@@ -90,14 +90,15 @@ Always run black-box CLI diagnostics before inspecting source code or logs:
    - *`Preset '<name>' is not configured in models.ini`*: Run `llama-mcp-models add <name>`.
    - *VRAM OOM or cold-swap timeout*: Set `residency = stingy` (or explicit `models_max` / `sleep_idle_seconds` overrides) or `fallback_on_oom = true` in `bridge.ini`, or re-run `llama-mcp-models add` with `--tune-mode conservative`.
 
-## Enterprise Extra (`--enterprise`)
-- Opt-in `[enterprise]` mode (`E3` audit log, `E7` `/livez` + `/readyz` + `sd_notify` watchdog, `E11` multi-tenant isolation). Verified in automated tests only; unvalidated in production.
-
 ### Audio, TTS & Ephemeral Rendering (`v1.3.0`)
 - Use `audio_path` / `audio_paths` on `ask_preset` or `ask_batch` when a preset declares `modalities_in = text,audio` and `mmproj`.
 - Use `output_path` (workspace-bounded) to save text or TTS audio (`modalities_out = audio` via `/v1/audio/speech` -> `/tts`).
 - Use `render_paths` on `ask_preset` to render `.pdf` or `.svg` files ephemerally to PNGs for `vision` / `vision-deep` via optional cross-OS system tools (`pdftoppm`/`mutool`/`gs`/`gswin64c`/`magick` for PDF; `rsvg-convert`/`inkscape`/`resvg`/`magick` for SVG). Pass `.mmd`/`.mermaid` files via `file_paths` as plain text.
 
-### Targeted Slices & Keyword Search (`v1.4.0`)
+### Targeted Slices, Hybrid Search & `/tokenize` Budgeting (`v1.4.0`)
 - Pass `file_slices` (`["path/to/file.py:42", "path/to/file.py:10-55"]`) to `ask_preset` or `ask_batch` to prepend line-numbered `<file_slice>` blocks.
 - Pass `search_query` to `ask_preset` to search via `[search]` `search_backend` (`rg` -> `findstr`/`grep` -> `python`, `schema_version = 3` in `bridge.ini`) with structural `adaptive_window` expansion.
+- Pass `use_embeddings = True` on `ask_preset` to fuse `/v1/embeddings` cosine ranks with BM25 via RRF, packed by the 3-tier `/tokenize` budgeter (Tier 1 `file_slices`, Tier 2 `search_query`, Tier 3 hybrid-ranked `file_paths`).
+
+## Enterprise Extra (`--enterprise`)
+- Opt-in `[enterprise]` mode (`E3` audit log, `E7` `/livez` + `/readyz` + `sd_notify` watchdog, `E11` multi-tenant isolation). Verified in automated tests only; unvalidated in production.
