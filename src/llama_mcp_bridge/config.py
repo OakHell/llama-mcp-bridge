@@ -96,16 +96,13 @@ class BridgeConfig:
     ignore: list[str] = field(default_factory=list)
     gitignore_paths: list[str] = field(default_factory=list)
     sandbox_root: str = ""
+    max_file_bytes: int = 1_048_576
 
 
 def _resolve_effective_sandbox_root(cfg: BridgeConfig) -> Path:
-    """Resolve the effective sandbox_root from cfg.sandbox_root, cfg.workspace, cfg.models_ini.parent, or cwd."""
+    """Resolve explicit sandbox_root if set, otherwise fall back to Path.cwd().resolve()."""
     if cfg.sandbox_root:
         return Path(cfg.sandbox_root).expanduser().resolve()
-    if cfg.workspace:
-        return Path(cfg.workspace).expanduser().resolve()
-    if cfg.models_ini:
-        return Path(cfg.models_ini).expanduser().resolve().parent
     return Path.cwd().resolve()
 
 
@@ -238,6 +235,10 @@ def load_config(explicit_dir: Path | str | None = None) -> BridgeConfig:
     if cp_ren.has_section("search"):
         config.search_backend = cp_ren.get("search", "search_backend", fallback=detected_search).strip() or detected_search
         config.embeddings_preset = cp_ren.get("search", "embeddings_preset", fallback="").strip()
+        try:
+            config.max_file_bytes = cp_ren.getint("search", "max_file_bytes", fallback=1_048_576)
+        except ValueError:
+            config.max_file_bytes = 1_048_576
     else:
         config.search_backend = detected_search
 

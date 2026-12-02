@@ -158,6 +158,32 @@ def _matches_any_pattern(rel_path: str, patterns: set[str]) -> bool:
     return False
 
 
+_MAX_SCAN_FILES = 2000
+_MAX_SCAN_FILE_BYTES = 1_048_576
+_BINARY_SKIP_EXTENSIONS = frozenset(
+    {
+        ".gguf", ".bin", ".safetensors", ".pt", ".pth", ".onnx", ".ggml",
+        ".so", ".dll", ".dylib", ".o", ".a", ".exe", ".zip", ".tar",
+        ".gz", ".xz", ".7z", ".pdf", ".png", ".jpg", ".jpeg", ".webp",
+        ".mp3", ".wav", ".flac",
+    }
+)
+
+
+def _is_binary_or_oversized(fpath: Path, max_file_bytes: int) -> bool:
+    if fpath.suffix.lower() in _BINARY_SKIP_EXTENSIONS:
+        return True
+    try:
+        if max_file_bytes > 0 and fpath.stat().st_size > max_file_bytes:
+            return True
+        with fpath.open("rb") as fh:
+            if b"\x00" in fh.read(4096):
+                return True
+    except OSError:
+        return True
+    return False
+
+
 def _walk_dir_pruned(
     root_dir: Path,
     effective_ignores: set[str],
@@ -166,6 +192,7 @@ def _walk_dir_pruned(
     global_specs: list[pathspec.GitIgnoreSpec],
     seen: set[Path],
     candidates: list[tuple[Path, str, bool]],
+    max_file_bytes: int = _MAX_SCAN_FILE_BYTES,
 ) -> None:
     """Walks root_dir without following symlinks, pruning DEFAULT_IGNORES and nested .gitignore rules."""
     base_specs = _discover_ancestor_gitignores(root_dir) if use_gitignore else []
@@ -205,8 +232,10 @@ def _walk_dir_pruned(
         dirnames[:] = kept_dirs
 
         for fname in sorted(filenames):
+            if len(candidates) >= _MAX_SCAN_FILES:
+                return
             fpath = cur_dir / fname
-            if not fpath.is_file():
+            if not fpath.is_file() or _is_binary_or_oversized(fpath, max_file_bytes):
                 continue
             resolved = fpath.resolve()
             if resolved not in seen:
@@ -244,6 +273,7 @@ def _expand_target_files(
     include: list[str] | None = None,
     use_gitignore: bool = True,
     gitignore_paths: list[str] | None = None,
+    max_file_bytes: int = _MAX_SCAN_FILE_BYTES,
 ) -> tuple[list[Path], str | None]:
     """Expands files, directories, and globs with include > (gitignore + ignore + defaults) precedence."""
     effective_ignores = set(DEFAULT_IGNORES)
@@ -297,7 +327,7 @@ def _expand_target_files(
                         candidates.append((mp, rel, git_ignored))
                 elif mp.is_dir():
                     _walk_dir_pruned(
-                        mp, effective_ignores, include_set, use_gitignore, global_specs, seen, candidates
+                        mp, effective_ignores, include_set, use_gitignore, global_specs, seen, candidates, max_file_bytes=max_file_bytes
                     )
         else:
             p = Path(expanded_str)
@@ -319,7 +349,7 @@ def _expand_target_files(
                     candidates.append((p, rel, git_ignored))
             elif p.is_dir():
                 _walk_dir_pruned(
-                    p, effective_ignores, include_set, use_gitignore, global_specs, seen, candidates
+                    p, effective_ignores, include_set, use_gitignore, global_specs, seen, candidates, max_file_bytes=max_file_bytes
                 )
             else:
                 return [], f"Error: Attached path is neither a regular file nor directory: {raw}"

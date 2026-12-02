@@ -68,20 +68,57 @@ def _load_gitignore_lines(gitignore_file: Path) -> pathspec.GitIgnoreSpec | None
     return None
 
 
+_PROJECT_MARKERS = frozenset(
+    {".git", "pyproject.toml", "package.json", "Cargo.toml", "go.mod", "CMakeLists.txt", ".hg", ".svn"}
+)
+
+
+def find_confirmed_project_root(start_path: Path) -> Path | None:
+    """Walk upward from start_path for a project marker, stopping at Path.home(), root, or PermissionError."""
+    try:
+        home_norm = os.path.normcase(str(Path.home().resolve()))
+        cur = (start_path if start_path.is_dir() else start_path.parent).resolve()
+    except OSError:
+        return None
+    while True:
+        try:
+            if any((cur / marker).exists() for marker in _PROJECT_MARKERS):
+                return cur
+        except OSError:
+            return None
+        if os.path.normcase(str(cur)) == home_norm or cur.parent == cur:
+            break
+        cur = cur.parent
+    return None
+
+
 def collect_policy_gitignores(
     start_path: Path,
-    sandbox_root: Path,
+    sandbox_root: Path | None = None,
 ) -> list[tuple[Path, pathspec.GitIgnoreSpec]]:
-    """Walk upward from start_path stopping at .git or sandbox_root, returning top-down specs."""
-    sb = sandbox_root.expanduser().resolve()
-    cur = (start_path if start_path.is_dir() else start_path.parent).resolve()
+    """Collect .gitignore specs top-down from sandbox_root (or confirmed project root when sandbox_root is None)."""
+    if sandbox_root is None:
+        proj_root = find_confirmed_project_root(start_path)
+        if proj_root is None:
+            return []
+        sb = proj_root
+    else:
+        sb = sandbox_root.expanduser().resolve()
+
+    try:
+        cur = (start_path if start_path.is_dir() else start_path.parent).resolve()
+    except OSError:
+        return []
     if not _is_within_root(cur, sb):
         return []
 
     ancestors: list[Path] = []
     while True:
         ancestors.append(cur)
-        if _is_within_root(cur, sb) and (cur / ".git").exists():
+        try:
+            if _is_within_root(cur, sb) and (cur / ".git").exists():
+                break
+        except OSError:
             break
         if os.path.normcase(str(cur)) == os.path.normcase(str(sb)) or cur.parent == cur:
             break

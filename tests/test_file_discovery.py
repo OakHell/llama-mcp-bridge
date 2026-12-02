@@ -73,7 +73,8 @@ def test_binary_file_skipping(tmp_path: Path):
     prompt, err = _build_prompt_with_files("Check", [str(tmp_path)])
     assert err is None
     assert "code.py" in prompt
-    assert "skipped_binary" in prompt
+    assert "data.bin" not in prompt
+    assert "print('hello')" in prompt
 
 
 def test_ask_coder_long_context_budget_footer(tmp_path: Path):

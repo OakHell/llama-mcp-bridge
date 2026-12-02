@@ -910,7 +910,24 @@ def ask_preset(
     prompt: Annotated[str | list[str], Field(description="User prompt string or list of prompts for slot-bounded parallel execution.")],
     system_prompt: Annotated[str | None, Field(description="Optional system prompt override (defaults to models.ini or built-in persona).")] = None,
     show_thinking: Annotated[bool | None, Field(description="Optional override to preserve <think> reasoning in output (forced False when json_schema is set).")] = None,
-    file_paths: Annotated[list[str] | None, Field(description="Optional text/code/doc files, directories, globs, or inline 'path:line' / 'path:start-end' slices.")] = None,
+    file_paths: Annotated[
+        list[str] | None,
+        Field(
+            description=(
+                "Optional text/code/doc files, directories, globs, or inline 'path:line' / 'path:start-end' slices. "
+                "Paths MUST be absolute unless sandbox_root is set."
+            )
+        ),
+    ] = None,
+    sandbox_root: Annotated[
+        str | None,
+        Field(
+            description=(
+                "Optional absolute workspace root directory for resolving relative paths and enforcing S11 containment. "
+                "Required whenever relative file_paths, gitignore_paths, or media paths are passed."
+            )
+        ),
+    ] = None,
     search_query: Annotated[str | None, Field(description="Optional keyword query to locate matching code/doc slices via adaptive_window expansion.")] = None,
     use_embeddings: Annotated[bool, Field(description="Optional flag to fuse /v1/embeddings semantic ranks with BM25 via RRF.")] = False,
     image_paths: Annotated[list[str] | None, Field(description="Optional list of image paths for vision presets.")] = None,
@@ -926,8 +943,19 @@ def ask_preset(
     stream: Annotated[bool, Field(description="Accumulate SSE stream chunks if true.")] = False,
     timeout_s: Annotated[float | None, Field(description="Per-call HTTP timeout override in seconds.")] = None,
     parallel: Annotated[int | None, Field(description="Optional concurrency override for multi-prompt execution (capped by preset slot count).")] = None,
-    inspect_mode: Annotated[bool, Field(description="Enable bounded read-only workspace inspection loop so the preset can request additional slices, directory listings, or searches within sandbox_root.")] = False,
-    max_inspect_steps: Annotated[int, Field(description="Maximum inspection turns when inspect_mode=True (1-6).")] = 4,
+    inspect_mode: Annotated[
+        bool,
+        Field(
+            description=(
+                "Enable bounded read-only workspace inspection loop so the preset can iteratively request "
+                "read_slice, list_dir, and search_code actions within sandbox_root."
+            )
+        ),
+    ] = False,
+    max_inspect_steps: Annotated[
+        int,
+        Field(description="Maximum inspection turns when inspect_mode=True (clamped to 1-6, default 4)."),
+    ] = 4,
     overflow_strategy: Annotated[
         Literal["truncate", "chunk", "error"],
         Field(description="Context overflow handling: truncate (default), chunk, or error."),
@@ -936,9 +964,9 @@ def ask_preset(
 ) -> str:
     """Run one or more prompts (with optional workspace files, images, JSON schema, or SSE streaming) against any configured [preset].
 
-    When to use: Any single-prompt or multi-prompt inference task—file-grounded analysis (file_paths + overflow_strategy), vision queries (image_paths), structured JSON (json_schema), or parallel prompt batches (prompt=[...]).
-    When NOT to use: Preloading/unloading without inference (use warmup_model / unload_model), or pure file search without LLM synthesis (use search_files).
-    Behavior: Ranks file_paths by BM25 relevance against prompt, budgets context via POST /tokenize, starts llama-server automatically when offline if configured, and returns an Error:-prefixed string (or JSON results when prompt is a list) on failure.
+    When to use: Any single-prompt or multi-prompt inference task—file-grounded analysis (file_paths + overflow_strategy), vision queries (image_paths), structured JSON (json_schema), parallel batches (prompt=[...]), or bounded multi-step exploration (inspect_mode=True).
+    When NOT to use: Preloading/unloading without inference (use warmup_model / unload_model), or pure file/symbol search without LLM synthesis (use search_files).
+    Behavior: Ranks file_paths by BM25/RRF relevance, budgets context via POST /tokenize, starts llama-server when offline if configured, and enforces S11 sandbox_root containment (relative paths require sandbox_root or absolute paths).
     """
     from llama_mcp_bridge.presets import resolve_preset_metadata
 
@@ -956,41 +984,66 @@ def ask_preset(
     effective_show_thinking = False if json_schema is not None else bool(meta["show_thinking"])
     server_url = f"http://{cfg.host}:{cfg.port}"
     is_audio_out = "audio" in [str(m).strip().lower() for m in meta.get("modalities_out", [])]
-    from llama_mcp_bridge.config import _resolve_effective_sandbox_root
 
     def _fmt_err(msg: str) -> str:
         return json.dumps({"error": msg}) if isinstance(prompt, list) else msg
 
-    sandbox_root = _resolve_effective_sandbox_root(cfg)
+    eff_sandbox_str = (sandbox_root or "").strip() or getattr(cfg, "sandbox_root", "")
+    eff_sandbox_root = Path(eff_sandbox_str).expanduser().resolve() if eff_sandbox_str else Path.cwd().resolve()
 
-    if getattr(cfg, "sandbox_root", ""):
-        from llama_mcp_bridge.sandbox import (
-            SandboxViolationError,
-            parse_file_path_spec,
-            resolve_sandbox_path,
-        )
+    from llama_mcp_bridge.sandbox import (
+        SandboxViolationError,
+        parse_file_path_spec,
+        resolve_sandbox_path,
+    )
 
-        for raw_p in (
-            *(parse_file_path_spec(p)[0] for p in (file_paths or ())),
-            *(image_paths or ()),
-            *(render_paths or ()),
-            *(audio_paths or ()),
-            *(gitignore_paths or ()),
-        ):
+    all_input_paths = (
+        *(parse_file_path_spec(p)[0] for p in (file_paths or ())),
+        *(image_paths or ()),
+        *(render_paths or ()),
+        *(audio_paths or ()),
+        *(gitignore_paths or ()),
+    )
+    if eff_sandbox_str:
+        for raw_p in all_input_paths:
             if any(ch in raw_p for ch in ("*", "?", "[")):
                 continue
             try:
-                resolve_sandbox_path(raw_p, sandbox_root)
+                resolved_p = resolve_sandbox_path(raw_p, eff_sandbox_root)
             except SandboxViolationError as exc:
                 return _fmt_err(f"Error: {exc}")
+            if resolved_p.is_file() and not os.access(resolved_p, os.R_OK):
+                return _fmt_err(f"Error: Permission denied reading path: {raw_p}")
+    else:
+        for raw_p in (parse_file_path_spec(p)[0] for p in (file_paths or ())):
+            if any(ch in raw_p for ch in ("*", "?", "[")):
+                continue
+            p_obj = Path(raw_p).expanduser()
+            if not p_obj.is_absolute():
+                p_obj = eff_sandbox_root / p_obj
+            if not p_obj.exists():
+                return _fmt_err(f"Error: Path not found: {raw_p}")
+            if p_obj.is_file() and not os.access(p_obj, os.R_OK):
+                return _fmt_err(f"Error: Permission denied reading path: {raw_p}")
+
+    sandbox_root_path = eff_sandbox_root
 
     safe_out_path: Path | None = None
     if output_path is not None or is_audio_out:
         from llama_mcp_bridge.discovery import resolve_safe_output_path
 
+        out_root = (
+            sandbox_root_path
+            if eff_sandbox_str
+            else (
+                Path(cfg.workspace).expanduser().resolve()
+                if cfg.workspace
+                else (Path(cfg.models_dir).parent if cfg.models_dir else Path.cwd().resolve())
+            )
+        )
         raw_out = output_path if output_path is not None else f".llama-mcp/outputs/{preset}-{int(time.time())}.wav"
         try:
-            safe_out_path = resolve_safe_output_path(raw_out, sandbox_root)
+            safe_out_path = resolve_safe_output_path(raw_out, out_root)
         except ValueError as exc:
             return _fmt_err(f"Error: {exc}")
 
@@ -1058,7 +1111,7 @@ def ask_preset(
                 system_prompt=effective_system_prompt,
                 max_tokens=max_tokens,
                 preset_ctx_size=preset_ctx_size,
-                sandbox_root=sandbox_root if getattr(cfg, "sandbox_root", "") else None,
+                sandbox_root=sandbox_root_path if eff_sandbox_str else None,
                 include=include,
                 gitignore_paths=gitignore_paths,
                 use_gitignore=use_gitignore,
@@ -1087,11 +1140,12 @@ def ask_preset(
             seeded_prompt,
             query_fn=lambda sp: _inspect_query(sp, use_schema=False),
             final_query_fn=(lambda sp: _inspect_query(sp, use_schema=True)) if json_schema is not None else None,
-            sandbox_root=sandbox_root,
+            sandbox_root=sandbox_root_path,
             models_ini=cfg.models_ini,
             server_url=server_url,
             api_key=cfg.api_key,
             max_steps=max_inspect_steps,
+            max_file_bytes=cfg.max_file_bytes,
             use_embeddings=use_embeddings,
             include=include,
             ignore=ignore,
@@ -1135,7 +1189,7 @@ def ask_preset(
                 system_prompt=effective_system_prompt,
                 max_tokens=max_tokens,
                 preset_ctx_size=preset_ctx_size,
-                sandbox_root=sandbox_root if getattr(cfg, "sandbox_root", "") else None,
+                sandbox_root=sandbox_root_path if eff_sandbox_str else None,
                 include=include,
                 gitignore_paths=gitignore_paths,
                 use_gitignore=use_gitignore,
@@ -1164,11 +1218,12 @@ def ask_preset(
             seeded_prompt,
             query_fn=lambda sp: _inspect_query(sp, use_schema=False),
             final_query_fn=(lambda sp: _inspect_query(sp, use_schema=True)) if json_schema is not None else None,
-            sandbox_root=sandbox_root,
+            sandbox_root=sandbox_root_path,
             models_ini=cfg.models_ini,
             server_url=server_url,
             api_key=cfg.api_key,
             max_steps=max_inspect_steps,
+            max_file_bytes=cfg.max_file_bytes,
             use_embeddings=use_embeddings,
             include=include,
             ignore=ignore,
@@ -1222,7 +1277,7 @@ def ask_preset(
                 system_prompt=effective_system_prompt,
                 max_tokens=max_tokens,
                 preset_ctx_size=preset_ctx_size,
-                sandbox_root=sandbox_root if getattr(cfg, "sandbox_root", "") else None,
+                sandbox_root=sandbox_root_path if eff_sandbox_str else None,
                 include=include,
                 gitignore_paths=gitignore_paths,
                 use_gitignore=use_gitignore,
@@ -1251,7 +1306,7 @@ def ask_preset(
                     system_prompt=effective_system_prompt,
                     max_tokens=max_tokens,
                     preset_ctx_size=preset_ctx_size,
-                    sandbox_root=sandbox_root if getattr(cfg, "sandbox_root", "") else None,
+                    sandbox_root=sandbox_root_path if eff_sandbox_str else None,
                     include=include,
                     gitignore_paths=gitignore_paths,
                     use_gitignore=use_gitignore,
@@ -1319,7 +1374,7 @@ def ask_preset(
             system_prompt=effective_system_prompt,
             max_tokens=max_tokens,
             preset_ctx_size=preset_ctx_size,
-            sandbox_root=sandbox_root if getattr(cfg, "sandbox_root", "") else None,
+            sandbox_root=sandbox_root_path if eff_sandbox_str else None,
             include=include,
             gitignore_paths=gitignore_paths,
             use_gitignore=use_gitignore,
@@ -1562,9 +1617,16 @@ async def ask_batch(
                 return json.dumps({"error": audio_err})
 
     is_audio_out = "audio" in [str(m).strip().lower() for m in meta.get("modalities_out", [])]
-    from llama_mcp_bridge.config import _resolve_effective_sandbox_root
 
-    workspace_root = _resolve_effective_sandbox_root(config)
+    workspace_root = (
+        Path(config.sandbox_root).expanduser().resolve()
+        if config.sandbox_root
+        else (
+            Path(config.workspace).expanduser().resolve()
+            if config.workspace
+            else (Path(config.models_dir).parent if config.models_dir else Path.cwd().resolve())
+        )
+    )
     safe_out_paths: list[Path | None] = [None] * len(prompts)
     if output_paths is not None:
         if len(output_paths) != len(prompts):
@@ -1658,8 +1720,25 @@ async def ask_batch(
 
 @mcp.tool(annotations=_READONLY_ANNOTATIONS)
 def search_files(
-    query: Annotated[str, Field(description="Search query string.")],
-    file_paths: Annotated[list[str], Field(description="Target files, directories, globs, or inline 'path:line' / 'path:start-end' slices.")],
+    query: Annotated[str, Field(description="Search query string (keywords, identifiers, or natural-language question).")],
+    file_paths: Annotated[
+        list[str],
+        Field(
+            description=(
+                "Target files, directories, globs, or inline 'path:line' / 'path:start-end' slices. "
+                "Paths MUST be absolute unless sandbox_root is set."
+            )
+        ),
+    ],
+    sandbox_root: Annotated[
+        str | None,
+        Field(
+            description=(
+                "Optional absolute workspace root directory for resolving relative paths and enforcing S11 containment. "
+                "Required whenever relative file_paths or gitignore_paths are passed."
+            )
+        ),
+    ] = None,
     top_k: Annotated[int, Field(description="Maximum number of ranked chunks to return.")] = 8,
     use_embeddings: Annotated[bool, Field(description="Fuse /v1/embeddings semantic ranks with BM25 via RRF when an embedding preset is configured.")] = True,
     embeddings_preset: Annotated[str | None, Field(description="Optional embedding preset override (defaults to models.ini cascade).")] = None,
@@ -1670,18 +1749,24 @@ def search_files(
     max_chars: Annotated[int, Field(description="Maximum total snippet characters across returned results.")] = 12000,
     ctx: Context | None = None,
 ) -> str:
-    """Search sandboxed workspace files using hybrid BM25 + /v1/embeddings RRF ranking without invoking a generative LLM."""
+    """Search sandboxed workspace files using hybrid BM25 + /v1/embeddings RRF ranking without invoking a generative LLM.
+
+    When to use: Fast, zero-LLM-generation code/doc retrieval returning exact path:start-end slices, RRF scores, and snippets.
+    When NOT to use: When you need LLM synthesis, reasoning, or multi-step exploration (use ask_preset with inspect_mode=True).
+    Behavior: Paths in file_paths and gitignore_paths must be absolute unless sandbox_root is set; enforces S11 containment and layered .gitignore rules.
+    """
     from llama_mcp_bridge.config import _resolve_effective_sandbox_root
     from llama_mcp_bridge.discovery import run_semantic_search
 
     cfg = load_config()
-    sandbox_root = _resolve_effective_sandbox_root(cfg)
+    eff_sb_str = (sandbox_root or "").strip() or getattr(cfg, "sandbox_root", "")
+    sb_path = Path(eff_sb_str).expanduser().resolve() if eff_sb_str else _resolve_effective_sandbox_root(cfg)
     server_url = f"http://{cfg.host}:{cfg.port}"
     try:
         payload = run_semantic_search(
             query=query,
             file_paths=file_paths,
-            sandbox_root=sandbox_root,
+            sandbox_root=sb_path,
             models_ini=cfg.models_ini,
             server_url=server_url,
             api_key=cfg.api_key,

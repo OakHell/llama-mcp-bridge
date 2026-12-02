@@ -58,6 +58,7 @@ def run_bounded_inspection(
     api_key: str = "",
     max_steps: int = 4,
     max_inspection_chars: int = 24000,
+    max_file_bytes: int = 1_048_576,
     use_embeddings: bool = False,
     include: Sequence[str] | None = None,
     ignore: Sequence[str] | None = None,
@@ -114,9 +115,18 @@ def run_bounded_inspection(
                     obs_text = f"Observation (read_slice {raw_path}): Error — path is ignored by policy."
                 elif not resolved.is_file():
                     obs_text = f"Observation (read_slice {raw_path}): Error — file not found."
+                elif resolved.suffix.lower() in {
+                    ".gguf", ".bin", ".safetensors", ".pt", ".pth", ".onnx", ".ggml",
+                    ".so", ".dll", ".dylib", ".o", ".a", ".exe", ".zip", ".tar",
+                    ".gz", ".xz", ".7z", ".pdf", ".png", ".jpg", ".jpeg", ".webp",
+                    ".mp3", ".wav", ".flac",
+                }:
+                    obs_text = f"Observation (read_slice {raw_path}): Error: Binary/model file skipped ({resolved.suffix})."
+                elif max_file_bytes > 0 and resolved.stat().st_size > max_file_bytes:
+                    obs_text = f"Observation (read_slice {raw_path}): Error — file exceeds {max_file_bytes} byte limit."
                 else:
                     with resolved.open("rb") as fh:
-                        head = fh.read(8192)
+                        head = fh.read(4096)
                     if b"\x00" in head:
                         obs_text = f"Observation (read_slice {raw_path}): Error: Binary file skipped (contains NUL bytes)."
                     else:

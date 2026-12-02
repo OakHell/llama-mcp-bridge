@@ -117,5 +117,4 @@ def test_resolve_effective_sandbox_root_hierarchy(tmp_path: Path) -> None:
     ini.write_text("", encoding="utf-8")
 
     assert _resolve_effective_sandbox_root(BridgeConfig(sandbox_root=str(sb), workspace=str(ws))) == sb.resolve()
-    assert _resolve_effective_sandbox_root(BridgeConfig(workspace=str(ws), models_ini=str(ini))) == ws.resolve()
-    assert _resolve_effective_sandbox_root(BridgeConfig(models_ini=str(ini))) == ini.parent.resolve()
+    assert _resolve_effective_sandbox_root(BridgeConfig(workspace=str(ws), models_ini=str(ini))) == Path.cwd().resolve()
