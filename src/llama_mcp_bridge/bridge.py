@@ -907,7 +907,7 @@ def _check_not_embedding_only(models_ini: str, preset: str) -> str | None:
 @mcp.tool(annotations=_INFERENCE_ANNOTATIONS)
 def ask_preset(
     preset: Annotated[str, Field(description="Target [preset] section name from models.ini.")],
-    prompt: Annotated[str, Field(description="User prompt to send to the preset.")],
+    prompt: Annotated[str | list[str], Field(description="User prompt string or list of prompts for slot-bounded parallel execution.")],
     system_prompt: Annotated[str | None, Field(description="Optional system prompt override (defaults to models.ini or built-in persona).")] = None,
     show_thinking: Annotated[bool | None, Field(description="Optional override to preserve <think> reasoning in output (forced False when json_schema is set).")] = None,
     file_paths: Annotated[list[str] | None, Field(description="Optional text/code/doc files, directories, globs, or inline 'path:line' / 'path:start-end' slices.")] = None,
@@ -925,26 +925,28 @@ def ask_preset(
     json_schema: Annotated[dict[str, Any] | None, Field(description="Optional JSON Schema dict for structured output.")] = None,
     stream: Annotated[bool, Field(description="Accumulate SSE stream chunks if true.")] = False,
     timeout_s: Annotated[float | None, Field(description="Per-call HTTP timeout override in seconds.")] = None,
+    parallel: Annotated[int | None, Field(description="Optional concurrency override for multi-prompt execution (capped by preset slot count).")] = None,
     overflow_strategy: Annotated[
         Literal["truncate", "chunk", "error"],
         Field(description="Context overflow handling: truncate (default), chunk, or error."),
     ] = "truncate",
     ctx: Context | None = None,
 ) -> str:
-    """Run a single prompt (with optional workspace files, images, JSON schema, or SSE streaming) against any configured [preset].
+    """Run one or more prompts (with optional workspace files, images, JSON schema, or SSE streaming) against any configured [preset].
 
-    When to use: Any single-prompt inference task—file-grounded analysis (file_paths + overflow_strategy), vision queries (image_paths), structured JSON (json_schema), or custom [preset] calls.
-    When NOT to use: Running 2+ independent prompts against the same preset in parallel (use ask_batch), or preloading/unloading without inference (use warmup_model / unload_model).
-    Behavior: Ranks file_paths by BM25 relevance against prompt, budgets context via POST /tokenize, starts llama-server automatically when offline if configured, and returns an Error:-prefixed string (or falls back to digest on OOM if enabled) on failure. Input files are read-only, while output_path writes workspace-bounded artifacts.
+    When to use: Any single-prompt or multi-prompt inference task—file-grounded analysis (file_paths + overflow_strategy), vision queries (image_paths), structured JSON (json_schema), or parallel prompt batches (prompt=[...]).
+    When NOT to use: Preloading/unloading without inference (use warmup_model / unload_model), or pure file search without LLM synthesis (use search_files).
+    Behavior: Ranks file_paths by BM25 relevance against prompt, budgets context via POST /tokenize, starts llama-server automatically when offline if configured, and returns an Error:-prefixed string (or JSON results when prompt is a list) on failure.
     """
     from llama_mcp_bridge.presets import resolve_preset_metadata
 
     cfg = load_config()
     if not _is_preset_allowed(preset, cfg):
-        return f"Error: Access denied for preset '{preset}' (not in allowed_presets)."
+        access_err = f"Error: Access denied for preset '{preset}' (not in allowed_presets)."
+        return json.dumps({"error": access_err}) if isinstance(prompt, list) else access_err
     emb_err = _check_not_embedding_only(cfg.models_ini, preset)
     if emb_err:
-        return emb_err
+        return json.dumps({"error": emb_err}) if isinstance(prompt, list) else emb_err
     meta = resolve_preset_metadata(
         cfg.models_ini, preset, system_prompt=system_prompt, show_thinking=show_thinking
     )
@@ -953,6 +955,9 @@ def ask_preset(
     server_url = f"http://{cfg.host}:{cfg.port}"
     is_audio_out = "audio" in [str(m).strip().lower() for m in meta.get("modalities_out", [])]
     from llama_mcp_bridge.config import _resolve_effective_sandbox_root
+
+    def _fmt_err(msg: str) -> str:
+        return json.dumps({"error": msg}) if isinstance(prompt, list) else msg
 
     sandbox_root = _resolve_effective_sandbox_root(cfg)
 
@@ -975,7 +980,7 @@ def ask_preset(
             try:
                 resolve_sandbox_path(raw_p, sandbox_root)
             except SandboxViolationError as exc:
-                return f"Error: {exc}"
+                return _fmt_err(f"Error: {exc}")
 
     safe_out_path: Path | None = None
     if output_path is not None or is_audio_out:
@@ -985,24 +990,26 @@ def ask_preset(
         try:
             safe_out_path = resolve_safe_output_path(raw_out, sandbox_root)
         except ValueError as exc:
-            return f"Error: {exc}"
+            return _fmt_err(f"Error: {exc}")
 
     if is_audio_out and safe_out_path is not None:
+        if isinstance(prompt, list):
+            return json.dumps({"error": "TTS audio output is only supported for a single string prompt."})
         return _query_llama_tts(preset, prompt, safe_out_path, timeout_s=timeout_s)
 
     image_uris: list[str] | None = None
     if image_paths:
         vis_err = _validate_vision_preset_preflight(cfg.models_ini, preset, meta)
         if vis_err:
-            return vis_err
+            return _fmt_err(vis_err)
         image_uris, img_err = _collect_image_uris(image_paths=image_paths)
         if img_err:
-            return img_err
+            return _fmt_err(img_err)
 
     if render_paths:
         vis_err = _validate_vision_preset_preflight(cfg.models_ini, preset, meta)
         if vis_err:
-            return vis_err
+            return _fmt_err(vis_err)
         from llama_mcp_bridge.discovery import render_ephemeral_images
 
         try:
@@ -1010,19 +1017,132 @@ def ask_preset(
                 rendered_uris = [_encode_image_data_uri(str(png)) for png in rendered_pngs]
                 image_uris = [*(image_uris or []), *rendered_uris]
         except (ValueError, RuntimeError, OSError) as exc:
-            return f"Error: {exc}"
+            return _fmt_err(f"Error: {exc}")
 
     audio_parts: list[dict[str, Any]] | None = None
     if audio_paths:
         audio_err = _validate_audio_preset_preflight(cfg.models_ini, preset, meta)
         if audio_err:
-            return audio_err
+            return _fmt_err(audio_err)
         from llama_mcp_bridge.discovery import encode_audio_parts
 
         try:
             audio_parts = encode_audio_parts(audio_paths=audio_paths)
         except ValueError as exc:
-            return f"Error: {exc}"
+            return _fmt_err(f"Error: {exc}")
+
+    if isinstance(prompt, list):
+        if not prompt or any(not isinstance(p, str) or not p.strip() for p in prompt):
+            return json.dumps({"error": "prompt list must be non-empty and contain only non-empty strings."})
+
+        slot_parallel = 1
+        if cfg.models_ini and Path(cfg.models_ini).is_file():
+            cp = configparser.ConfigParser(interpolation=None)
+            try:
+                cp.read(cfg.models_ini, encoding="utf-8")
+                raw_p = cp.get(preset, "parallel", fallback="") or cp.get("*", "parallel", fallback="1")
+                slot_parallel = max(1, int(raw_p))
+            except (configparser.Error, ValueError):
+                slot_parallel = 1
+        eff_parallel = max(1, min(parallel, slot_parallel) if parallel is not None else slot_parallel)
+
+        shared_prefix = ""
+        if (file_paths or search_query) and (search_query or not use_embeddings):
+            preset_ctx_size = _resolve_preset_ctx_size(cfg.models_ini, preset)
+            token_budget = max(512, min(cfg.max_total_chars // 4, preset_ctx_size - max_tokens - 256))
+            shared_prefix, tier_err = _assemble_tiered_context(
+                prompt="",
+                file_slices=None,
+                search_query=search_query,
+                file_paths=file_paths,
+                search_backend=cfg.search_backend,
+                ignore=ignore,
+                max_total_chars=cfg.max_total_chars,
+                token_budget=token_budget,
+                server_url=server_url,
+                api_key=cfg.api_key,
+                use_embeddings=use_embeddings,
+                embeddings_model=meta.get("embeddings_preset") or cfg.embeddings_preset,
+                system_prompt=effective_system_prompt,
+                max_tokens=max_tokens,
+                preset_ctx_size=preset_ctx_size,
+                sandbox_root=sandbox_root if getattr(cfg, "sandbox_root", "") else None,
+                include=include,
+                gitignore_paths=gitignore_paths,
+                use_gitignore=use_gitignore,
+            )
+            if tier_err:
+                return json.dumps({"error": tier_err})
+
+        def _run_one(item: tuple[int, str]) -> dict[str, Any]:
+            idx, item_prompt = item
+            if (file_paths or search_query) and use_embeddings and not search_query:
+                preset_ctx_size = _resolve_preset_ctx_size(cfg.models_ini, preset)
+                token_budget = max(512, min(cfg.max_total_chars // 4, preset_ctx_size - max_tokens - 256))
+                full_p, t_err = _assemble_tiered_context(
+                    prompt=item_prompt,
+                    file_slices=None,
+                    search_query=None,
+                    file_paths=file_paths,
+                    search_backend=cfg.search_backend,
+                    ignore=ignore,
+                    max_total_chars=cfg.max_total_chars,
+                    token_budget=token_budget,
+                    server_url=server_url,
+                    api_key=cfg.api_key,
+                    use_embeddings=True,
+                    embeddings_model=meta.get("embeddings_preset") or cfg.embeddings_preset,
+                    system_prompt=effective_system_prompt,
+                    max_tokens=max_tokens,
+                    preset_ctx_size=preset_ctx_size,
+                    sandbox_root=sandbox_root if getattr(cfg, "sandbox_root", "") else None,
+                    include=include,
+                    gitignore_paths=gitignore_paths,
+                    use_gitignore=use_gitignore,
+                )
+                if t_err:
+                    return {"index": idx, "prompt": item_prompt, "ok": False, "output": t_err}
+            else:
+                full_p = f"{shared_prefix.rstrip()}\n\n{item_prompt}" if shared_prefix.strip() else item_prompt
+
+            raw_out = query_llama(
+                model=preset,
+                system_prompt=effective_system_prompt,
+                prompt=full_p,
+                max_tokens=max_tokens,
+                timeout=int(cfg.request_timeout_s),
+                image_data_uris=image_uris,
+                json_schema=json_schema,
+                stream=stream,
+                fallback_preset=meta.get("fallback_preset"),
+                timeout_s=timeout_s,
+                ctx=ctx,
+                show_thinking=effective_show_thinking,
+                audio_parts=audio_parts,
+            )
+            cleaned_out = clean_mcp_output(
+                raw_out,
+                include_audit_notice=(json_schema is None and getattr(cfg, "include_audit_notice", True)),
+                show_thinking=effective_show_thinking,
+            )
+            return {
+                "index": idx,
+                "prompt": item_prompt,
+                "ok": not cleaned_out.startswith("Error:"),
+                "output": cleaned_out,
+            }
+
+        from concurrent.futures import ThreadPoolExecutor
+
+        with ThreadPoolExecutor(max_workers=eff_parallel) as pool:
+            results = list(pool.map(_run_one, enumerate(prompt)))
+        payload_json = json.dumps({"preset": preset, "parallel": eff_parallel, "results": results}, indent=2)
+        if safe_out_path is not None:
+            safe_out_path.parent.mkdir(parents=True, exist_ok=True)
+            encoded_bytes = payload_json.encode("utf-8")
+            safe_out_path.write_bytes(encoded_bytes)
+            return f"Saved output ({len(encoded_bytes)} bytes) to {safe_out_path}"
+        return payload_json
 
     if (search_query or file_paths) and overflow_strategy != "chunk":
         preset_ctx_size = _resolve_preset_ctx_size(cfg.models_ini, preset)
@@ -1217,21 +1337,12 @@ async def ask_batch(
     When NOT to use: Single prompts or queries requiring file_paths or images (use ask_preset).
     Behavior: Preserves the exact input order of prompts (results[i] maps to prompts[i]) and returns individual item failures inline as Error: entries without aborting sibling prompts. Optional audio_paths and output_paths align positionally 1-to-1 by index with prompts (failing validation on length mismatch), and output_paths writes workspace-bounded files to disk.
     """
+    _LOGGER.warning("ask_batch is deprecated and will be removed in v1.6.0; pass prompt=[...] to ask_preset instead.")
     from llama_mcp_bridge.presets import resolve_preset_metadata
 
     config = load_config()
-    meta = resolve_preset_metadata(
-        config.models_ini, preset, system_prompt=system_prompt, show_thinking=show_thinking
-    )
-    effective_system_prompt = str(meta["system_prompt"])
-    effective_show_thinking = False if json_schema.strip() else bool(meta["show_thinking"])
-    if not _is_preset_allowed(preset, config):
-        return json.dumps({"error": f"Access denied for preset '{preset}' (not in allowed_presets)."})
-    emb_err = _check_not_embedding_only(config.models_ini, preset)
-    if emb_err:
-        return json.dumps({"error": emb_err})
     if not prompts:
-        return json.dumps({"preset": preset, "parallel": 1, "results": []})
+        return json.dumps({"deprecated": True, "preset": preset, "parallel": 1, "results": []})
 
     parsed_schema: dict[str, Any] | None = None
     if json_schema and json_schema.strip():
@@ -1240,7 +1351,41 @@ async def ask_batch(
             if isinstance(loaded, dict):
                 parsed_schema = loaded
         except json.JSONDecodeError as exc:
-            return json.dumps({"error": f"Invalid json_schema: {exc}"})
+            return json.dumps({"deprecated": True, "error": f"Invalid json_schema: {exc}"})
+
+    if audio_paths is None and output_paths is None and file_slices is None:
+        raw_json = ask_preset(
+            preset=preset,
+            prompt=prompts,
+            system_prompt=system_prompt,
+            show_thinking=show_thinking,
+            json_schema=parsed_schema,
+            timeout_s=timeout_s,
+            ctx=ctx,
+        )
+        try:
+            parsed = json.loads(raw_json)
+            if isinstance(parsed, dict):
+                parsed["deprecated"] = True
+                if isinstance(parsed.get("results"), list):
+                    for item in parsed["results"]:
+                        if isinstance(item, dict):
+                            item.pop("prompt", None)
+                return json.dumps(parsed, indent=2)
+        except json.JSONDecodeError:
+            pass
+        return raw_json
+
+    meta = resolve_preset_metadata(
+        config.models_ini, preset, system_prompt=system_prompt, show_thinking=show_thinking
+    )
+    effective_system_prompt = str(meta["system_prompt"])
+    effective_show_thinking = False if json_schema.strip() else bool(meta["show_thinking"])
+    if not _is_preset_allowed(preset, config):
+        return json.dumps({"deprecated": True, "error": f"Access denied for preset '{preset}' (not in allowed_presets)."})
+    emb_err = _check_not_embedding_only(config.models_ini, preset)
+    if emb_err:
+        return json.dumps({"deprecated": True, "error": emb_err})
 
     parallel = 1
     if config.models_ini and Path(config.models_ini).is_file():
