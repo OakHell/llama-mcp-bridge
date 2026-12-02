@@ -2,6 +2,9 @@
 
 For upcoming milestones, see [ROADMAP.md](ROADMAP.md). For the full issue and feature checklist, see [TRACKER.md](TRACKER.md).
 
+### `v1.5.2` — `sandbox_root` `Path.cwd()` Fallback & XML `<tool_call>` Inspection Hardening (Shipped)
+Prevented `load_config()` from defaulting `config.sandbox_root` to `config.workspace`, aligned `ask_batch()` with the `Path.cwd()` fallback, and hardened `inspector.py` to parse `<tool_call><function=...>...</function></tool_call>` XML blocks without leaking raw XML tags.
+
 ### `v1.5.1` — Explicit `sandbox_root`, Two-Phase `.gitignore` & Pre-Decode Guards (Shipped)
 Decoupled per-call `sandbox_root` from `bridge.ini` `workspace`, restored `Path.cwd()` relative resolution when `sandbox_root` is unset, added two-phase project-anchored `.gitignore` discovery, added configurable `[search] max_file_bytes` with pre-decode binary/size skipping, and expanded Glama/MCP tool schemas and docs.
 

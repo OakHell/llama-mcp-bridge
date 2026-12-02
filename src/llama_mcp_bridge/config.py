@@ -244,9 +244,7 @@ def load_config(explicit_dir: Path | str | None = None) -> BridgeConfig:
 
     workspace = resolve_path(config.workspace, config_home) if config.workspace else config_home
     config.workspace = str(workspace)
-    config.sandbox_root = str(
-        resolve_path(config.sandbox_root, workspace) if config.sandbox_root else workspace
-    )
+    config.sandbox_root = str(resolve_path(config.sandbox_root, workspace)) if config.sandbox_root else ""
     config.models_dir = str(
         resolve_path(config.models_dir, workspace) if config.models_dir else workspace / "models"
     )

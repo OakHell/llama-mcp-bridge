@@ -25,11 +25,49 @@ _INSPECT_SYSTEM_ADDENDUM = (
 )
 
 _JSON_FENCE_RE = re.compile(r"```(?:json)?\s*(\{.*?\})\s*```", re.DOTALL)
+_XML_TOOL_CALL_RE = re.compile(
+    r"<tool_call>\s*<function=([a-zA-Z0-9_]+)>(.*?)</function>\s*</tool_call>",
+    re.DOTALL,
+)
+_XML_PARAM_RE = re.compile(
+    r"<parameter=([a-zA-Z0-9_]+)>(.*?)</parameter>",
+    re.DOTALL,
+)
+_ALLOWED_ACTIONS = {"final", "read_slice", "list_dir", "search_code"}
+
+
+def _parse_xml_tool_call(text: str) -> tuple[dict[str, Any] | None, str | None]:
+    """Parse an XML <tool_call><function=...>...</function></tool_call> block."""
+    xml_m = _XML_TOOL_CALL_RE.search(text)
+    if not xml_m:
+        return None, "Malformed <tool_call> XML block; emit a single JSON action object or plain final text."
+    func_name = xml_m.group(1).strip()
+    if func_name not in _ALLOWED_ACTIONS:
+        return None, f"Unknown action {func_name!r}; allowed: read_slice, list_dir, search_code, final."
+    obj: dict[str, Any] = {"action": func_name}
+    for pm in _XML_PARAM_RE.finditer(xml_m.group(2)):
+        key = pm.group(1).strip()
+        val = pm.group(2).strip()
+        if key in {"start_line", "end_line", "top_k"} and val.isdigit():
+            obj[key] = int(val)
+        elif key == "paths" and val.startswith("["):
+            try:
+                parsed = json.loads(val)
+                obj[key] = parsed if isinstance(parsed, list) else [val]
+            except json.JSONDecodeError:
+                obj[key] = [val]
+        elif key == "path" and func_name == "search_code" and "paths" not in obj:
+            obj["paths"] = [val]
+        else:
+            obj[key] = val
+    return obj, None
 
 
 def _parse_action(raw: str) -> tuple[dict[str, Any] | None, str | None]:
-    """Parse a JSON action object; returns (action_obj, error_msg) or (None, None) for prose."""
+    """Parse a JSON or XML tool_call action; returns (action_obj, error_msg) or (None, None) for prose."""
     text = raw.strip()
+    if "<tool_call>" in text:
+        return _parse_xml_tool_call(text)
     m = _JSON_FENCE_RE.search(text)
     candidate = m.group(1) if m else text
     if not candidate.startswith("{"):
@@ -42,7 +80,7 @@ def _parse_action(raw: str) -> tuple[dict[str, Any] | None, str | None]:
         return None, None
     if not isinstance(obj, dict) or "action" not in obj:
         return None, None
-    if obj.get("action") not in {"final", "read_slice", "list_dir", "search_code"}:
+    if obj.get("action") not in _ALLOWED_ACTIONS:
         return None, f"Unknown action {obj.get('action')!r}; allowed: read_slice, list_dir, search_code, final."
     return obj, None
 

@@ -1,5 +1,11 @@
 # Changelog
 
+## [1.5.2] - 2026-12-03
+
+- **Fixed:** Prevented `load_config()` in `config.py` from defaulting `config.sandbox_root` to `config.workspace` (`LLAMA_MCP_HOME`), allowing `ask_preset()` and `search_files()` to fall back to `Path.cwd()` when `sandbox_root` is omitted.
+- **Fixed:** Aligned `ask_batch()` in `bridge.py` with the `Path.cwd()` fallback when `config.sandbox_root` is unset.
+- **Fixed:** Hardened `inspector.py` (`_parse_action` and `run_bounded_inspection`) to parse `<tool_call><function=...>...</function></tool_call>` XML blocks and return a corrective observation for malformed `<tool_call>` blocks so raw XML never leaks as final output.
+
 ## [1.5.1] - 2026-12-03
 
 - **Fixed:** Decoupled per-call `sandbox_root` from `bridge.ini` `workspace`; when `sandbox_root` is unset, relative read paths resolve against `Path.cwd()` and return explicit `Error:` messages for missing or unreadable paths.

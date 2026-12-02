@@ -1621,11 +1621,7 @@ async def ask_batch(
     workspace_root = (
         Path(config.sandbox_root).expanduser().resolve()
         if config.sandbox_root
-        else (
-            Path(config.workspace).expanduser().resolve()
-            if config.workspace
-            else (Path(config.models_dir).parent if config.models_dir else Path.cwd().resolve())
-        )
+        else Path.cwd().resolve()
     )
     safe_out_paths: list[Path | None] = [None] * len(prompts)
     if output_paths is not None:

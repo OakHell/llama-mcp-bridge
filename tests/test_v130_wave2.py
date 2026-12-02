@@ -65,6 +65,7 @@ def test_ask_preset_text_output_path_and_upfront_rejection(
 ) -> None:
     ws = tmp_path / "ws"
     (ws / "models").mkdir(parents=True)
+    monkeypatch.chdir(ws)
     ini_path = ws / "models.ini"
     _write_ini(ini_path, modalities_out="text")
 
@@ -107,6 +108,7 @@ def test_ask_preset_tts_routes_speech_and_falls_back_to_tts(
 ) -> None:
     ws = tmp_path / "ws"
     (ws / "models").mkdir(parents=True)
+    monkeypatch.chdir(ws)
     ini_path = ws / "models.ini"
     _write_ini(ini_path, modalities_out="text,audio")
 
@@ -138,6 +140,7 @@ def test_ask_batch_per_item_output_paths(
 ) -> None:
     ws = tmp_path / "ws"
     (ws / "models").mkdir(parents=True)
+    monkeypatch.chdir(ws)
     ini_path = ws / "models.ini"
     _write_ini(ini_path, modalities_out="text")
 

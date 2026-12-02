@@ -51,6 +51,9 @@
 ## Released: v1.2.0
 - [x] **Two-tier canonical model storage & lifecycle (`presets.py`, `model_download.py`, `models_cli.py`, `installer.py`):** Added `models/canonical/<model-stem-slug>/` + `models/<preset>/` symlinks, `llama-mcp-models import` / `add --canonical`, two-table `list --no-prompt`, two-pass `prune_unreferenced_models()`, external path preservation in `_rewrite_models_ini_dir()`, and `llama-server.pid` cross-process `--stop`.
 
+## Released: `v1.5.2`
+- [x] **Hotfix (`config.py`, `bridge.py`, `inspector.py`, `tests/test_v152_hotfix.py`):** Prevented `load_config()` from defaulting `config.sandbox_root` to `config.workspace`, aligned `ask_batch()` with `Path.cwd()` fallback, and hardened `inspector.py` to parse `<tool_call>` XML blocks and return corrective observations for malformed blocks.
+
 ## Released: `v1.5.1`
 - [x] **Hotfix (`sandbox.py`, `discovery.py`, `inspector.py`, `config.py`, `bridge.py`):** Decoupled per-call `sandbox_root` from `bridge.ini` `workspace`, restored `Path.cwd()` relative resolution when `sandbox_root` is unset, added two-phase project-anchored `.gitignore` discovery, added configurable `[search] max_file_bytes` with pre-decode binary/size skipping, and expanded Glama/MCP schemas and docs.
 
