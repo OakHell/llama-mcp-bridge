@@ -738,15 +738,17 @@ def _assemble_tiered_context(
     system_prompt: str = "",
     max_tokens: int = 4096,
     preset_ctx_size: int = 0,
+    sandbox_root: Path | None = None,
+    include: list[str] | None = None,
+    gitignore_paths: list[str] | None = None,
+    use_gitignore: bool = True,
 ) -> tuple[str, str | None]:
     """Pack Tier 1 (file_slices), Tier 2 (search_query), and Tier 3 (hybrid-ranked file_paths) within token_budget."""
     from llama_mcp_bridge.discovery import (
-        _expand_target_files,
+        _search_ranked_chunks,
         build_file_slices_context,
         extract_implicit_search_query,
-        rank_sections_hybrid,
         search_keyword_slices,
-        split_structural_sections,
     )
     from llama_mcp_bridge.sandbox import parse_file_path_spec
 
@@ -806,12 +808,11 @@ def _assemble_tiered_context(
     if not eff_search_query and use_embeddings:
         eff_search_query = extract_implicit_search_query(prompt)
 
-    # Tier 2: search_query (or implicit semantic query)
-    if eff_search_query and used_ctx_tokens < eff_budget:
-        roots = [Path(p).expanduser() for p in unsliced_paths] if unsliced_paths else [Path(".")]
+    # Tier 2: search_keyword_slices only when eff_search_query is set and unsliced_paths is empty
+    if eff_search_query and not unsliced_paths and used_ctx_tokens < eff_budget:
         t2_ctx, _ = search_keyword_slices(
             eff_search_query,
-            roots,
+            [Path(".")],
             backend=search_backend,
             max_total_chars=max_total_chars,
             ignore_patterns=ignore,
@@ -823,38 +824,40 @@ def _assemble_tiered_context(
                 used_ctx_tokens += t2_toks
                 _record_ranges_from_ctx(t2_ctx)
 
-    # Tier 3: hybrid BM25 + optional /v1/embeddings RRF sections from unsliced file_paths
+    # Tier 3: single shared _search_ranked_chunks pass over unsliced_paths
     if unsliced_paths and used_ctx_tokens < eff_budget:
-        sections = []
-        expanded, _ = _expand_target_files(unsliced_paths, ignore=ignore)
-        for p in expanded:
-            if p.is_file():
-                try:
-                    txt = p.read_text(encoding="utf-8", errors="replace")
-                except OSError:
-                    continue
-                sections.extend(split_structural_sections(str(p), txt))
-        ranked = rank_sections_hybrid(
-            eff_search_query or prompt,
-            sections,
-            embeddings_enabled=use_embeddings,
-            server_url=server_url,
-            embeddings_model=embeddings_model,
-            api_key=api_key,
-        )
-        for sec in ranked:
-            if _overlaps_seen(Path(sec.rel_path), sec.start_line, sec.end_line):
+        eff_sb = sandbox_root if sandbox_root is not None else Path("/")
+        try:
+            hits, _, _ = _search_ranked_chunks(
+                eff_search_query or prompt,
+                unsliced_paths,
+                sandbox_root=eff_sb,
+                server_url=server_url,
+                api_key=api_key,
+                use_embeddings=use_embeddings,
+                embeddings_preset=embeddings_model,
+                include=include,
+                ignore=ignore,
+                gitignore_paths=gitignore_paths,
+                use_gitignore=use_gitignore,
+                exclude_ranges=seen_ranges,
+            )
+        except ValueError as exc:
+            return "", f"Error: {exc}"
+        for hit in hits:
+            if _overlaps_seen(hit.path, hit.start_line, hit.end_line):
                 continue
             numbered = "\n".join(
                 f"{ln:4d} | {line}"
-                for ln, line in enumerate(sec.text.splitlines(), start=sec.start_line)
+                for ln, line in enumerate(hit.text.splitlines(), start=hit.start_line)
             ).replace("</file_slice>", "&lt;/file_slice&gt;")
-            block = f'<file_slice path="{sec.rel_path}" lines="{sec.start_line}-{sec.end_line}">\n{numbered}\n</file_slice>'
+            block = f'<file_slice path="{hit.rel_path}" lines="{hit.start_line}-{hit.end_line}">\n{numbered}\n</file_slice>'
             b_toks = _count_tokens_or_chars(block, server_url, api_key, _probe_state=probe_state)
-            if used_ctx_tokens + b_toks > eff_budget:
-                break
-            t3_parts.append(block)
-            used_ctx_tokens += b_toks
+            if used_ctx_tokens + b_toks <= eff_budget:
+                t3_parts.append(block)
+                used_ctx_tokens += b_toks
+                res_p = hit.path.resolve() if hit.path.exists() else hit.path
+                seen_ranges.setdefault(res_p, []).append((hit.start_line, hit.end_line))
 
     def _join(p1: list[str], p2: list[str], p3: list[str]) -> str:
         all_p = [*p1, *p2, *p3]
@@ -1032,6 +1035,10 @@ def ask_preset(
             system_prompt=effective_system_prompt,
             max_tokens=max_tokens,
             preset_ctx_size=preset_ctx_size,
+            sandbox_root=sandbox_root if getattr(cfg, "sandbox_root", "") else None,
+            include=include,
+            gitignore_paths=gitignore_paths,
+            use_gitignore=use_gitignore,
         )
         if tier_err:
             return tier_err
@@ -1338,6 +1345,49 @@ async def ask_batch(
     return json.dumps({"preset": preset, "parallel": parallel, "results": list(results)}, indent=2)
 
 
+@mcp.tool(annotations=_READONLY_ANNOTATIONS)
+def search_files(
+    query: Annotated[str, Field(description="Search query string.")],
+    file_paths: Annotated[list[str], Field(description="Target files, directories, globs, or inline 'path:line' / 'path:start-end' slices.")],
+    top_k: Annotated[int, Field(description="Maximum number of ranked chunks to return.")] = 8,
+    use_embeddings: Annotated[bool, Field(description="Fuse /v1/embeddings semantic ranks with BM25 via RRF when an embedding preset is configured.")] = True,
+    embeddings_preset: Annotated[str | None, Field(description="Optional embedding preset override (defaults to models.ini cascade).")] = None,
+    include: Annotated[list[str] | None, Field(description="Glob patterns overriding .gitignore and ignore.")] = None,
+    ignore: Annotated[list[str] | None, Field(description="Additional glob patterns to ignore.")] = None,
+    gitignore_paths: Annotated[list[str] | None, Field(description="Extra .gitignore file paths.")] = None,
+    use_gitignore: Annotated[bool, Field(description="Respect .gitignore rules when expanding directories.")] = True,
+    max_chars: Annotated[int, Field(description="Maximum total snippet characters across returned results.")] = 12000,
+    ctx: Context | None = None,
+) -> str:
+    """Search sandboxed workspace files using hybrid BM25 + /v1/embeddings RRF ranking without invoking a generative LLM."""
+    from llama_mcp_bridge.discovery import run_semantic_search
+
+    cfg = load_config()
+    workspace_root = Path(getattr(cfg, "workspace_dir", "") or (Path(cfg.models_dir).parent if cfg.models_dir else Path.cwd()))
+    sandbox_root = Path(getattr(cfg, "sandbox_root", "") or workspace_root)
+    server_url = f"http://{cfg.host}:{cfg.port}"
+    try:
+        payload = run_semantic_search(
+            query=query,
+            file_paths=file_paths,
+            sandbox_root=sandbox_root,
+            models_ini=cfg.models_ini,
+            server_url=server_url,
+            api_key=cfg.api_key,
+            top_k=top_k,
+            use_embeddings=use_embeddings,
+            embeddings_preset=embeddings_preset,
+            include=include,
+            ignore=ignore,
+            gitignore_paths=gitignore_paths,
+            use_gitignore=use_gitignore,
+            max_chars=max_chars,
+        )
+    except ValueError as exc:
+        return json.dumps({"ok": False, "error": str(exc)})
+    return json.dumps({"ok": True, **payload}, indent=2)
+
+
 def _register_configured_tools(target_mcp: FastMCP | None = None) -> list[str]:
     """Register only configured built-in and custom [preset] MCP tools from models.ini."""
     with _TOOL_REG_LOCK:
@@ -1356,7 +1406,14 @@ def _register_configured_tools_unlocked(target_mcp: FastMCP | None = None) -> li
         for k in list(components.keys())
         if k.startswith("tool:")
         and not k.startswith(
-            ("tool:get_bridge_status", "tool:ask_preset", "tool:ask_batch", "tool:warmup_model", "tool:unload_model")
+            (
+                "tool:get_bridge_status",
+                "tool:ask_preset",
+                "tool:ask_batch",
+                "tool:search_files",
+                "tool:warmup_model",
+                "tool:unload_model",
+            )
         )
     ]:
         components.pop(key, None)

@@ -1294,3 +1294,229 @@ def rank_sections_hybrid(
         return fuse_rrf_rankings(bm25_ranked, sem_ranked, k=rrf_k)
     except (OSError, ValueError, KeyError, IndexError, urllib.error.URLError):
         return bm25_ranked
+
+
+@dataclass(frozen=True)
+class SearchHit:
+    """Structured ranked search hit returned by _search_ranked_chunks."""
+
+    path: Path
+    rel_path: str
+    start_line: int
+    end_line: int
+    score: float
+    text: str
+    tokens: int
+
+
+def _search_ranked_chunks(
+    query: str,
+    file_paths: Sequence[str],
+    *,
+    sandbox_root: Path,
+    models_ini: Path | str | None = None,
+    server_url: str = "",
+    api_key: str = "",
+    use_embeddings: bool = True,
+    embeddings_preset: str | None = None,
+    include: Sequence[str] | None = None,
+    ignore: Sequence[str] | None = None,
+    gitignore_paths: Sequence[str] | None = None,
+    use_gitignore: bool = True,
+    exclude_ranges: dict[Path, list[tuple[int, int]]] | None = None,
+) -> tuple[list[SearchHit], str | None, int]:
+    """Shared sandboxed discovery, chunking, exclude_ranges filtering, and hybrid BM25 + RRF ranking."""
+    clean_query = query.strip()
+    if not clean_query:
+        raise ValueError("query must not be empty.")
+    if not file_paths:
+        raise ValueError("file_paths must not be empty.")
+
+    from llama_mcp_bridge.presets import resolve_preset_metadata
+    from llama_mcp_bridge.sandbox import (
+        build_ignore_matcher,
+        parse_file_path_spec,
+        resolve_sandbox_path,
+    )
+
+    sb = sandbox_root.expanduser().resolve()
+    matcher = build_ignore_matcher(
+        sandbox_root=sb,
+        use_gitignore=use_gitignore,
+        gitignore_paths=gitignore_paths,
+        ignore=ignore,
+        include=include,
+    )
+
+    file_ranges: dict[Path, list[tuple[int, int]] | None] = {}
+
+    def _add_target(fpath: Path, ranges: list[tuple[int, int]] | None) -> None:
+        res = resolve_sandbox_path(fpath, sb)
+        if not res.is_file() or matcher(res, False):
+            return
+        if ranges is None:
+            file_ranges[res] = None
+        elif res not in file_ranges:
+            file_ranges[res] = list(ranges)
+        elif file_ranges[res] is not None:
+            existing = file_ranges[res]
+            assert existing is not None
+            existing.extend(ranges)
+
+    for raw_spec in file_paths:
+        path_part, ranges = parse_file_path_spec(raw_spec)
+        if any(ch in path_part for ch in ("*", "?", "[")):
+            expanded, err = _expand_target_files(
+                [path_part],
+                ignore=list(ignore or ()),
+                include=list(include or ()),
+                use_gitignore=use_gitignore,
+                gitignore_paths=list(gitignore_paths or ()),
+            )
+            if err:
+                raise ValueError(err)
+            for ep in expanded:
+                _add_target(ep, None)
+            continue
+
+        resolved = resolve_sandbox_path(path_part, sb)
+        if resolved.is_dir():
+            expanded, err = _expand_target_files(
+                [str(resolved)],
+                ignore=list(ignore or ()),
+                include=list(include or ()),
+                use_gitignore=use_gitignore,
+                gitignore_paths=list(gitignore_paths or ()),
+            )
+            if err:
+                raise ValueError(err)
+            for ep in expanded:
+                _add_target(ep, None)
+        elif resolved.is_file():
+            _add_target(resolved, ranges)
+
+    def _is_excluded(fpath: Path, s: int, e: int) -> bool:
+        if not exclude_ranges:
+            return False
+        res = fpath.resolve() if fpath.exists() else fpath
+        return any(not (e < rs or s > re_) for rs, re_ in exclude_ranges.get(res, []))
+
+    sections: list[SectionChunk] = []
+    for fpath, ranges in file_ranges.items():
+        try:
+            text = fpath.read_text(encoding="utf-8", errors="replace")
+        except OSError:
+            continue
+        if ranges is not None:
+            lines = text.splitlines()
+            for s, e in merge_line_ranges(ranges):
+                cs = max(1, s)
+                ce = min(len(lines), e)
+                if cs <= ce and not _is_excluded(fpath, cs, ce):
+                    sections.append(
+                        SectionChunk(
+                            rel_path=str(fpath),
+                            start_line=cs,
+                            end_line=ce,
+                            text="\n".join(lines[cs - 1 : ce]),
+                        )
+                    )
+        else:
+            for sec in split_structural_sections(str(fpath), text):
+                if not _is_excluded(fpath, sec.start_line, sec.end_line):
+                    sections.append(sec)
+
+    resolved_emb: str | None = None
+    if use_embeddings:
+        if embeddings_preset and embeddings_preset.strip():
+            resolved_emb = embeddings_preset.strip()
+        else:
+            meta = resolve_preset_metadata(models_ini, "*")
+            resolved_emb = meta.get("embeddings_preset")
+
+    ranked = rank_sections_hybrid(
+        clean_query,
+        sections,
+        embeddings_enabled=bool(use_embeddings and resolved_emb),
+        server_url=server_url,
+        embeddings_model=resolved_emb or "",
+        api_key=api_key,
+    )
+
+    hits = [
+        SearchHit(
+            path=Path(chunk.rel_path),
+            rel_path=chunk.rel_path,
+            start_line=chunk.start_line,
+            end_line=chunk.end_line,
+            score=round(1.0 / (60 + idx), 6),
+            text=chunk.text,
+            tokens=max(1, len(chunk.text) // 4),
+        )
+        for idx, chunk in enumerate(ranked, start=1)
+    ]
+    return hits, (resolved_emb if (use_embeddings and resolved_emb) else None), len(sections)
+
+
+def run_semantic_search(
+    query: str,
+    file_paths: Sequence[str],
+    *,
+    sandbox_root: Path,
+    models_ini: Path | str | None = None,
+    server_url: str = "",
+    api_key: str = "",
+    top_k: int = 8,
+    use_embeddings: bool = True,
+    embeddings_preset: str | None = None,
+    include: Sequence[str] | None = None,
+    ignore: Sequence[str] | None = None,
+    gitignore_paths: Sequence[str] | None = None,
+    use_gitignore: bool = True,
+    max_chars: int = 12000,
+) -> dict[str, object]:
+    """Run standalone sandboxed hybrid BM25 + /v1/embeddings search over file_paths."""
+    hits, resolved_emb, total_sections = _search_ranked_chunks(
+        query,
+        file_paths,
+        sandbox_root=sandbox_root,
+        models_ini=models_ini,
+        server_url=server_url,
+        api_key=api_key,
+        use_embeddings=use_embeddings,
+        embeddings_preset=embeddings_preset,
+        include=include,
+        ignore=ignore,
+        gitignore_paths=gitignore_paths,
+        use_gitignore=use_gitignore,
+    )
+
+    results: list[dict[str, object]] = []
+    total_chars = 0
+    for idx, hit in enumerate(hits[: max(1, top_k)], start=1):
+        snippet = hit.text
+        if total_chars + len(snippet) > max_chars:
+            remaining = max(0, max_chars - total_chars)
+            if remaining == 0:
+                break
+            snippet = snippet[:remaining]
+        total_chars += len(snippet)
+        results.append(
+            {
+                "rank": idx,
+                "location": f"{hit.rel_path}:{hit.start_line}-{hit.end_line}",
+                "path": hit.rel_path,
+                "start_line": hit.start_line,
+                "end_line": hit.end_line,
+                "score": hit.score,
+                "snippet": snippet,
+            }
+        )
+
+    return {
+        "query": query.strip(),
+        "embeddings_preset": resolved_emb,
+        "mode": "hybrid" if resolved_emb else "bm25",
+        "total_sections": total_sections,
+        "results": results,
+    }

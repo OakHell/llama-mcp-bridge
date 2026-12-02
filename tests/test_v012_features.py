@@ -107,6 +107,7 @@ def test_f2_hot_reload_models_ini_emits_list_changed(tmp_path: Path, monkeypatch
         "get_bridge_status",
         "ask_preset",
         "ask_batch",
+        "search_files",
         "warmup_model",
         "unload_model",
     }
