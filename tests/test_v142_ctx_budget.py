@@ -34,6 +34,7 @@ def test_ask_preset_coder_ctx_size_enforced_with_large_file(
             workspace=str(tmp_path),
             models_ini=str(ini_path),
             search_backend="python",
+            auto_spawn=False,
         ),
     )
     monkeypatch.setattr("llama_mcp_bridge.bridge.LlamaSupervisor.ensure_running", lambda self: None)
@@ -145,6 +146,7 @@ def test_ask_preset_payload_uses_only_file_slice_tags_and_respects_size(
             workspace=str(tmp_path),
             models_ini=str(ini_path),
             search_backend="python",
+            auto_spawn=False,
         ),
     )
 
@@ -155,6 +157,10 @@ def test_ask_preset_payload_uses_only_file_slice_tags_and_respects_size(
         return "ok"
 
     monkeypatch.setattr("llama_mcp_bridge.bridge.query_llama", _fake_query_llama)
+    monkeypatch.setattr(
+        "llama_mcp_bridge.bridge._count_tokens_or_chars",
+        lambda text, *a, **kw: max(1, len(text) // 4) if text else 0,
+    )
 
     out = ask_preset(
         preset="coder",

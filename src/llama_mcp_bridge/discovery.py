@@ -1187,7 +1187,7 @@ def rank_sections_hybrid(
 ) -> list[SectionChunk]:
     """Rank sections with BM25, optionally fusing /v1/embeddings cosine ranks via RRF."""
     bm25_ranked = rank_sections_bm25(query, sections)
-    if not embeddings_enabled or not server_url or not bm25_ranked:
+    if not embeddings_enabled or not server_url or not embeddings_model or not bm25_ranked:
         return bm25_ranked
 
     candidates = bm25_ranked[:top_k_candidates]
@@ -1217,7 +1217,7 @@ def rank_sections_hybrid(
             headers=headers,
             method="POST",
         )
-        with urllib.request.urlopen(req, timeout=10) as resp:
+        with urllib.request.urlopen(req, timeout=2.0) as resp:
             body = json.loads(resp.read().decode("utf-8"))
         data = body.get("data", [])
         if len(data) != len(inputs):

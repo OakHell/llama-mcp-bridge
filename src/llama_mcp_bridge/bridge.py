@@ -974,18 +974,25 @@ def _resolve_preset_ctx_size(models_ini: str, preset: str, default: int = 8192) 
         return default
 
 
-def _count_tokens_or_chars(text: str, server_url: str, api_key: str = "") -> int:
+def _count_tokens_or_chars(
+    text: str,
+    server_url: str,
+    api_key: str = "",
+    *,
+    _probe_state: list[bool] | None = None,
+) -> int:
     """Measure token count via POST /tokenize with a fast char//4 fallback."""
     if not text:
         return 0
-    if server_url:
+    should_probe = bool(server_url) and (_probe_state is None or _probe_state[0])
+    if should_probe:
         headers = {"Authorization": f"Bearer {api_key}"} if api_key else {}
         try:
             resp = requests.post(
                 f"{server_url.rstrip('/')}/tokenize",
                 json={"content": text},
                 headers=headers,
-                timeout=3,
+                timeout=(1.0, 2.0),
             )
             if resp.status_code == 200:
                 toks = resp.json().get("tokens")
@@ -993,6 +1000,8 @@ def _count_tokens_or_chars(text: str, server_url: str, api_key: str = "") -> int
                     return len(toks)
         except (requests.RequestException, ValueError):
             pass
+        if _probe_state is not None:
+            _probe_state[0] = False
     return max(1, len(text) // 4)
 
 
@@ -1022,8 +1031,9 @@ def _assemble_tiered_context(
         split_structural_sections,
     )
 
-    sys_toks = _count_tokens_or_chars(system_prompt, server_url, api_key) if system_prompt else 0
-    prompt_toks = _count_tokens_or_chars(prompt, server_url, api_key)
+    probe_state = [bool(server_url)]
+    sys_toks = _count_tokens_or_chars(system_prompt, server_url, api_key, _probe_state=probe_state) if system_prompt else 0
+    prompt_toks = _count_tokens_or_chars(prompt, server_url, api_key, _probe_state=probe_state)
     if preset_ctx_size > 0:
         eff_budget = max(256, preset_ctx_size - max_tokens - sys_toks - prompt_toks - 256)
         eff_budget = min(eff_budget, max(256, max_total_chars // 4))
@@ -1053,7 +1063,7 @@ def _assemble_tiered_context(
         except ValueError as exc:
             return "", f"Error: {exc}"
         if t1_ctx:
-            t1_toks = _count_tokens_or_chars(t1_ctx, server_url, api_key)
+            t1_toks = _count_tokens_or_chars(t1_ctx, server_url, api_key, _probe_state=probe_state)
             if used_ctx_tokens + t1_toks <= eff_budget or not t1_parts:
                 t1_parts.append(t1_ctx)
                 used_ctx_tokens += t1_toks
@@ -1070,7 +1080,7 @@ def _assemble_tiered_context(
             ignore_patterns=ignore,
         )
         if t2_ctx:
-            t2_toks = _count_tokens_or_chars(t2_ctx, server_url, api_key)
+            t2_toks = _count_tokens_or_chars(t2_ctx, server_url, api_key, _probe_state=probe_state)
             if used_ctx_tokens + t2_toks <= eff_budget:
                 t2_parts.append(t2_ctx)
                 used_ctx_tokens += t2_toks
@@ -1103,7 +1113,7 @@ def _assemble_tiered_context(
                 for ln, line in enumerate(sec.text.splitlines(), start=sec.start_line)
             ).replace("</file_slice>", "&lt;/file_slice&gt;")
             block = f'<file_slice path="{sec.rel_path}" lines="{sec.start_line}-{sec.end_line}">\n{numbered}\n</file_slice>'
-            b_toks = _count_tokens_or_chars(block, server_url, api_key)
+            b_toks = _count_tokens_or_chars(block, server_url, api_key, _probe_state=probe_state)
             if used_ctx_tokens + b_toks > eff_budget:
                 break
             t3_parts.append(block)
@@ -1116,7 +1126,7 @@ def _assemble_tiered_context(
     assembled = _join(t1_parts, t2_parts, t3_parts)
     if preset_ctx_size > 0:
         ceiling = max(256, preset_ctx_size - max_tokens - 128)
-        while (sys_toks + _count_tokens_or_chars(assembled, server_url, api_key)) > ceiling:
+        while (sys_toks + _count_tokens_or_chars(assembled, server_url, api_key, _probe_state=probe_state)) > ceiling:
             if t3_parts:
                 t3_parts.pop()
             elif t2_parts:
