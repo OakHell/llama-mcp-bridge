@@ -39,9 +39,9 @@
 ## Target: `v1.4.0`
 - [x] **F35 — Targeted `file_slices` (`path:line` / `path:start-end`) range merging (`discovery.py`, `bridge.py`):** Parse line-range slices, merge overlapping ranges per file, and assemble compact line-numbered context blocks.
 - [x] **F36 — Keyword search & structural `adaptive_window` expansion (`discovery.py`):** Implement `rg` -> `grep -rnE` -> Python keyword search fallback with structural `adaptive_window` expansion around matched symbols/blocks.
-- [ ] **F37 — Zero-DB hybrid BM25 + optional `/v1/embeddings` RRF semantic section search & unified 3-tier `/tokenize` budgeter (`discovery.py`, `bridge.py`):** Combine lexical BM25 and optional `/v1/embeddings` Reciprocal Rank Fusion (RRF) for section ranking alongside a unified 3-tier `/tokenize` context budgeter.
-- [ ] **T39 — Regression tests for `file_slices`, `adaptive_window`, hybrid RRF search, and `/tokenize` budgeting (`tests/`):** Cover range merging, search fallbacks, RRF ranking, and token budget truncation.
-- [ ] **D64 — Document targeted `file_slices`, hybrid search, and `/tokenize` budgeting (`docs/tools.md`, `docs/config.md`):** Add usage examples and tuning guidance.
+- [x] **F37 — Zero-DB hybrid BM25 + optional `/v1/embeddings` RRF semantic section search & unified 3-tier `/tokenize` budgeter (`discovery.py`, `bridge.py`):** Combine lexical BM25 and optional `/v1/embeddings` Reciprocal Rank Fusion (RRF) for section ranking alongside a unified 3-tier `/tokenize` context budgeter.
+- [x] **T39 — Regression tests for `file_slices`, `adaptive_window`, hybrid RRF search, and `/tokenize` budgeting (`tests/`):** Cover range merging, search fallbacks, RRF ranking, and token budget truncation.
+- [x] **D64 — Document targeted `file_slices`, hybrid search, and `/tokenize` budgeting (`docs/tools.md`, `docs/config.md`):** Add usage examples and tuning guidance.
 
 ## Target: `v1.5.0`
 - [ ] **F38 — Opt-in bounded read-only inspection loop (`bridge.py`, `presets.py`):** Support per-preset `allow_tools = true`, `tools = readonly_fs`, `max_tool_turns = N` bounded read-only inspection loop and optional client-mediated `tool_calls`.

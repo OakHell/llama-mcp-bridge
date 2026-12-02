@@ -18,6 +18,7 @@ import urllib.request
 from collections import Counter
 from collections.abc import Iterator, Sequence
 from contextlib import contextmanager
+from dataclasses import dataclass
 from fnmatch import fnmatch
 from pathlib import Path
 from typing import Literal
@@ -26,6 +27,7 @@ import pathspec
 
 __all__ = [
     "DEFAULT_IGNORES",
+    "SectionChunk",
     "_build_prompt_with_files",
     "_discover_ancestor_gitignores",
     "_expand_target_files",
@@ -39,11 +41,15 @@ __all__ = [
     "detect_renderers",
     "detect_search_backend",
     "expand_adaptive_window",
+    "fuse_rrf_rankings",
     "merge_line_ranges",
     "parse_file_slice_spec",
+    "rank_sections_bm25",
+    "rank_sections_hybrid",
     "render_ephemeral_images",
     "resolve_safe_output_path",
     "search_keyword_slices",
+    "split_structural_sections",
 ]
 
 DEFAULT_IGNORES: frozenset[str] = frozenset({
@@ -1039,3 +1045,178 @@ def search_keyword_slices(
             blocks.append(block)
             total_chars += len(block) + 2
     return "\n\n".join(blocks), accessed
+
+
+@dataclass(frozen=True)
+class SectionChunk:
+    """A structural section of a source or documentation file."""
+
+    rel_path: str
+    start_line: int
+    end_line: int
+    text: str
+
+
+_STRUCTURAL_HEADER_RE = re.compile(r"^(?:(?:async\s+def|def|class)\s+|#{1,6}\s+)")
+
+
+def split_structural_sections(
+    rel_path: str,
+    text: str,
+    max_section_lines: int = 80,
+) -> list[SectionChunk]:
+    """Split text into structural SectionChunk blocks (top-level headers or max_section_lines windows)."""
+    lines = text.splitlines()
+    if not lines:
+        return []
+
+    boundaries: list[int] = [1]
+    for idx, line in enumerate(lines, start=1):
+        if idx == 1:
+            continue
+        if _STRUCTURAL_HEADER_RE.match(line) or (idx - boundaries[-1]) >= max_section_lines:
+            boundaries.append(idx)
+
+    chunks: list[SectionChunk] = []
+    for i, start in enumerate(boundaries):
+        end = (boundaries[i + 1] - 1) if (i + 1) < len(boundaries) else len(lines)
+        chunks.append(
+            SectionChunk(
+                rel_path=rel_path,
+                start_line=start,
+                end_line=end,
+                text="\n".join(lines[start - 1 : end]),
+            )
+        )
+    return chunks
+
+
+def _tokenise_identifiers(text: str) -> list[str]:
+    """Tokenise text into lowercase words, splitting snake_case and camelCase identifiers."""
+    raw_tokens = re.findall(r"[A-Za-z0-9_]+", text)
+    out: list[str] = []
+    for tok in raw_tokens:
+        for part in tok.split("_"):
+            if not part:
+                continue
+            camel_parts = re.sub(r"([a-z0-9])([A-Z])", r"\1 \2", part).split()
+            for cp in camel_parts:
+                low = cp.lower()
+                if low:
+                    out.append(low)
+    return out
+
+
+def rank_sections_bm25(
+    query: str,
+    sections: Sequence[SectionChunk],
+    *,
+    k1: float = 1.5,
+    b: float = 0.75,
+) -> list[SectionChunk]:
+    """Rank SectionChunk items using pure-Python Okapi BM25 with identifier-aware tokenisation."""
+    if not sections:
+        return []
+    q_tokens = _tokenise_identifiers(query)
+    if not q_tokens:
+        return list(sections)
+
+    doc_tokens = [_tokenise_identifiers(s.text) for s in sections]
+    n_docs = len(doc_tokens)
+    avgdl = sum(len(d) for d in doc_tokens) / max(1, n_docs)
+
+    df: Counter[str] = Counter()
+    for d in doc_tokens:
+        for term in set(d):
+            df[term] += 1
+
+    scored: list[tuple[float, int, SectionChunk]] = []
+    for idx, (sec, d) in enumerate(zip(sections, doc_tokens, strict=True)):
+        tf = Counter(d)
+        dl = len(d)
+        score = 0.0
+        for term in q_tokens:
+            if term not in tf:
+                continue
+            n_q = df[term]
+            idf = math.log((n_docs - n_q + 0.5) / (n_q + 0.5) + 1.0)
+            freq = tf[term]
+            denom = freq + k1 * (1.0 - b + b * (dl / max(1e-9, avgdl)))
+            score += idf * ((freq * (k1 + 1.0)) / max(1e-9, denom))
+        scored.append((score, -idx, sec))
+
+    scored.sort(reverse=True)
+    return [item[2] for item in scored]
+
+
+def fuse_rrf_rankings(
+    bm25_ranked: Sequence[SectionChunk],
+    semantic_ranked: Sequence[SectionChunk],
+    *,
+    k: int = 60,
+) -> list[SectionChunk]:
+    """Fuse two ranked SectionChunk lists via Reciprocal Rank Fusion: 1/(k+r_bm25) + 1/(k+r_sem)."""
+    scores: dict[SectionChunk, float] = {}
+    for rank, sec in enumerate(bm25_ranked, start=1):
+        scores[sec] = scores.get(sec, 0.0) + 1.0 / (k + rank)
+    for rank, sec in enumerate(semantic_ranked, start=1):
+        scores[sec] = scores.get(sec, 0.0) + 1.0 / (k + rank)
+    return sorted(scores.keys(), key=lambda s: scores[s], reverse=True)
+
+
+def _cosine_similarity(a: Sequence[float], b: Sequence[float]) -> float:
+    dot = sum(x * y for x, y in zip(a, b, strict=True))
+    na = math.sqrt(sum(x * x for x in a))
+    nb = math.sqrt(sum(y * y for y in b))
+    if na == 0.0 or nb == 0.0:
+        return 0.0
+    return dot / (na * nb)
+
+
+def rank_sections_hybrid(
+    query: str,
+    sections: Sequence[SectionChunk],
+    *,
+    embeddings_enabled: bool = False,
+    server_url: str = "",
+    embeddings_model: str = "",
+    api_key: str = "",
+    top_k_candidates: int = 24,
+    rrf_k: int = 60,
+) -> list[SectionChunk]:
+    """Rank sections with BM25, optionally fusing /v1/embeddings cosine ranks via RRF."""
+    bm25_ranked = rank_sections_bm25(query, sections)
+    if not embeddings_enabled or not server_url or not bm25_ranked:
+        return bm25_ranked
+
+    candidates = bm25_ranked[:top_k_candidates]
+    inputs = [query, *(c.text for c in candidates)]
+    headers: dict[str, str] = {"Content-Type": "application/json"}
+    if api_key:
+        headers["Authorization"] = f"Bearer {api_key}"
+    payload: dict[str, object] = {"input": inputs}
+    if embeddings_model:
+        payload["model"] = embeddings_model
+
+    try:
+        req = urllib.request.Request(
+            f"{server_url.rstrip('/')}/v1/embeddings",
+            data=json.dumps(payload).encode("utf-8"),
+            headers=headers,
+            method="POST",
+        )
+        with urllib.request.urlopen(req, timeout=10) as resp:
+            body = json.loads(resp.read().decode("utf-8"))
+        data = body.get("data", [])
+        if len(data) != len(inputs):
+            return bm25_ranked
+        q_vec = data[0]["embedding"]
+        sem_scored = [
+            (_cosine_similarity(q_vec, data[i + 1]["embedding"]), -i, candidates[i])
+            for i in range(len(candidates))
+        ]
+        sem_scored.sort(reverse=True)
+        sem_ranked = [item[2] for item in sem_scored]
+        return fuse_rrf_rankings(bm25_ranked, sem_ranked, k=rrf_k)
+    except (OSError, ValueError, KeyError, IndexError, urllib.error.URLError):
+        return bm25_ranked

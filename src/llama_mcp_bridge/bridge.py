@@ -947,6 +947,115 @@ def _validate_audio_preset_preflight(
     return None
 
 
+def _count_tokens_or_chars(text: str, server_url: str, api_key: str = "") -> int:
+    """Measure token count via POST /tokenize with a fast char//4 fallback."""
+    if not text:
+        return 0
+    if server_url:
+        headers = {"Authorization": f"Bearer {api_key}"} if api_key else {}
+        try:
+            resp = requests.post(
+                f"{server_url.rstrip('/')}/tokenize",
+                json={"content": text},
+                headers=headers,
+                timeout=3,
+            )
+            if resp.status_code == 200:
+                toks = resp.json().get("tokens")
+                if isinstance(toks, list):
+                    return len(toks)
+        except (requests.RequestException, ValueError):
+            pass
+    return max(1, len(text) // 4)
+
+
+def _assemble_tiered_context(
+    *,
+    prompt: str,
+    file_slices: list[str] | None,
+    search_query: str | None,
+    file_paths: list[str] | None,
+    search_backend: str,
+    ignore: list[str] | None,
+    max_total_chars: int,
+    token_budget: int,
+    server_url: str,
+    api_key: str,
+    use_embeddings: bool = False,
+) -> tuple[str, str | None]:
+    """Pack Tier 1 (file_slices), Tier 2 (search_query), and Tier 3 (hybrid-ranked file_paths) within token_budget."""
+    from llama_mcp_bridge.discovery import (
+        build_file_slices_context,
+        rank_sections_hybrid,
+        search_keyword_slices,
+        split_structural_sections,
+    )
+
+    parts: list[str] = []
+    used_tokens = _count_tokens_or_chars(prompt, server_url, api_key)
+
+    # Tier 1: file_slices
+    if file_slices:
+        try:
+            t1_ctx, _ = build_file_slices_context(file_slices, max_total_chars=max_total_chars)
+        except ValueError as exc:
+            return "", f"Error: {exc}"
+        if t1_ctx:
+            t1_toks = _count_tokens_or_chars(t1_ctx, server_url, api_key)
+            if used_tokens + t1_toks <= token_budget or not parts:
+                parts.append(t1_ctx)
+                used_tokens += t1_toks
+
+    # Tier 2: search_query
+    if search_query and used_tokens < token_budget:
+        roots = [Path(p).expanduser() for p in file_paths] if file_paths else [Path(".")]
+        t2_ctx, _ = search_keyword_slices(
+            search_query,
+            roots,
+            backend=search_backend,
+            max_total_chars=max_total_chars,
+            ignore_patterns=ignore,
+        )
+        if t2_ctx:
+            t2_toks = _count_tokens_or_chars(t2_ctx, server_url, api_key)
+            if used_tokens + t2_toks <= token_budget:
+                parts.append(t2_ctx)
+                used_tokens += t2_toks
+
+    # Tier 3: hybrid BM25 + optional /v1/embeddings RRF sections from file_paths
+    if file_paths and used_tokens < token_budget:
+        sections = []
+        for raw_p in file_paths:
+            p = Path(raw_p).expanduser()
+            if p.is_file():
+                try:
+                    txt = p.read_text(encoding="utf-8", errors="replace")
+                except OSError:
+                    continue
+                sections.extend(split_structural_sections(str(p), txt))
+        ranked = rank_sections_hybrid(
+            prompt,
+            sections,
+            embeddings_enabled=use_embeddings,
+            server_url=server_url,
+            api_key=api_key,
+        )
+        for sec in ranked:
+            numbered = "\n".join(
+                f"{ln:4d} | {line}"
+                for ln, line in enumerate(sec.text.splitlines(), start=sec.start_line)
+            ).replace("</file_slice>", "&lt;/file_slice&gt;")
+            block = f'<file_slice path="{sec.rel_path}" lines="{sec.start_line}-{sec.end_line}">\n{numbered}\n</file_slice>'
+            b_toks = _count_tokens_or_chars(block, server_url, api_key)
+            if used_tokens + b_toks > token_budget:
+                break
+            parts.append(block)
+            used_tokens += b_toks
+
+    assembled = f"{chr(10).join(parts)}\n\n{prompt}" if parts else prompt
+    return assembled, None
+
+
 @mcp.tool(annotations=_INFERENCE_ANNOTATIONS)
 def ask_preset(
     preset: Annotated[str, Field(description="Target [preset] section name from models.ini.")],
@@ -956,6 +1065,7 @@ def ask_preset(
     file_paths: Annotated[list[str] | None, Field(description="Optional files, directories, or globs to attach.")] = None,
     file_slices: Annotated[list[str] | None, Field(description="Optional 'path:line' or 'path:start-end' slices prepended ahead of file_paths.")] = None,
     search_query: Annotated[str | None, Field(description="Optional keyword query to locate matching code/doc slices via adaptive_window expansion.")] = None,
+    use_embeddings: Annotated[bool, Field(description="Optional flag to fuse /v1/embeddings semantic ranks with BM25 via RRF.")] = False,
     image_path: Annotated[str | None, Field(description="Optional single image path for vision presets.")] = None,
     image_paths: Annotated[list[str] | None, Field(description="Optional list of image paths for vision presets.")] = None,
     render_paths: Annotated[list[str] | None, Field(description="Optional .pdf/.svg/.mmd paths rendered ephemerally to PNGs for vision presets.")] = None,
@@ -1042,6 +1152,49 @@ def ask_preset(
             audio_parts = encode_audio_parts(audio_path=audio_path, audio_paths=audio_paths)
         except ValueError as exc:
             return f"Error: {exc}"
+
+    if (file_slices or search_query) and overflow_strategy != "chunk":
+        token_budget = max(512, min(cfg.max_total_chars // 4, 32768 - max_tokens - 512))
+        full_prompt, tier_err = _assemble_tiered_context(
+            prompt=prompt,
+            file_slices=file_slices,
+            search_query=search_query,
+            file_paths=file_paths,
+            search_backend=cfg.search_backend,
+            ignore=ignore,
+            max_total_chars=cfg.max_total_chars,
+            token_budget=token_budget,
+            server_url=server_url,
+            api_key=cfg.api_key,
+            use_embeddings=use_embeddings,
+        )
+        if tier_err:
+            return tier_err
+        raw = query_llama(
+            model=preset,
+            system_prompt=effective_system_prompt,
+            prompt=full_prompt,
+            max_tokens=max_tokens,
+            timeout=int(cfg.request_timeout_s),
+            image_data_uris=image_uris,
+            json_schema=json_schema,
+            stream=stream,
+            timeout_s=timeout_s,
+            ctx=ctx,
+            show_thinking=effective_show_thinking,
+            audio_parts=audio_parts,
+        )
+        cleaned = clean_mcp_output(
+            raw,
+            include_audit_notice=(json_schema is None and getattr(cfg, "include_audit_notice", True)),
+            show_thinking=effective_show_thinking,
+        )
+        if safe_out_path is not None and not cleaned.startswith("Error:"):
+            safe_out_path.parent.mkdir(parents=True, exist_ok=True)
+            encoded_bytes = cleaned.encode("utf-8")
+            safe_out_path.write_bytes(encoded_bytes)
+            return f"Saved output ({len(encoded_bytes)} bytes) to {safe_out_path}"
+        return cleaned
 
     slice_prefix = ""
     if file_slices:
