@@ -47,3 +47,4 @@ All entrypoints support `--version`, `--log-level {DEBUG,INFO,WARNING,ERROR}`, a
 - `make doctor`: `uv run llama-mcp-install --doctor`
 - `make verify-all`: `uv run llama-mcp-install --verify-all`
 - `make check`: `lint`, `typecheck`, and `test`
+- `llama-mcp-install --enable-embeddings` / `--enable-embeddings=lite`: Install `[embed]` (`Qwen3-Embedding-0.6B-Q8_0`) or `[embed-lite]` (`nomic-embed-text-v1.5.Q8_0`) into an existing workspace and set `[search] embeddings_preset` in `bridge.ini`.

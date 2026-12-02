@@ -370,6 +370,71 @@ def migrate_models_ini(models_ini_path: Path, dry_run: bool = False) -> bool:
     return True
 
 
+EMBEDDING_PRESET_SPECS: dict[str, dict[str, Any]] = {
+    "embed": {
+        "role": "embed",
+        "filename": "Qwen3-Embedding-0.6B-Q8_0.gguf",
+        "repo": "Qwen/Qwen3-Embedding-0.6B-GGUF",
+        "size_gb": 0.64,
+        "pooling": "last",
+        "ctx-size": "8192",
+        "ubatch-size": "2048",
+        "modalities_in": "text",
+        "modalities_out": "embedding",
+    },
+    "embed-lite": {
+        "role": "embed-lite",
+        "filename": "nomic-embed-text-v1.5.Q8_0.gguf",
+        "repo": "nomic-ai/nomic-embed-text-v1.5-GGUF",
+        "size_gb": 0.14,
+        "pooling": "mean",
+        "ctx-size": "2048",
+        "ubatch-size": "2048",
+        "modalities_in": "text",
+        "modalities_out": "embedding",
+    },
+}
+
+
+def is_embedding_only_preset(preset_cfg: dict[str, str] | configparser.SectionProxy) -> bool:
+    """Return True when a preset section is configured exclusively for embeddings."""
+    emb_flag = str(preset_cfg.get("embeddings", "")).strip().lower()
+    if emb_flag in {"true", "1", "yes", "on"}:
+        return True
+    mod_out = [m.strip().lower() for m in str(preset_cfg.get("modalities_out", "")).split(",") if m.strip()]
+    return "embedding" in mod_out
+
+
+def install_embedding_preset(
+    models_ini_path: Path,
+    models_dir: Path,
+    variant: str = "default",
+    *,
+    dry_run: bool = False,
+) -> tuple[str, Path]:
+    """Install [embed] or [embed-lite] into models.ini without clobbering existing presets."""
+    preset_name = "embed-lite" if variant == "lite" else "embed"
+    spec = EMBEDDING_PRESET_SPECS[preset_name]
+    link_path = models_dir / preset_name / spec["filename"]
+    if not dry_run:
+        cp = configparser.ConfigParser(interpolation=None)
+        if models_ini_path.is_file():
+            cp.read(models_ini_path, encoding="utf-8")
+        cp[preset_name] = {
+            "model": str(link_path),
+            "embeddings": "true",
+            "pooling": str(spec["pooling"]),
+            "ctx-size": str(spec["ctx-size"]),
+            "ubatch-size": str(spec["ubatch-size"]),
+            "modalities_in": str(spec["modalities_in"]),
+            "modalities_out": str(spec["modalities_out"]),
+        }
+        models_ini_path.parent.mkdir(parents=True, exist_ok=True)
+        with models_ini_path.open("w", encoding="utf-8") as fh:
+            cp.write(fh)
+    return preset_name, link_path
+
+
 def _with_urls(specs: list[dict[str, Any]]) -> list[dict[str, Any]]:
     return [
         {

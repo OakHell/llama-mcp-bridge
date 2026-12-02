@@ -49,3 +49,4 @@ Passing `idle_timeout_seconds` to `warmup_model` overrides `sleep_idle_seconds` 
 
 - `[search]` in `bridge.ini` (`schema_version = 3`, updated via `llama-mcp-install --migrate-config`) persists `search_backend` (`rg`, `findstr` on Windows, `grep` on POSIX, or `python`).
 - `rg` (`ripgrep`) is recommended over native OS search tools (`findstr` on Windows, `grep` on POSIX) for faster `.gitignore`-aware keyword search.
+- `embeddings_preset` under `[search]` (`embed` for `Qwen3-Embedding-0.6B-Q8_0` or `embed-lite` for `nomic-embed-text-v1.5.Q8_0`) enables `POST /v1/embeddings` semantic RRF ranking when `use_embeddings = True` on `ask_preset`. `[embed]` and `[embed-lite]` are internal embedding-only presets and cannot be called directly via `ask_preset` or `ask_batch`.

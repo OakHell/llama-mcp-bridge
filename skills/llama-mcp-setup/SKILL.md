@@ -102,3 +102,4 @@ Always run black-box CLI diagnostics before inspecting source code or logs:
 
 ## Enterprise Extra (`--enterprise`)
 - Opt-in `[enterprise]` mode (`E3` audit log, `E7` `/livez` + `/readyz` + `sd_notify` watchdog, `E11` multi-tenant isolation). Verified in automated tests only; unvalidated in production.
+- Run `llama-mcp-install --enable-embeddings` (or `--enable-embeddings=lite`) to add `[embed]` / `[embed-lite]` and set `[search] embeddings_preset` in `bridge.ini`; embedding-only presets are internal to `use_embeddings=True` and cannot be called directly via `ask_preset` or `ask_batch`.

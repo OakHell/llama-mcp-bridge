@@ -67,6 +67,7 @@ class BridgeConfig:
     pdf_renderer: str = "none"
     svg_renderer: str = "none"
     search_backend: str = "python"
+    embeddings_preset: str = ""
     default_ignores: frozenset[str] = field(
         default_factory=lambda: frozenset({
             ".git",
@@ -224,6 +225,7 @@ def load_config(explicit_dir: Path | str | None = None) -> BridgeConfig:
         config.svg_renderer = detected_renderers["svg_renderer"]
     if cp_ren.has_section("search"):
         config.search_backend = cp_ren.get("search", "search_backend", fallback=detected_search).strip() or detected_search
+        config.embeddings_preset = cp_ren.get("search", "embeddings_preset", fallback="").strip()
     else:
         config.search_backend = detected_search
 

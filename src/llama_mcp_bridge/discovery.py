@@ -1180,6 +1180,7 @@ def rank_sections_hybrid(
     embeddings_enabled: bool = False,
     server_url: str = "",
     embeddings_model: str = "",
+    pooling: str = "",
     api_key: str = "",
     top_k_candidates: int = 24,
     rrf_k: int = 60,
@@ -1190,7 +1191,18 @@ def rank_sections_hybrid(
         return bm25_ranked
 
     candidates = bm25_ranked[:top_k_candidates]
-    inputs = [query, *(c.text for c in candidates)]
+    eff_pooling = pooling.strip().lower()
+    m_low = embeddings_model.strip().lower()
+    if eff_pooling == "last" or "qwen3" in m_low or m_low == "embed":
+        q_text = f"Instruct: Retrieve relevant code or documentation sections for the query\nQuery: {query}"
+        doc_texts = [c.text for c in candidates]
+    elif eff_pooling == "mean" or "nomic" in m_low or m_low == "embed-lite":
+        q_text = f"search_query: {query}"
+        doc_texts = [f"search_document: {c.text}" for c in candidates]
+    else:
+        q_text = query
+        doc_texts = [c.text for c in candidates]
+    inputs = [q_text, *doc_texts]
     headers: dict[str, str] = {"Content-Type": "application/json"}
     if api_key:
         headers["Authorization"] = f"Bearer {api_key}"

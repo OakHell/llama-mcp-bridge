@@ -237,6 +237,20 @@ def ensure_renderers_in_bridge_ini(bridge_ini: Path) -> None:
         cp.write(fh)
 
 
+def _prompt_embedding_choice() -> str | None:
+    """Prompt interactively for optional embedding preset: 'default' (embed), 'lite' (embed-lite), or None (skip)."""
+    choice = Prompt.ask(
+        "Enable local semantic embeddings? [1=embed (Qwen3-0.6B ~639MB), 2=embed-lite (Nomic ~140MB), 3=skip]",
+        choices=["1", "2", "3", "embed", "embed-lite", "skip"],
+        default="3",
+    ).strip().lower()
+    if choice in ("1", "embed"):
+        return "default"
+    if choice in ("2", "embed-lite"):
+        return "lite"
+    return None
+
+
 def _run_doctor(json_output: bool = False, verify_sha: bool = False) -> int:
     """Run an end-to-end diagnostic check and return exit code (0=ok/warn, 1=fail)."""
     console = Console()
@@ -320,6 +334,44 @@ def _run_doctor(json_output: bool = False, verify_sha: bool = False) -> int:
             "Search",
             "WARN",
             f"backend={search_val} (missing [search] in bridge.ini; run llama-mcp-install --migrate-config){rg_tip}",
+        )
+
+    models_ini_check = Path(cfg.models_ini)
+    emb_preset = cfg.embeddings_preset.strip()
+    if not emb_preset and models_ini_check.is_file():
+        try:
+            ecp = configparser.ConfigParser(interpolation=None)
+            ecp.read(models_ini_check, encoding="utf-8")
+            from llama_mcp_bridge.presets import is_embedding_only_preset
+
+            for sec in ecp.sections():
+                if sec != "*" and is_embedding_only_preset(ecp[sec]):
+                    emb_preset = sec
+                    break
+        except configparser.Error:
+            pass
+    if emb_preset:
+        emb_exists = False
+        if models_ini_check.is_file():
+            try:
+                ecp2 = configparser.ConfigParser(interpolation=None)
+                ecp2.read(models_ini_check, encoding="utf-8")
+                if ecp2.has_section(emb_preset) and ecp2.has_option(emb_preset, "model"):
+                    mp = Path(ecp2.get(emb_preset, "model")).expanduser()
+                    if not mp.is_absolute():
+                        mp = Path(cfg.models_dir) / mp
+                    emb_exists = mp.is_file()
+            except configparser.Error:
+                pass
+        if emb_exists:
+            _record("Embeddings", "PASS", f"preset={emb_preset}")
+        else:
+            _record("Embeddings", "WARN", f"preset={emb_preset} (GGUF missing on disk)")
+    else:
+        _record(
+            "Embeddings",
+            "PASS",
+            "disabled (run llama-mcp-install --enable-embeddings or --enable-embeddings=lite)",
         )
 
     models_ini_check = Path(cfg.models_ini)
@@ -735,6 +787,13 @@ def main() -> None:
         help="Logging output format (text or json).",
     )
     parser.add_argument("--migrate-config", action="store_true", help="Migrate bridge.ini to the current schema_version with .bak backup.")
+    parser.add_argument(
+        "--enable-embeddings",
+        nargs="?",
+        const="default",
+        choices=["default", "lite"],
+        help="Install [embed] (Qwen3-Embedding-0.6B) or [embed-lite] (nomic-embed-text-v1.5) and set [search] embeddings_preset.",
+    )
     parser.add_argument("--enterprise", action="store_true", help="Enable opt-in [enterprise] mode in bridge.ini.")
     parser.add_argument(
         "--mode",
@@ -838,6 +897,34 @@ def main() -> None:
         return
     if args.doctor:
         sys.exit(_run_doctor(json_output=args.json, verify_sha=args.verify_sha))
+    if args.enable_embeddings is not None:
+        from llama_mcp_bridge.model_download import _download_spec_list
+        from llama_mcp_bridge.presets import EMBEDDING_PRESET_SPECS, install_embedding_preset
+
+        cfg = load_config(explicit_dir=getattr(args, "dir", None))
+        models_ini_p = Path(cfg.models_ini)
+        models_dir_p = Path(cfg.models_dir)
+        bridge_ini_p = Path(cfg.workspace) / "bridge.ini"
+        preset_name, _ = install_embedding_preset(
+            models_ini_p,
+            models_dir_p,
+            variant=args.enable_embeddings,
+            dry_run=args.dry_run,
+        )
+        spec = dict(EMBEDDING_PRESET_SPECS[preset_name])
+        spec["subdir"] = preset_name
+        spec["url"] = f"https://huggingface.co/{spec['repo']}/resolve/main/{spec['filename']}"
+        _download_spec_list([spec], models_dir_p, dry_run=args.dry_run)
+        if not args.dry_run and bridge_ini_p.is_file():
+            bcp = configparser.ConfigParser(interpolation=None)
+            bcp.read(bridge_ini_p, encoding="utf-8")
+            if not bcp.has_section("search"):
+                bcp["search"] = {}
+            bcp["search"]["embeddings_preset"] = preset_name
+            with bridge_ini_p.open("w", encoding="utf-8") as fh:
+                bcp.write(fh)
+        print(f"Enabled embedding preset [{preset_name}] ({spec['filename']}).")
+        return
     if args.migrate_config:
         from llama_mcp_bridge.presets import migrate_models_ini
 

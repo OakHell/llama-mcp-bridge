@@ -633,6 +633,18 @@ def get_bridge_status() -> str:
         "svg_renderer": cfg.svg_renderer,
     }
     status["search_backend"] = cfg.search_backend
+    if cfg.models_ini and Path(cfg.models_ini).is_file():
+        from llama_mcp_bridge.presets import is_embedding_only_preset
+
+        cp_st = configparser.ConfigParser(interpolation=None)
+        try:
+            cp_st.read(cfg.models_ini, encoding="utf-8")
+            emb_secs = {s for s in cp_st.sections() if s != "*" and is_embedding_only_preset(cp_st[s])}
+            if emb_secs and isinstance(status.get("configured_presets"), list):
+                status["configured_presets"] = [p for p in status["configured_presets"] if p not in emb_secs]
+                status["embedding_presets"] = sorted(emb_secs)
+        except configparser.Error:
+            pass
     return json.dumps(status, indent=2)
 
 
@@ -982,6 +994,7 @@ def _assemble_tiered_context(
     server_url: str,
     api_key: str,
     use_embeddings: bool = False,
+    embeddings_model: str = "",
 ) -> tuple[str, str | None]:
     """Pack Tier 1 (file_slices), Tier 2 (search_query), and Tier 3 (hybrid-ranked file_paths) within token_budget."""
     from llama_mcp_bridge.discovery import (
@@ -1038,6 +1051,7 @@ def _assemble_tiered_context(
             sections,
             embeddings_enabled=use_embeddings,
             server_url=server_url,
+            embeddings_model=embeddings_model,
             api_key=api_key,
         )
         for sec in ranked:
@@ -1054,6 +1068,25 @@ def _assemble_tiered_context(
 
     assembled = f"{chr(10).join(parts)}\n\n{prompt}" if parts else prompt
     return assembled, None
+
+
+def _check_not_embedding_only(models_ini: str, preset: str) -> str | None:
+    """Reject embedding-only presets from direct ask_preset / ask_batch calls."""
+    if not models_ini or not Path(models_ini).is_file():
+        return None
+    from llama_mcp_bridge.presets import is_embedding_only_preset
+
+    cp = configparser.ConfigParser(interpolation=None)
+    try:
+        cp.read(models_ini, encoding="utf-8")
+        if cp.has_section(preset) and is_embedding_only_preset(cp[preset]):
+            return (
+                f"Error: Preset '{preset}' is an embedding-only preset and cannot be called directly. "
+                "Pass use_embeddings=True on a text/coder preset instead."
+            )
+    except configparser.Error:
+        pass
+    return None
 
 
 @mcp.tool(annotations=_INFERENCE_ANNOTATIONS)
@@ -1097,6 +1130,9 @@ def ask_preset(
     cfg = load_config()
     if not _is_preset_allowed(preset, cfg):
         return f"Error: Access denied for preset '{preset}' (not in allowed_presets)."
+    emb_err = _check_not_embedding_only(cfg.models_ini, preset)
+    if emb_err:
+        return emb_err
     meta = resolve_preset_metadata(
         cfg.models_ini, preset, system_prompt=system_prompt, show_thinking=show_thinking
     )
@@ -1167,6 +1203,7 @@ def ask_preset(
             server_url=server_url,
             api_key=cfg.api_key,
             use_embeddings=use_embeddings,
+            embeddings_model=cfg.embeddings_preset,
         )
         if tier_err:
             return tier_err
@@ -1352,6 +1389,9 @@ async def ask_batch(
     effective_show_thinking = False if json_schema.strip() else bool(meta["show_thinking"])
     if not _is_preset_allowed(preset, config):
         return json.dumps({"error": f"Access denied for preset '{preset}' (not in allowed_presets)."})
+    emb_err = _check_not_embedding_only(config.models_ini, preset)
+    if emb_err:
+        return json.dumps({"error": emb_err})
     if not prompts:
         return json.dumps({"preset": preset, "parallel": 1, "results": []})
 
