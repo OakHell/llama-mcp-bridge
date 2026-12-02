@@ -98,6 +98,17 @@ class BridgeConfig:
     sandbox_root: str = ""
 
 
+def _resolve_effective_sandbox_root(cfg: BridgeConfig) -> Path:
+    """Resolve the effective sandbox_root from cfg.sandbox_root, cfg.workspace, cfg.models_ini.parent, or cwd."""
+    if cfg.sandbox_root:
+        return Path(cfg.sandbox_root).expanduser().resolve()
+    if cfg.workspace:
+        return Path(cfg.workspace).expanduser().resolve()
+    if cfg.models_ini:
+        return Path(cfg.models_ini).expanduser().resolve().parent
+    return Path.cwd().resolve()
+
+
 def get_config_home(explicit_dir: Path | str | None = None) -> Path:
     """Determine the canonical configuration home directory."""
     return resolve_workspace(explicit_dir=explicit_dir, platform_name=sys.platform)

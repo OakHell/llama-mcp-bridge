@@ -103,3 +103,19 @@ def test_build_ignore_matcher_precedence_layering(tmp_path: Path) -> None:
     assert matcher(tmp_f, False) is True
     assert matcher(ign_f, False) is True
     assert matcher(inc_f, False) is False  # include overrides .gitignore
+
+
+def test_resolve_effective_sandbox_root_hierarchy(tmp_path: Path) -> None:
+    from llama_mcp_bridge.config import _resolve_effective_sandbox_root
+
+    ws = tmp_path / "ws"
+    ws.mkdir()
+    sb = tmp_path / "sb"
+    sb.mkdir()
+    ini = tmp_path / "sub" / "models.ini"
+    ini.parent.mkdir()
+    ini.write_text("", encoding="utf-8")
+
+    assert _resolve_effective_sandbox_root(BridgeConfig(sandbox_root=str(sb), workspace=str(ws))) == sb.resolve()
+    assert _resolve_effective_sandbox_root(BridgeConfig(workspace=str(ws), models_ini=str(ini))) == ws.resolve()
+    assert _resolve_effective_sandbox_root(BridgeConfig(models_ini=str(ini))) == ini.parent.resolve()

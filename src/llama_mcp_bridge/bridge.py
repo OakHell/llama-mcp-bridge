@@ -826,7 +826,14 @@ def _assemble_tiered_context(
 
     # Tier 3: single shared _search_ranked_chunks pass over unsliced_paths
     if unsliced_paths and used_ctx_tokens < eff_budget:
-        eff_sb = sandbox_root if sandbox_root is not None else Path("/")
+        if sandbox_root is not None:
+            eff_sb = sandbox_root
+        else:
+            parents = [str(Path(p).expanduser().resolve().parent) for p in unsliced_paths]
+            try:
+                eff_sb = Path(os.path.commonpath(parents)) if parents else Path.cwd().resolve()
+            except ValueError:
+                eff_sb = Path.cwd().resolve()
         try:
             hits, _, _ = _search_ranked_chunks(
                 eff_search_query or prompt,
@@ -945,8 +952,9 @@ def ask_preset(
     effective_show_thinking = False if json_schema is not None else bool(meta["show_thinking"])
     server_url = f"http://{cfg.host}:{cfg.port}"
     is_audio_out = "audio" in [str(m).strip().lower() for m in meta.get("modalities_out", [])]
-    workspace_root = Path(getattr(cfg, "workspace_dir", "") or (Path(cfg.models_dir).parent if cfg.models_dir else Path.cwd()))
-    sandbox_root = Path(getattr(cfg, "sandbox_root", "") or workspace_root)
+    from llama_mcp_bridge.config import _resolve_effective_sandbox_root
+
+    sandbox_root = _resolve_effective_sandbox_root(cfg)
 
     if getattr(cfg, "sandbox_root", ""):
         from llama_mcp_bridge.sandbox import (
@@ -1253,7 +1261,9 @@ async def ask_batch(
                 return json.dumps({"error": audio_err})
 
     is_audio_out = "audio" in [str(m).strip().lower() for m in meta.get("modalities_out", [])]
-    workspace_root = Path(getattr(config, "workspace_dir", "") or (Path(config.models_dir).parent if config.models_dir else Path.cwd()))
+    from llama_mcp_bridge.config import _resolve_effective_sandbox_root
+
+    workspace_root = _resolve_effective_sandbox_root(config)
     safe_out_paths: list[Path | None] = [None] * len(prompts)
     if output_paths is not None:
         if len(output_paths) != len(prompts):
@@ -1360,11 +1370,11 @@ def search_files(
     ctx: Context | None = None,
 ) -> str:
     """Search sandboxed workspace files using hybrid BM25 + /v1/embeddings RRF ranking without invoking a generative LLM."""
+    from llama_mcp_bridge.config import _resolve_effective_sandbox_root
     from llama_mcp_bridge.discovery import run_semantic_search
 
     cfg = load_config()
-    workspace_root = Path(getattr(cfg, "workspace_dir", "") or (Path(cfg.models_dir).parent if cfg.models_dir else Path.cwd()))
-    sandbox_root = Path(getattr(cfg, "sandbox_root", "") or workspace_root)
+    sandbox_root = _resolve_effective_sandbox_root(cfg)
     server_url = f"http://{cfg.host}:{cfg.port}"
     try:
         payload = run_semantic_search(

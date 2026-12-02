@@ -825,8 +825,12 @@ def extract_implicit_search_query(prompt: str) -> str:
             _add(part)
 
     # 2. Code identifiers (snake_case, camelCase/PascalCase, dotted/file stems)
-    for m in re.finditer(r"\b[A-Za-z_][A-Za-z0-9_.]*(?:_[A-Za-z0-9_]+|[A-Z][a-z0-9]+|\.[A-Za-z0-9]+)+\b", prompt):
-        _add(m.group(0))
+    _ident_re = re.compile(r"\b[A-Za-z_][A-Za-z0-9_.]*\b")
+    _camel_re = re.compile(r"[a-z][A-Z]")
+    for m in _ident_re.finditer(prompt):
+        tok = m.group(0)
+        if "_" in tok or "." in tok or _camel_re.search(tok):
+            _add(tok)
 
     # 3. Remaining non-stopword domain terms
     for m in re.finditer(r"\b[A-Za-z_][A-Za-z0-9_-]{2,}\b", prompt):

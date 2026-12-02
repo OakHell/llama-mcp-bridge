@@ -30,6 +30,15 @@ def test_extract_implicit_search_query_strips_filler() -> None:
     assert "explain" not in q.lower()
 
 
+def test_extract_implicit_search_query_no_redos() -> None:
+    import time
+
+    t0 = time.perf_counter()
+    for payload in ("a" + "_0" * 5000 + "!", "a" + "A0" * 5000 + "!"):
+        extract_implicit_search_query(payload)
+    assert (time.perf_counter() - t0) < 0.1
+
+
 def test_mixed_directory_and_slice_cross_deduplication(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     d = tmp_path / "src"
     d.mkdir()
