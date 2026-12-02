@@ -10,6 +10,10 @@
 
 ---
 
+## Released: v1.4.1
+- [x] **Embedding presets & installer (`presets.py`, `installer.py`, `config.py`):** Added `embed` (`Qwen3-Embedding-0.6B-Q8_0`) and `embed-lite` (`nomic-embed-text-v1.5.Q8_0`), `--enable-embeddings` / `--enable-embeddings=lite`, interactive TUI selection, `[search] embeddings_preset`, and `--doctor` diagnostics.
+- [x] **Embedding guards & `/v1/embeddings` prefixes (`bridge.py`, `discovery.py`):** Blocked direct `ask_preset` / `ask_batch` calls on embedding-only presets, excluded them from `configured_presets` in `get_bridge_status()`, and added Qwen3/Nomic instruction prefixes.
+
 ## Released: v1.4.0
 - [x] **F35 — Targeted `file_slices` (`path:line` / `path:start-end`) range merging (`discovery.py`, `bridge.py`):** Parse line-range slices, merge overlapping ranges per file, and assemble compact line-numbered context blocks.
 - [x] **F36 — Keyword search & structural `adaptive_window` expansion (`discovery.py`):** Implement `rg` -> `grep -rnE` -> Python keyword search fallback with structural `adaptive_window` expansion around matched symbols/blocks.

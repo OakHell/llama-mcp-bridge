@@ -99,7 +99,7 @@ Always run black-box CLI diagnostics before inspecting source code or logs:
 - Pass `file_slices` (`["path/to/file.py:42", "path/to/file.py:10-55"]`) to `ask_preset` or `ask_batch` to prepend line-numbered `<file_slice>` blocks.
 - Pass `search_query` to `ask_preset` to search via `[search]` `search_backend` (`rg` -> `findstr`/`grep` -> `python`, `schema_version = 3` in `bridge.ini`) with structural `adaptive_window` expansion.
 - Pass `use_embeddings = True` on `ask_preset` to fuse `/v1/embeddings` cosine ranks with BM25 via RRF, packed by the 3-tier `/tokenize` budgeter (Tier 1 `file_slices`, Tier 2 `search_query`, Tier 3 hybrid-ranked `file_paths`).
+- Run `llama-mcp-install --enable-embeddings` (or `--enable-embeddings=lite`) to add `[embed]` / `[embed-lite]` and set `[search] embeddings_preset` in `bridge.ini`; embedding-only presets are internal to `use_embeddings=True` and cannot be called directly via `ask_preset` or `ask_batch`.
 
 ## Enterprise Extra (`--enterprise`)
 - Opt-in `[enterprise]` mode (`E3` audit log, `E7` `/livez` + `/readyz` + `sd_notify` watchdog, `E11` multi-tenant isolation). Verified in automated tests only; unvalidated in production.
-- Run `llama-mcp-install --enable-embeddings` (or `--enable-embeddings=lite`) to add `[embed]` / `[embed-lite]` and set `[search] embeddings_preset` in `bridge.ini`; embedding-only presets are internal to `use_embeddings=True` and cannot be called directly via `ask_preset` or `ask_batch`.

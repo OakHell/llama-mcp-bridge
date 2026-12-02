@@ -1,5 +1,10 @@
 # Changelog
 
+## [1.4.1] - 2026-12-02
+
+- **Added:** Guided `embed` (`Qwen/Qwen3-Embedding-0.6B-GGUF`, `pooling = last`) and `embed-lite` (`nomic-ai/nomic-embed-text-v1.5-GGUF`, `pooling = mean`) presets via `llama-mcp-install --enable-embeddings` / `--enable-embeddings=lite`, interactive TUI selection, `[search] embeddings_preset` config routing, and `--doctor` diagnostics.
+- **Fixed:** Blocked direct inference calls on embedding-only presets in `ask_preset` and `ask_batch` (excluding them from callable presets in `get_bridge_status`) and added model-aware query instruction formatting for `POST /v1/embeddings`.
+
 ## [1.4.0] - 2026-12-02
 
 - **Added:** Targeted `file_slices` (`path:line` / `path:start-end`) line-range parsing, per-file overlapping range merging, and line-numbered `<file_slice>` context assembly across `ask_preset` and `ask_batch` (`F35`).
