@@ -201,7 +201,7 @@ def test_migrate_bridge_ini_v1_to_v2_and_refresh_renderers(
 
     cp = configparser.ConfigParser(interpolation=None)
     cp.read(ini, encoding="utf-8")
-    assert cp.get("bridge", "schema_version") == "2"
+    assert cp.get("bridge", "schema_version") == str(CURRENT_SCHEMA_VERSION)
     assert cp.get("renderers", "pdf_renderer") == "pdftoppm"
     assert cp.get("renderers", "svg_renderer") == "rsvg-convert"
 

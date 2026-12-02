@@ -97,3 +97,7 @@ Always run black-box CLI diagnostics before inspecting source code or logs:
 - Use `audio_path` / `audio_paths` on `ask_preset` or `ask_batch` when a preset declares `modalities_in = text,audio` and `mmproj`.
 - Use `output_path` (workspace-bounded) to save text or TTS audio (`modalities_out = audio` via `/v1/audio/speech` -> `/tts`).
 - Use `render_paths` on `ask_preset` to render `.pdf` or `.svg` files ephemerally to PNGs for `vision` / `vision-deep` via optional cross-OS system tools (`pdftoppm`/`mutool`/`gs`/`gswin64c`/`magick` for PDF; `rsvg-convert`/`inkscape`/`resvg`/`magick` for SVG). Pass `.mmd`/`.mermaid` files via `file_paths` as plain text.
+
+### Targeted Slices & Keyword Search (`v1.4.0`)
+- Pass `file_slices` (`["path/to/file.py:42", "path/to/file.py:10-55"]`) to `ask_preset` or `ask_batch` to prepend line-numbered `<file_slice>` blocks.
+- Pass `search_query` to `ask_preset` to search via `[search]` `search_backend` (`rg` -> `findstr`/`grep` -> `python`, `schema_version = 3` in `bridge.ini`) with structural `adaptive_window` expansion.

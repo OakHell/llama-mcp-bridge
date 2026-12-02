@@ -292,6 +292,36 @@ def _run_doctor(json_output: bool = False, verify_sha: bool = False) -> int:
             f"pdf={ren_pdf}, svg={ren_svg} (missing [renderers] in bridge.ini; run llama-mcp-install --migrate-config)",
         )
 
+    search_ok = False
+    search_val = cfg.search_backend
+    if bridge_ini.is_file():
+        try:
+            scp = configparser.ConfigParser(interpolation=None)
+            scp.read(bridge_ini, encoding="utf-8")
+            raw_sv2 = scp.get("bridge", "schema_version", fallback="0").strip()
+            sv2 = int(raw_sv2) if raw_sv2.isdigit() else 0
+            if sv2 >= 3 and scp.has_section("search") and scp.has_option("search", "search_backend"):
+                search_val = scp.get("search", "search_backend").strip() or search_val
+                search_ok = True
+        except configparser.Error:
+            pass
+    rg_tip = ""
+    if search_val != "rg":
+        if sys.platform == "win32":
+            rg_tip = " (tip: install ripgrep via 'winget install BurntSushi.ripgrep.MSVC' for faster .gitignore-aware search)"
+        elif sys.platform == "darwin":
+            rg_tip = " (tip: install ripgrep via 'brew install ripgrep' for faster .gitignore-aware search)"
+        else:
+            rg_tip = " (tip: install 'ripgrep' via your package manager for faster .gitignore-aware search)"
+    if search_ok:
+        _record("Search", "PASS", f"backend={search_val}{rg_tip}")
+    else:
+        _record(
+            "Search",
+            "WARN",
+            f"backend={search_val} (missing [search] in bridge.ini; run llama-mcp-install --migrate-config){rg_tip}",
+        )
+
     models_ini_check = Path(cfg.models_ini)
     if models_ini_check.is_file():
         try:
@@ -590,9 +620,10 @@ def _run_tui_wizard() -> None:
             ]
             if resolved_bin:
                 ini_lines.append(f"llama_server_bin = {resolved_bin}")
-            from llama_mcp_bridge.discovery import detect_renderers
+            from llama_mcp_bridge.discovery import detect_renderers, detect_search_backend
 
             detected_ren = detect_renderers()
+            detected_search = detect_search_backend()
             ini_lines.extend([
                 "# host = 127.0.0.1",
                 "# port = 8080",
@@ -606,6 +637,9 @@ def _run_tui_wizard() -> None:
                 "[renderers]",
                 f"pdf_renderer = {detected_ren['pdf_renderer']}",
                 f"svg_renderer = {detected_ren['svg_renderer']}",
+                "",
+                "[search]",
+                f"search_backend = {detected_search}",
             ])
             bridge_ini.write_text("\n".join(ini_lines) + "\n", encoding="utf-8")
 

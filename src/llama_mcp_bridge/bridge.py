@@ -632,6 +632,7 @@ def get_bridge_status() -> str:
         "pdf_renderer": cfg.pdf_renderer,
         "svg_renderer": cfg.svg_renderer,
     }
+    status["search_backend"] = cfg.search_backend
     return json.dumps(status, indent=2)
 
 
@@ -954,6 +955,7 @@ def ask_preset(
     show_thinking: Annotated[bool | None, Field(description="Optional override to preserve <think> reasoning in output (forced False when json_schema is set).")] = None,
     file_paths: Annotated[list[str] | None, Field(description="Optional files, directories, or globs to attach.")] = None,
     file_slices: Annotated[list[str] | None, Field(description="Optional 'path:line' or 'path:start-end' slices prepended ahead of file_paths.")] = None,
+    search_query: Annotated[str | None, Field(description="Optional keyword query to locate matching code/doc slices via adaptive_window expansion.")] = None,
     image_path: Annotated[str | None, Field(description="Optional single image path for vision presets.")] = None,
     image_paths: Annotated[list[str] | None, Field(description="Optional list of image paths for vision presets.")] = None,
     render_paths: Annotated[list[str] | None, Field(description="Optional .pdf/.svg/.mmd paths rendered ephemerally to PNGs for vision presets.")] = None,
@@ -1049,6 +1051,20 @@ def ask_preset(
             slice_prefix, _ = build_file_slices_context(file_slices, max_total_chars=cfg.max_total_chars)
         except ValueError as exc:
             return f"Error: {exc}"
+
+    if search_query:
+        from llama_mcp_bridge.discovery import search_keyword_slices
+
+        search_roots = [Path(p).expanduser() for p in file_paths] if file_paths else [Path(cfg.workspace or ".")]
+        search_ctx, _ = search_keyword_slices(
+            search_query,
+            search_roots,
+            backend=cfg.search_backend,
+            max_total_chars=cfg.max_total_chars,
+            ignore_patterns=ignore,
+        )
+        if search_ctx:
+            slice_prefix = f"{slice_prefix}\n\n{search_ctx}" if slice_prefix else search_ctx
 
     effective_prompt = f"{slice_prefix}\n\n{prompt}" if slice_prefix else prompt
 

@@ -11,6 +11,7 @@ import os
 import re
 import shutil
 import subprocess
+import sys
 import tempfile
 import urllib.error
 import urllib.request
@@ -36,10 +37,13 @@ __all__ = [
     "build_file_slices_context",
     "chunk_files_for_budget",
     "detect_renderers",
+    "detect_search_backend",
+    "expand_adaptive_window",
     "merge_line_ranges",
     "parse_file_slice_spec",
     "render_ephemeral_images",
     "resolve_safe_output_path",
+    "search_keyword_slices",
 ]
 
 DEFAULT_IGNORES: frozenset[str] = frozenset({
@@ -832,6 +836,202 @@ def build_file_slices_context(
         accessed.append(str(resolved))
         for s, e in merged:
             numbered = "\n".join(f"{ln:4d} | {lines[ln - 1]}" for ln in range(s, e + 1))
+            numbered = numbered.replace("</file_slice>", "&lt;/file_slice&gt;")
+            block = f'<file_slice path="{disp}" lines="{s}-{e}">\n{numbered}\n</file_slice>'
+            if total_chars + len(block) > max_total_chars and blocks:
+                break
+            blocks.append(block)
+            total_chars += len(block) + 2
+    return "\n\n".join(blocks), accessed
+
+
+def detect_search_backend() -> str:
+    """Probe cross-OS keyword search backends: rg -> (findstr on win32) -> grep -> python."""
+    if _safe_which("rg"):
+        return "rg"
+    if sys.platform == "win32":
+        if _safe_which("findstr"):
+            return "findstr"
+        if _safe_which("grep"):
+            return "grep"
+        return "python"
+    if _safe_which("grep"):
+        return "grep"
+    return "python"
+
+
+_PY_DEF_RE = re.compile(r"^(\s*)(?:async\s+def|def|class)\s+")
+
+
+def expand_adaptive_window(
+    lines: Sequence[str],
+    target_line: int,
+    min_context: int = 8,
+    max_window: int = 60,
+) -> tuple[int, int]:
+    """Expand a 1-based target_line outward to structural boundaries, clamped to max_window."""
+    total = len(lines)
+    if total == 0:
+        return (1, 1)
+    t = max(1, min(target_line, total))
+    half = max(1, max_window // 2)
+
+    # 1. Markdown heading section
+    if lines[t - 1].lstrip().startswith("#"):
+        start = t
+        end = t
+        while end < total and not lines[end].lstrip().startswith("#") and (end - start + 1) < max_window:
+            end += 1
+        return (start, min(total, max(end, min(total, t + min_context))))
+
+    # 2. Python def/class + @decorators
+    py_start: int | None = None
+    for idx in range(t, max(0, t - half), -1):
+        m = _PY_DEF_RE.match(lines[idx - 1])
+        if m:
+            py_start = idx
+            indent = len(m.group(1))
+            while py_start > 1 and lines[py_start - 2].lstrip().startswith("@"):
+                py_start -= 1
+            py_end = t
+            while py_end < total and (py_end - py_start + 1) < max_window:
+                nxt = lines[py_end]
+                if nxt.strip() and (len(nxt) - len(nxt.lstrip())) <= indent and not nxt.lstrip().startswith("#"):
+                    break
+                py_end += 1
+            return (py_start, min(total, max(py_end, min(total, t + min_context))))
+
+    # 3. Brace-delimited block
+    if "{" in lines[t - 1] or "}" in lines[t - 1]:
+        b_start = max(1, t - min_context)
+        b_end = min(total, t + min_context)
+        for idx in range(t, max(0, t - half), -1):
+            if "{" in lines[idx - 1]:
+                b_start = idx
+                break
+        depth = 0
+        for idx in range(b_start, min(total, b_start + max_window) + 1):
+            depth += lines[idx - 1].count("{") - lines[idx - 1].count("}")
+            b_end = idx
+            if depth <= 0 and idx >= t:
+                break
+        return (b_start, min(total, max(b_end, min(total, t + min_context))))
+
+    # 4. Fallback min_context window
+    start = max(1, t - min_context)
+    end = min(total, t + min_context)
+    if end - start + 1 > max_window:
+        end = start + max_window - 1
+    return (start, end)
+
+
+def _parse_line_hits(stdout: str) -> list[tuple[Path, int]]:
+    hits: list[tuple[Path, int]] = []
+    for raw in stdout.splitlines():
+        m = re.match(r"^(?P<path>.+?):(?P<line>\d+):", raw)
+        if m:
+            hits.append((Path(m.group("path")), int(m.group("line"))))
+    return hits
+
+
+def search_keyword_slices(
+    pattern: str,
+    roots: Sequence[Path],
+    *,
+    backend: str | None = None,
+    regex: bool = False,
+    max_matches: int = 25,
+    max_window: int = 60,
+    max_total_chars: int = 100_000,
+    ignore_patterns: Sequence[str] | None = None,
+) -> tuple[str, list[str]]:
+    """Search roots for pattern via rg/findstr/grep/python and return <file_slice> blocks."""
+    if not pattern.strip():
+        return "", []
+
+    chosen = backend or detect_search_backend()
+    valid_roots = [r.expanduser() for r in roots if r.expanduser().exists()]
+    if not valid_roots:
+        return "", []
+
+    hits: list[tuple[Path, int]] = []
+    if chosen == "rg" and _safe_which("rg"):
+        cmd = ["rg", "--line-number", "--no-heading", "--color=never"]
+        if not regex:
+            cmd.append("--fixed-strings")
+        cmd.extend([pattern, *[str(r) for r in valid_roots]])
+        res = subprocess.run(cmd, check=False, capture_output=True, text=True, encoding="utf-8", errors="replace")
+        hits = _parse_line_hits(res.stdout)
+    elif chosen == "findstr" and _safe_which("findstr"):
+        cmd = ["findstr", "/S", "/N", "/R" if regex else "/L", f"/C:{pattern}"]
+        cmd.extend(str(r) for r in valid_roots)
+        res = subprocess.run(cmd, check=False, capture_output=True, text=True, encoding="utf-8", errors="replace")
+        if res.returncode in (0, 1):
+            hits = _parse_line_hits(res.stdout)
+        else:
+            chosen = "python"
+    elif chosen == "grep" and _safe_which("grep"):
+        cmd = ["grep", "-rnE" if regex else "-rnF"]
+        for d in DEFAULT_IGNORES:
+            cmd.extend(["--exclude-dir", d])
+        cmd.extend([pattern, *[str(r) for r in valid_roots]])
+        res = subprocess.run(cmd, check=False, capture_output=True, text=True, encoding="utf-8", errors="replace")
+        hits = _parse_line_hits(res.stdout)
+    if chosen == "python" or chosen not in ("rg", "findstr", "grep"):
+        compiled = re.compile(pattern) if regex else None
+        for root in valid_roots:
+            candidates = [root] if root.is_file() else sorted(root.rglob("*"))
+            for cand in candidates:
+                if not cand.is_file():
+                    continue
+                if any(part in DEFAULT_IGNORES for part in cand.parts):
+                    continue
+                try:
+                    text = cand.read_text(encoding="utf-8", errors="replace")
+                except OSError:
+                    continue
+                for idx, line in enumerate(text.splitlines(), start=1):
+                    matched = bool(compiled.search(line)) if compiled else (pattern in line)
+                    if matched:
+                        hits.append((cand, idx))
+                        if len(hits) >= max_matches:
+                            break
+                if len(hits) >= max_matches:
+                    break
+
+    if ignore_patterns:
+        hits = [
+            (p, ln)
+            for p, ln in hits
+            if not any(fnmatch(p.as_posix(), pat) or fnmatch(p.name, pat) for pat in ignore_patterns)
+        ]
+
+    hits = hits[:max_matches]
+    grouped: dict[Path, list[tuple[int, int]]] = {}
+    file_lines_cache: dict[Path, list[str]] = {}
+    for p, ln in hits:
+        if not p.is_file():
+            continue
+        resolved = p.resolve()
+        if resolved not in file_lines_cache:
+            try:
+                file_lines_cache[resolved] = resolved.read_text(encoding="utf-8", errors="replace").splitlines()
+            except OSError:
+                continue
+        lines = file_lines_cache[resolved]
+        win = expand_adaptive_window(lines, ln, max_window=max_window)
+        grouped.setdefault(resolved, []).append(win)
+
+    blocks: list[str] = []
+    accessed: list[str] = []
+    total_chars = 0
+    for resolved, raw_ranges in grouped.items():
+        lines = file_lines_cache[resolved]
+        merged = merge_line_ranges(raw_ranges)
+        disp = html.escape(str(resolved), quote=True)
+        accessed.append(str(resolved))
+        for s, e in merged:
+            numbered = "\n".join(f"{ln:4d} | {lines[ln - 1]}" for ln in range(s, min(e, len(lines)) + 1))
             numbered = numbered.replace("</file_slice>", "&lt;/file_slice&gt;")
             block = f'<file_slice path="{disp}" lines="{s}-{e}">\n{numbered}\n</file_slice>'
             if total_chars + len(block) > max_total_chars and blocks:

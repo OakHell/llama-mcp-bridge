@@ -24,7 +24,7 @@ __all__ = [
     "resolve_path",
 ]
 
-CURRENT_SCHEMA_VERSION = 2
+CURRENT_SCHEMA_VERSION = 3
 
 
 @dataclass
@@ -66,6 +66,7 @@ class BridgeConfig:
     max_total_chars: int = 100_000
     pdf_renderer: str = "none"
     svg_renderer: str = "none"
+    search_backend: str = "python"
     default_ignores: frozenset[str] = field(
         default_factory=lambda: frozenset({
             ".git",
@@ -204,9 +205,10 @@ def load_config(explicit_dir: Path | str | None = None) -> BridgeConfig:
             f"Invalid residency profile {config.residency!r}; expected one of 'stingy', 'moderate', 'snappy'"
         )
 
-    from llama_mcp_bridge.discovery import detect_renderers
+    from llama_mcp_bridge.discovery import detect_renderers, detect_search_backend
 
     detected_renderers = detect_renderers()
+    detected_search = detect_search_backend()
     ini_file = config_home / "bridge.ini"
     cp_ren = configparser.ConfigParser(interpolation=None)
     if ini_file.is_file():
@@ -220,6 +222,10 @@ def load_config(explicit_dir: Path | str | None = None) -> BridgeConfig:
     else:
         config.pdf_renderer = detected_renderers["pdf_renderer"]
         config.svg_renderer = detected_renderers["svg_renderer"]
+    if cp_ren.has_section("search"):
+        config.search_backend = cp_ren.get("search", "search_backend", fallback=detected_search).strip() or detected_search
+    else:
+        config.search_backend = detected_search
 
     workspace = resolve_path(config.workspace, config_home) if config.workspace else config_home
     config.workspace = str(workspace)
@@ -263,27 +269,36 @@ def migrate_bridge_ini(bridge_ini: Path, dry_run: bool = False) -> tuple[bool, s
     except ValueError:
         current_ver = 0
 
-    from llama_mcp_bridge.discovery import detect_renderers
+    from llama_mcp_bridge.discovery import detect_renderers, detect_search_backend
 
     detected = detect_renderers()
+    detected_search = detect_search_backend()
     if current_ver >= CURRENT_SCHEMA_VERSION:
         if dry_run:
             return False, f"{bridge_ini} is already at schema_version={current_ver}."
         old_pdf = cp.get("renderers", "pdf_renderer", fallback="").strip() if cp.has_section("renderers") else ""
         old_svg = cp.get("renderers", "svg_renderer", fallback="").strip() if cp.has_section("renderers") else ""
-        if cp.has_section("renderers") and old_pdf == detected["pdf_renderer"] and old_svg == detected["svg_renderer"]:
+        old_search = cp.get("search", "search_backend", fallback="").strip() if cp.has_section("search") else ""
+        if (
+            cp.has_section("renderers")
+            and old_pdf == detected["pdf_renderer"]
+            and old_svg == detected["svg_renderer"]
+            and cp.has_section("search")
+            and old_search == detected_search
+        ):
             return False, f"{bridge_ini} is already at schema_version={current_ver}."
         cp["renderers"] = {
             "pdf_renderer": detected["pdf_renderer"],
             "svg_renderer": detected["svg_renderer"],
         }
+        cp["search"] = {"search_backend": detected_search}
         with tempfile.NamedTemporaryFile(
             "w", dir=bridge_ini.parent, encoding="utf-8", delete=False, prefix=".bridge-", suffix=".tmp"
         ) as tf:
             cp.write(tf)
             tmp_path = Path(tf.name)
         tmp_path.replace(bridge_ini)
-        return True, f"Refreshed [renderers] in {bridge_ini} (schema_version={current_ver})."
+        return True, f"Refreshed [renderers] and [search] in {bridge_ini} (schema_version={current_ver})."
 
     if dry_run:
         return True, f"[DRY-RUN] Would back up {bridge_ini} to {bridge_ini}.bak and set schema_version = {CURRENT_SCHEMA_VERSION}."
@@ -295,6 +310,7 @@ def migrate_bridge_ini(bridge_ini: Path, dry_run: bool = False) -> tuple[bool, s
         "pdf_renderer": detected["pdf_renderer"],
         "svg_renderer": detected["svg_renderer"],
     }
+    cp["search"] = {"search_backend": detected_search}
     with tempfile.NamedTemporaryFile(
         "w", dir=bridge_ini.parent, encoding="utf-8", delete=False, prefix=".bridge-", suffix=".tmp"
     ) as tf:
