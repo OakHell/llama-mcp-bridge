@@ -95,6 +95,7 @@ class BridgeConfig:
     include: list[str] = field(default_factory=list)
     ignore: list[str] = field(default_factory=list)
     gitignore_paths: list[str] = field(default_factory=list)
+    sandbox_root: str = ""
 
 
 def get_config_home(explicit_dir: Path | str | None = None) -> Path:
@@ -231,6 +232,9 @@ def load_config(explicit_dir: Path | str | None = None) -> BridgeConfig:
 
     workspace = resolve_path(config.workspace, config_home) if config.workspace else config_home
     config.workspace = str(workspace)
+    config.sandbox_root = str(
+        resolve_path(config.sandbox_root, workspace) if config.sandbox_root else workspace
+    )
     config.models_dir = str(
         resolve_path(config.models_dir, workspace) if config.models_dir else workspace / "models"
     )

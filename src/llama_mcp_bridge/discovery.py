@@ -85,8 +85,15 @@ def _load_gitignore_spec(gitignore_file: Path) -> pathspec.GitIgnoreSpec | None:
     return None
 
 
-def _discover_ancestor_gitignores(start_path: Path) -> list[tuple[Path, pathspec.GitIgnoreSpec]]:
-    """Walks upward from start_path to the git repo root (if any) collecting (base_dir, spec) pairs."""
+def _discover_ancestor_gitignores(
+    start_path: Path,
+    sandbox_root: Path | None = None,
+) -> list[tuple[Path, pathspec.GitIgnoreSpec]]:
+    """Walks upward from start_path to .git or sandbox_root collecting (base_dir, spec) pairs."""
+    if sandbox_root is not None:
+        from llama_mcp_bridge.sandbox import collect_policy_gitignores
+
+        return collect_policy_gitignores(start_path, sandbox_root)
     cur = start_path if start_path.is_dir() else start_path.parent
     cur = cur.resolve()
     ancestors: list[Path] = []
@@ -624,6 +631,17 @@ def resolve_safe_output_path(
     raw = output_path.strip()
     if not raw:
         raise ValueError("output_path must not be empty.")
+
+    if not allowed_dirs:
+        from llama_mcp_bridge.sandbox import SandboxViolationError, resolve_sandbox_path
+
+        try:
+            resolved = resolve_sandbox_path(raw, workspace_root, allow_nonexistent=True)
+        except SandboxViolationError as exc:
+            raise ValueError(str(exc)) from exc
+        if resolved.is_dir():
+            raise ValueError(f"output_path must be a file, not a directory: {output_path}")
+        return resolved
 
     roots = [workspace_root.expanduser().resolve()]
     if allowed_dirs:

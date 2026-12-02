@@ -925,6 +925,26 @@ def ask_preset(
     server_url = f"http://{cfg.host}:{cfg.port}"
     is_audio_out = "audio" in [str(m).strip().lower() for m in meta.get("modalities_out", [])]
     workspace_root = Path(getattr(cfg, "workspace_dir", "") or (Path(cfg.models_dir).parent if cfg.models_dir else Path.cwd()))
+    sandbox_root = Path(getattr(cfg, "sandbox_root", "") or workspace_root)
+
+    if getattr(cfg, "sandbox_root", ""):
+        from llama_mcp_bridge.sandbox import SandboxViolationError, resolve_sandbox_path
+
+        for raw_p in (
+            *(file_paths or ()),
+            *([image_path] if image_path else ()),
+            *(image_paths or ()),
+            *(render_paths or ()),
+            *([audio_path] if audio_path else ()),
+            *(audio_paths or ()),
+            *(gitignore_paths or ()),
+        ):
+            if any(ch in raw_p for ch in ("*", "?", "[")):
+                continue
+            try:
+                resolve_sandbox_path(raw_p, sandbox_root)
+            except SandboxViolationError as exc:
+                return f"Error: {exc}"
 
     safe_out_path: Path | None = None
     if output_path is not None or is_audio_out:
@@ -932,7 +952,7 @@ def ask_preset(
 
         raw_out = output_path if output_path is not None else f".llama-mcp/outputs/{preset}-{int(time.time())}.wav"
         try:
-            safe_out_path = resolve_safe_output_path(raw_out, workspace_root)
+            safe_out_path = resolve_safe_output_path(raw_out, sandbox_root)
         except ValueError as exc:
             return f"Error: {exc}"
 

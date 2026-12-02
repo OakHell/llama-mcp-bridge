@@ -18,7 +18,7 @@ def test_golden_8gb_sm86_matches_reference_models_ini():
         distro_family="ubuntu",
         tier="8gb",
     )
-    generated = generate_models_ini(profile, models_dir="/mnt/ai/models")
+    generated = generate_models_ini(profile, models_dir="~/models")
 
     gen_parser = configparser.ConfigParser()
     gen_parser.read_string(generated)

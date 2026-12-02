@@ -147,7 +147,7 @@ def _build_base_preset_config(models_dir: str) -> dict[str, dict[str, Any]]:
 
 def generate_models_ini(
     profile: SystemProfile,
-    models_dir: str = "/mnt/ai/models",
+    models_dir: str = "~/models",
     residency: str = "moderate",
     selected_presets: Sequence[str] | None = None,
 ) -> str:

@@ -17,13 +17,16 @@ def test_ask_digest_with_json_schema(mock_post, mock_supervisor, tmp_path: Path)
     }
     mock_post.return_value = mock_response
 
+    from llama_mcp_bridge.config import BridgeConfig
+
     schema = {"type": "object", "properties": {"status": {"type": "string"}}}
-    result = ask_preset(
-        preset="digest",
-        prompt="Extract status",
-        file_paths=[str(sample)],
-        json_schema=schema,
-    )
+    with patch("llama_mcp_bridge.bridge.load_config", return_value=BridgeConfig(sandbox_root=str(tmp_path))):
+        result = ask_preset(
+            preset="digest",
+            prompt="Extract status",
+            file_paths=[str(sample)],
+            json_schema=schema,
+        )
 
     assert result == '{"status": "ok"}'
     mock_supervisor.assert_called_once()
