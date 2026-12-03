@@ -829,6 +829,7 @@ def main() -> None:
     parser.add_argument("--json", action="store_true", help="Emit machine-parseable JSON output.")
     parser.add_argument("--profile", action="store_true", help="Benchmark configured presets against a live llama-server.")
     parser.add_argument("--selftest", action="store_true", help="Run live ask_digest('ping') end-to-end smoke test.")
+    parser.add_argument("--fix", action="store_true", help="Auto-repair missing, damaged, or outdated configs during --selftest.")
     parser.add_argument("--check-update", action="store_true", help="Check Git tags for a newer release.")
     parser.add_argument("--export-config", action="store_true", help="Print effective merged [*] + [preset] models.ini.")
     parser.add_argument("--diff-config", action="store_true", help="Diff current models.ini against tier defaults.")
@@ -950,7 +951,7 @@ def main() -> None:
         print(m_msg)
         return
     if args.selftest:
-        sys.exit(run_selftest(json_output=args.json))
+        sys.exit(run_selftest(json_output=args.json, fix=args.fix))
     if args.profile:
         sys.exit(run_profile_benchmark(load_config(), json_output=args.json))
     if args.check_update:

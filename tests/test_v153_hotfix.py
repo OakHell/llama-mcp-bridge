@@ -124,10 +124,11 @@ def test_select_selftest_preset_prefers_digest_and_sends_system_prompt(tmp_path:
     coder_gguf = tmp_path / "coder.gguf"
     coder_gguf.write_bytes(b"GGUF" + b"\x00" * 10)
 
+    (tmp_path / "bridge.ini").write_text("[bridge]\nschema_version = 3\n\n[search]\n", encoding="utf-8")
     ini = tmp_path / "models.ini"
     ini.write_text(
-        f"[digest]\nmodel = {digest_gguf}\nsystem-prompt = Be concise.\n"
-        f"[coder]\nmodel = {coder_gguf}\n",
+        f"[*]\n\n[digest]\nmodel = {digest_gguf}\nsystem-prompt = Be concise.\nmodalities_in = text\nmodalities_out = text\n"
+        f"[coder]\nmodel = {coder_gguf}\nmodalities_in = text\nmodalities_out = text\n",
         encoding="utf-8",
     )
     assert diagnostics._select_selftest_preset(ini) == "digest"
@@ -179,9 +180,13 @@ def test_select_selftest_preset_none_fails_selftest_cleanly(tmp_path: Path, monk
     """When no text-output GGUF exists on disk, _select_selftest_preset returns None and run_selftest fails cleanly with inline doctor."""
     from llama_mcp_bridge import diagnostics, installer
 
+    (tmp_path / "bridge.ini").write_text("[bridge]\nschema_version = 3\n\n[search]\n", encoding="utf-8")
     missing_gguf = tmp_path / "missing.gguf"
     ini = tmp_path / "models.ini"
-    ini.write_text(f"[digest]\nmodel = {missing_gguf}\n", encoding="utf-8")
+    ini.write_text(
+        f"[*]\n\n[digest]\nmodel = {missing_gguf}\nmodalities_in = text\nmodalities_out = text\n",
+        encoding="utf-8",
+    )
     assert diagnostics._select_selftest_preset(ini) is None
 
     cfg = BridgeConfig(workspace=str(tmp_path), models_ini=str(ini), models_dir=str(tmp_path))
@@ -207,10 +212,14 @@ def test_run_selftest_prints_log_locations_on_inference_failure(tmp_path: Path, 
     """When ask_preset returns an error, run_selftest prints log file locations."""
     from llama_mcp_bridge import diagnostics
 
+    (tmp_path / "bridge.ini").write_text("[bridge]\nschema_version = 3\n\n[search]\n", encoding="utf-8")
     digest_gguf = tmp_path / "digest.gguf"
     digest_gguf.write_bytes(b"GGUF" + b"\x00" * 32)
     ini = tmp_path / "models.ini"
-    ini.write_text(f"[digest]\nmodel = {digest_gguf}\n", encoding="utf-8")
+    ini.write_text(
+        f"[*]\n\n[digest]\nmodel = {digest_gguf}\nmodalities_in = text\nmodalities_out = text\n",
+        encoding="utf-8",
+    )
     server_log = tmp_path / "llama-server.log"
     server_log.write_text("server log line\n", encoding="utf-8")
 
@@ -234,10 +243,14 @@ def test_run_selftest_prints_progress_messages_on_success(tmp_path: Path, monkey
     """Successful non-JSON run_selftest prints progress lines and Selftest PASS [<preset>]."""
     from llama_mcp_bridge import diagnostics
 
+    (tmp_path / "bridge.ini").write_text("[bridge]\nschema_version = 3\n\n[search]\n", encoding="utf-8")
     digest_gguf = tmp_path / "digest.gguf"
     digest_gguf.write_bytes(b"GGUF" + b"\x00" * 32)
     ini = tmp_path / "models.ini"
-    ini.write_text(f"[digest]\nmodel = {digest_gguf}\n", encoding="utf-8")
+    ini.write_text(
+        f"[*]\n\n[digest]\nmodel = {digest_gguf}\nmodalities_in = text\nmodalities_out = text\n",
+        encoding="utf-8",
+    )
 
     cfg = BridgeConfig(workspace=str(tmp_path), models_ini=str(ini), models_dir=str(tmp_path))
     monkeypatch.setattr(diagnostics, "load_config", lambda: cfg)
@@ -249,3 +262,63 @@ def test_run_selftest_prints_progress_messages_on_success(tmp_path: Path, monkey
     assert "Searching for a valid configured text model in models.ini..." in out
     assert "Sending test prompt to 'digest'..." in out
     assert "Selftest PASS [digest]" in out
+
+
+def test_selftest_preflight_fast_fails_on_missing_damaged_and_outdated_configs(
+    tmp_path: Path, monkeypatch, capsys
+) -> None:
+    """Missing, damaged, and outdated configs fast-fail before model scanning with actionable hints and log paths."""
+    from llama_mcp_bridge import diagnostics
+
+    cfg = BridgeConfig(workspace=str(tmp_path), models_ini=str(tmp_path / "models.ini"), models_dir=str(tmp_path))
+    monkeypatch.setattr(diagnostics, "load_config", lambda: cfg)
+
+    # 1. Missing bridge.ini & models.ini
+    assert diagnostics.run_selftest(json_output=False, fix=False) == 1
+    out = capsys.readouterr().out
+    assert "Searching for a valid configured text model in models.ini..." not in out
+    assert "Selftest FAIL: Configuration pre-flight check failed." in out
+    assert "llama-mcp-install --selftest --fix" in out
+    assert f"Logs: llama-server={tmp_path / 'llama-server.log'} (missing)" in out
+
+    # 2. Damaged INI (configparser.Error)
+    (tmp_path / "bridge.ini").write_text("[bridge\nbroken", encoding="utf-8")
+    (tmp_path / "models.ini").write_text("[digest]\nmodel = x.gguf\n", encoding="utf-8")
+    assert diagnostics.run_selftest(json_output=False, fix=False) == 1
+    out = capsys.readouterr().out
+    assert "Searching for a valid configured text model in models.ini..." not in out
+    assert "damaged/unparseable" in out
+    assert f"Logs: llama-server={tmp_path / 'llama-server.log'} (missing)" in out
+
+    # 3. Outdated INI schema
+    (tmp_path / "bridge.ini").write_text("[bridge]\nschema_version = 1\n", encoding="utf-8")
+    (tmp_path / "models.ini").write_text("[digest]\nmodel = x.gguf\n", encoding="utf-8")
+    assert diagnostics.run_selftest(json_output=False, fix=False) == 1
+    out = capsys.readouterr().out
+    assert "Searching for a valid configured text model in models.ini..." not in out
+    assert "llama-mcp-install --migrate-config" in out
+    assert f"Logs: llama-server={tmp_path / 'llama-server.log'} (missing)" in out
+
+
+def test_selftest_fix_repairs_damaged_and_outdated_configs_and_reports_manual_steps(
+    tmp_path: Path, monkeypatch, capsys
+) -> None:
+    """run_selftest(fix=True) backs up damaged INIs, migrates outdated INIs, and reports missing GGUF steps."""
+    from llama_mcp_bridge import diagnostics, installer
+
+    bridge_ini = tmp_path / "bridge.ini"
+    models_ini = tmp_path / "models.ini"
+    bridge_ini.write_text("[bridge\nbroken", encoding="utf-8")
+    models_ini.write_text("[digest]\nmodel = /nonexistent/digest.gguf\n", encoding="utf-8")
+
+    cfg = BridgeConfig(workspace=str(tmp_path), models_ini=str(models_ini), models_dir=str(tmp_path / "models"))
+    monkeypatch.setattr(diagnostics, "load_config", lambda: cfg)
+    monkeypatch.setattr(installer, "_run_doctor", lambda **_: 1)
+
+    rc = diagnostics.run_selftest(json_output=False, fix=True)
+    out = capsys.readouterr().out
+    assert rc == 1
+    assert (tmp_path / "bridge.ini.bak").is_file()
+    assert "Applied configuration repairs:" in out
+    assert "llama-mcp-models --sync" in out
+    assert "Searching for a valid configured text model in models.ini..." in out

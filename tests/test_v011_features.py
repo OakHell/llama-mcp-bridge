@@ -246,6 +246,11 @@ def test_f8_f11_f16_f19_f21_diagnostics_and_config_introspection(
     assert has_update is True
 
     # F16: run_selftest
+    (tmp_path / "bridge.ini").write_text("[bridge]\nschema_version = 3\n\n[search]\n", encoding="utf-8")
+    ini.write_text(
+        f"[*]\nparallel = 1\n\n[digest]\nmodel = {gguf}\nctx-size = 4096\nmodalities_in = text\nmodalities_out = text\n",
+        encoding="utf-8",
+    )
     with (
         patch.dict(os.environ, {"LLAMA_MCP_HOME": str(tmp_path)}),
         patch("llama_mcp_bridge.bridge.ask_preset", return_value="PONG"),
@@ -308,8 +313,11 @@ def test_t23_live_llama_server_version_smoke(tmp_path: Path, monkeypatch: pytest
     ws.mkdir()
     dummy_gguf = ws / "m.gguf"
     dummy_gguf.write_bytes(b"GGUF")
-    (ws / "models.ini").write_text(f"[digest]\nmodel = {dummy_gguf}\n", encoding="utf-8")
-    (ws / "bridge.ini").write_text(f"[bridge]\nworkspace = {ws}\n", encoding="utf-8")
+    (ws / "models.ini").write_text(
+        f"[*]\n\n[digest]\nmodel = {dummy_gguf}\nmodalities_in = text\nmodalities_out = text\n",
+        encoding="utf-8",
+    )
+    (ws / "bridge.ini").write_text(f"[bridge]\nworkspace = {ws}\nschema_version = 3\n\n[search]\n", encoding="utf-8")
     monkeypatch.setenv("LLAMA_MCP_HOME", str(ws))
 
     mock_resp = MagicMock(status_code=200)

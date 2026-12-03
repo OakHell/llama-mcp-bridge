@@ -15,11 +15,11 @@ from typing import Any
 
 import requests
 
-from llama_mcp_bridge.config import BridgeConfig, load_config
+from llama_mcp_bridge.config import BridgeConfig, load_config, migrate_bridge_ini
 from llama_mcp_bridge.gguf_header import parse_gguf_header
 from llama_mcp_bridge.hardware import SystemProfile, detect_hardware
-from llama_mcp_bridge.presets import generate_models_ini
-from llama_mcp_bridge.supervisor import LlamaSupervisor
+from llama_mcp_bridge.presets import generate_models_ini, migrate_models_ini
+from llama_mcp_bridge.supervisor import LlamaSupervisor, materialize_server_models_ini
 
 __all__ = [
     "check_for_update",
@@ -232,14 +232,131 @@ def _format_selftest_log_locations(cfg: BridgeConfig) -> str:
     return f"Logs: {', '.join(parts)}"
 
 
-def run_selftest(json_output: bool = False) -> int:
+def _check_selftest_configs(cfg: BridgeConfig, fix: bool = False, json_output: bool = False) -> bool:
+    """Pre-flight check for bridge.ini and models.ini before selftest model scanning."""
+    workspace = Path(cfg.workspace)
+    bridge_ini = workspace / "bridge.ini"
+    models_ini = Path(cfg.models_ini)
+
+    issues: list[tuple[str, str, str]] = []  # (target, kind, detail)
+
+    if not bridge_ini.is_file():
+        issues.append(("bridge", "missing", f"bridge.ini not found at {bridge_ini}"))
+    else:
+        b_cp = configparser.ConfigParser(interpolation=None)
+        try:
+            b_cp.read(bridge_ini, encoding="utf-8")
+        except configparser.Error as exc:
+            issues.append(("bridge", "damaged", f"bridge.ini is damaged/unparseable ({exc})"))
+        else:
+            try:
+                schema_ver = int(b_cp.get("bridge", "schema_version", fallback="1") or "1")
+            except ValueError:
+                schema_ver = 1
+            if not b_cp.has_section("search") or schema_ver < 3:
+                issues.append(("bridge", "outdated", "bridge.ini schema is outdated (missing [search] or schema_version < 3)"))
+
+    if not models_ini.is_file():
+        issues.append(("models", "missing", f"models.ini not found at {models_ini}"))
+    else:
+        m_cp = configparser.ConfigParser(interpolation=None)
+        try:
+            m_cp.read(models_ini, encoding="utf-8")
+        except configparser.Error as exc:
+            issues.append(("models", "damaged", f"models.ini is damaged/unparseable ({exc})"))
+        else:
+            preset_sections = [s for s in m_cp.sections() if s != "*"]
+            missing_modalities = any(
+                not m_cp.has_option(s, "modalities_in") or not m_cp.has_option(s, "modalities_out")
+                for s in preset_sections
+            )
+            if not m_cp.has_section("*") or missing_modalities:
+                issues.append(("models", "outdated", "models.ini schema is outdated (missing [*] or modalities_in/modalities_out)"))
+
+    if not issues:
+        return True
+
+    if not fix:
+        if json_output:
+            print(
+                json.dumps(
+                    {
+                        "passed": False,
+                        "elapsed_s": 0.0,
+                        "reply": "; ".join(detail for _, _, detail in issues),
+                    },
+                    indent=2,
+                )
+            )
+        else:
+            print("Selftest FAIL: Configuration pre-flight check failed.")
+            for _, kind, detail in issues:
+                print(f"  - {detail}")
+                if kind == "outdated":
+                    print("    Fix with: llama-mcp-install --migrate-config (or --regenerate-config)")
+                else:
+                    print("    Fix with: llama-mcp-install --selftest --fix (or --regenerate-config)")
+            print(_format_selftest_log_locations(cfg))
+        return False
+
+    # fix=True: apply safe repairs
+    fixed_actions: list[str] = []
+    for target, kind, _ in issues:
+        if target == "bridge":
+            if kind in {"missing", "damaged"}:
+                if kind == "damaged" and bridge_ini.is_file():
+                    backup = bridge_ini.with_suffix(".ini.bak")
+                    backup.write_text(bridge_ini.read_text(encoding="utf-8", errors="replace"), encoding="utf-8")
+                    fixed_actions.append(f"Backed up damaged bridge.ini to {backup}")
+                bridge_ini.parent.mkdir(parents=True, exist_ok=True)
+                bridge_ini.write_text(
+                    f"[bridge]\nworkspace = {workspace}\nschema_version = 3\n\n[search]\nsearch_backend = auto\n",
+                    encoding="utf-8",
+                )
+                migrate_bridge_ini(bridge_ini)
+                fixed_actions.append(f"Generated baseline bridge.ini at {bridge_ini}")
+            elif kind == "outdated":
+                changed, msg = migrate_bridge_ini(bridge_ini)
+                fixed_actions.append(msg if changed else f"Migrated bridge.ini at {bridge_ini}")
+        elif target == "models":
+            if kind in {"missing", "damaged"}:
+                if kind == "damaged" and models_ini.is_file():
+                    backup = models_ini.with_suffix(".ini.bak")
+                    backup.write_text(models_ini.read_text(encoding="utf-8", errors="replace"), encoding="utf-8")
+                    fixed_actions.append(f"Backed up damaged models.ini to {backup}")
+                models_ini.parent.mkdir(parents=True, exist_ok=True)
+                models_ini.write_text(
+                    generate_models_ini(detect_hardware(), str(cfg.models_dir), residency=cfg.residency),
+                    encoding="utf-8",
+                )
+                fixed_actions.append(f"Generated baseline models.ini at {models_ini}")
+            elif kind == "outdated":
+                migrate_models_ini(models_ini)
+                fixed_actions.append(f"Migrated models.ini at {models_ini}")
+
+    if models_ini.is_file():
+        materialize_server_models_ini(models_ini)
+        fixed_actions.append("Materialised .cache/models.server.ini")
+
+    if not json_output:
+        print("Applied configuration repairs:")
+        for act in fixed_actions:
+            print(f"  - {act}")
+        print("Note: If GGUF weights are missing on disk, download them with: llama-mcp-models --sync")
+    return True
+
+
+def run_selftest(json_output: bool = False, fix: bool = False) -> int:
     """Run an end-to-end live smoke test against llama-server using an available text-output preset."""
     from llama_mcp_bridge.bridge import ask_preset
     from llama_mcp_bridge.installer import _run_doctor
 
+    cfg = load_config()
+    if not _check_selftest_configs(cfg, fix=fix, json_output=json_output):
+        return 1
+
     if not json_output:
         print("Searching for a valid configured text model in models.ini...")
-    cfg = load_config()
     models_ini = Path(cfg.models_ini)
     selftest_preset = _select_selftest_preset(models_ini)
     if selftest_preset is None:
