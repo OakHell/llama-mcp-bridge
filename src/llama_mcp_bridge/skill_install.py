@@ -4,7 +4,6 @@ from __future__ import annotations
 
 import importlib.resources
 import logging
-import os
 import shutil
 import sys
 from pathlib import Path
@@ -104,12 +103,14 @@ def _install_skill(
             action = "symlink" if symlink else "copy"
             print(f"[DRY-RUN] Would {action} skill to {dest}")
             continue
-        dest.parent.mkdir(parents=True, exist_ok=True)
-        if dest.exists() or dest.is_symlink():
-            dest.unlink()
         if symlink:
-            os.symlink(src, dest)
+            from llama_mcp_bridge.paths import link_or_copy_file
+
+            link_or_copy_file(src, dest)
         else:
+            dest.parent.mkdir(parents=True, exist_ok=True)
+            if dest.exists() or dest.is_symlink():
+                dest.unlink()
             shutil.copy2(src, dest)
         print(f"Installed llama-mcp-setup skill to {dest}")
     return dests

@@ -2,13 +2,19 @@
 
 import os
 import re
+import shutil
 import sys
+import tempfile
+import threading
 from pathlib import Path
 
 __all__ = [
+    "atomic_write_bytes",
+    "atomic_write_text",
     "get_default_workspace",
     "get_named_workspaces_dir",
     "get_pointer_file",
+    "link_or_copy_file",
     "list_named_workspaces",
     "read_named_workspace",
     "read_registered_workspace",
@@ -169,3 +175,65 @@ def resolve_workspace(
         return registered
 
     return get_default_workspace(platform_name)
+
+
+def atomic_write_bytes(
+    target: Path | str,
+    data: bytes,
+    *,
+    skip_if_unchanged: bool = False,
+) -> bool:
+    """Atomically write bytes to target via a unique sibling temp file and os.replace."""
+    dest = Path(target)
+    dest.parent.mkdir(parents=True, exist_ok=True)
+    if skip_if_unchanged and dest.is_file():
+        try:
+            if dest.read_bytes() == data:
+                return False
+        except OSError:
+            pass
+
+    prefix = f".{dest.name}.{os.getpid()}.{threading.get_ident()}."
+    fd, tmp_name = tempfile.mkstemp(prefix=prefix, suffix=".tmp", dir=str(dest.parent))
+    tmp_path = Path(tmp_name)
+    try:
+        with os.fdopen(fd, "wb") as fh:
+            fh.write(data)
+            fh.flush()
+            os.fsync(fh.fileno())
+        os.replace(tmp_path, dest)
+        return True
+    finally:
+        if tmp_path.exists():
+            tmp_path.unlink(missing_ok=True)
+
+
+def atomic_write_text(
+    target: Path | str,
+    text: str,
+    *,
+    encoding: str = "utf-8",
+    skip_if_unchanged: bool = False,
+) -> bool:
+    """Atomically write text to target via atomic_write_bytes."""
+    return atomic_write_bytes(target, text.encode(encoding), skip_if_unchanged=skip_if_unchanged)
+
+
+def link_or_copy_file(
+    source: Path | str,
+    link_path: Path | str,
+    *,
+    force: bool = True,
+) -> str:
+    """Create a symlink at link_path pointing to source, falling back to shutil.copy2 on OSError."""
+    src = Path(source)
+    dst = Path(link_path)
+    dst.parent.mkdir(parents=True, exist_ok=True)
+    if force and (dst.exists() or dst.is_symlink()):
+        dst.unlink(missing_ok=True)
+    try:
+        os.symlink(src, dst)
+        return "symlink"
+    except OSError:
+        shutil.copy2(src, dst)
+        return "copy"

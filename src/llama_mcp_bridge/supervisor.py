@@ -5,7 +5,6 @@ import re
 import signal
 import subprocess
 import sys
-import tempfile
 import threading
 import time
 from collections import deque
@@ -761,31 +760,8 @@ def materialize_server_models_ini(models_ini: Path | str) -> Path:
         kept_lines.append(line)
     content_bytes = "".join(kept_lines).encode("utf-8")
 
+    from llama_mcp_bridge.paths import atomic_write_bytes
+
     with _SERVER_MODELS_INI_LOCK:
-        if out_path.is_file():
-            try:
-                if out_path.read_bytes() == content_bytes:
-                    return out_path
-            except OSError:
-                pass
-        out_path.parent.mkdir(parents=True, exist_ok=True)
-        tmp_name: str | None = None
-        try:
-            with tempfile.NamedTemporaryFile(
-                mode="wb",
-                dir=out_path.parent,
-                prefix=".models.server.",
-                suffix=".tmp",
-                delete=False,
-            ) as tmp_fh:
-                tmp_fh.write(content_bytes)
-                tmp_name = tmp_fh.name
-            os.replace(tmp_name, out_path)
-            tmp_name = None
-        finally:
-            if tmp_name is not None:
-                try:
-                    os.unlink(tmp_name)
-                except OSError:
-                    pass
+        atomic_write_bytes(out_path, content_bytes, skip_if_unchanged=True)
     return out_path

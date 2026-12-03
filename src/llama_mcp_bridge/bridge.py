@@ -620,11 +620,10 @@ def _query_llama_tts(
             )
         if resp.status_code != 200:
             return f"Error: Local TTS endpoint returned status {resp.status_code} ({resp.text[:200]})"
+        from llama_mcp_bridge.paths import atomic_write_bytes
+
         audio_bytes = resp.content
-        output_file.parent.mkdir(parents=True, exist_ok=True)
-        tmp_file = output_file.with_name(f"{output_file.name}.tmp")
-        tmp_file.write_bytes(audio_bytes)
-        tmp_file.replace(output_file)
+        atomic_write_bytes(output_file, audio_bytes)
         return (
             f"Saved TTS audio ({ext}, {len(audio_bytes)} bytes) to {output_file}"
         )
