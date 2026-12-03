@@ -5,10 +5,23 @@ import platform
 import subprocess
 
 __all__ = [
+    "HardwareSnapshot",
     "SystemProfile",
     "classify_vram_tier",
     "detect_hardware",
+    "get_hardware_snapshot",
 ]
+
+
+@dataclasses.dataclass(frozen=True)
+class HardwareSnapshot:
+    """Immutable snapshot of hardware tier and resolved residency limits."""
+
+    tier: str
+    vram_gb: float
+    gpu_vendor: str
+    residency_idle_s: float
+    residency_models_max: int
 
 
 @dataclasses.dataclass(frozen=True)
@@ -246,4 +259,22 @@ def detect_hardware() -> SystemProfile:
         compute_cap=compute_cap,
         distro_family=distro_family,
         tier=tier,
+    )
+
+
+def get_hardware_snapshot(
+    residency: str = "moderate",
+    profile: SystemProfile | None = None,
+) -> HardwareSnapshot:
+    """Return an immutable HardwareSnapshot combining detect_hardware and resolve_residency_settings."""
+    from llama_mcp_bridge.presets import resolve_residency_settings
+
+    prof = profile or detect_hardware()
+    idle_s, models_max = resolve_residency_settings(prof.tier, residency)
+    return HardwareSnapshot(
+        tier=prof.tier,
+        vram_gb=prof.vram_gb,
+        gpu_vendor=prof.gpu_vendor,
+        residency_idle_s=float(idle_s),
+        residency_models_max=int(models_max),
     )

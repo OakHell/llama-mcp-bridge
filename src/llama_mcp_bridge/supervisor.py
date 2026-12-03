@@ -17,6 +17,7 @@ import requests
 from requests.exceptions import ConnectionError, Timeout
 
 from llama_mcp_bridge.config import BridgeConfig
+from llama_mcp_bridge.http_resilience import build_auth_headers
 
 __all__ = [
     "DEFAULT_AUTO_SPAWN",
@@ -231,11 +232,6 @@ class LlamaSupervisor:
                 pass
         return ""
 
-    def _auth_headers(self) -> dict[str, str]:
-        from llama_mcp_bridge.http_resilience import build_auth_headers
-
-        return build_auth_headers(getattr(self.config, "api_key", ""))
-
     def _check_health(self) -> bool:
         """
         Check the health endpoint of the server.
@@ -249,7 +245,7 @@ class LlamaSupervisor:
                 "timeout_seconds",
                 getattr(self.config, "request_timeout_s", DEFAULT_TIMEOUT_SECONDS),
             )
-            headers = self._auth_headers()
+            headers = build_auth_headers(getattr(self.config, "api_key", ""))
             kwargs: dict[str, Any] = {
                 "timeout": min(float(raw_timeout), 2.0),
                 "allow_redirects": True,
@@ -372,7 +368,7 @@ class LlamaSupervisor:
         models: dict[str, str] = {}
         if healthy:
             try:
-                headers = self._auth_headers()
+                headers = build_auth_headers(getattr(self.config, "api_key", ""))
                 get_kwargs: dict[str, Any] = {"timeout": 2}
                 if headers:
                     get_kwargs["headers"] = headers
