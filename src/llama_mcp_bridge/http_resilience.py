@@ -10,6 +10,7 @@ import threading
 import time
 import urllib.error
 import urllib.request
+from collections.abc import Callable, Mapping
 from pathlib import Path
 from typing import Any
 
@@ -19,8 +20,10 @@ __all__ = [
     "DEFAULT_HTTP_CLIENT",
     "CircuitBreakerOpenError",
     "ResilientHttpClient",
+    "build_auth_headers",
     "classify_resource_error",
     "ensure_disk_space",
+    "post_json_with_error_classification",
 ]
 
 _LOGGER = logging.getLogger(__name__)
@@ -154,3 +157,44 @@ class ResilientHttpClient:
 
 
 DEFAULT_HTTP_CLIENT = ResilientHttpClient()
+
+
+def build_auth_headers(
+    api_key: str | None = None,
+    *,
+    extra: Mapping[str, str] | None = None,
+) -> dict[str, str]:
+    """Build HTTP headers with optional Bearer token without mutating caller dicts."""
+    headers: dict[str, str] = dict(extra) if extra is not None else {}
+    if api_key:
+        headers["Authorization"] = f"Bearer {api_key}"
+    return headers
+
+
+def post_json_with_error_classification(
+    url: str,
+    payload: dict[str, Any],
+    *,
+    headers: Mapping[str, str] | None = None,
+    timeout: float = 30.0,
+    stream: bool = False,
+    classifier: Callable[[Exception], tuple[bool, str]] | None = None,
+    post_fn: Callable[..., Any] | None = None,
+) -> tuple[Any | None, tuple[bool, str] | None]:
+    """Execute a JSON POST request and classify transport/HTTP errors uniformly."""
+    import requests
+
+    sender = post_fn or requests.post
+    kwargs: dict[str, Any] = {"json": payload, "timeout": timeout}
+    if headers:
+        kwargs["headers"] = dict(headers)
+    if stream:
+        kwargs["stream"] = True
+
+    try:
+        resp = sender(url, **kwargs)
+        return resp, None
+    except (requests.exceptions.RequestException, urllib.error.URLError, TimeoutError, ConnectionError) as exc:
+        if classifier is not None:
+            return None, classifier(exc)
+        return None, (False, str(exc))

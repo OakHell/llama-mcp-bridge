@@ -232,8 +232,9 @@ class LlamaSupervisor:
         return ""
 
     def _auth_headers(self) -> dict[str, str]:
-        api_key = getattr(self.config, "api_key", "")
-        return {"Authorization": f"Bearer {api_key}"} if api_key else {}
+        from llama_mcp_bridge.http_resilience import build_auth_headers
+
+        return build_auth_headers(getattr(self.config, "api_key", ""))
 
     def _check_health(self) -> bool:
         """

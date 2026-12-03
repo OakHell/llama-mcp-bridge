@@ -45,6 +45,7 @@ from llama_mcp_bridge.discovery import (
     _walk_dir_pruned,
 )
 from llama_mcp_bridge.hardware import SystemProfile, detect_hardware
+from llama_mcp_bridge.http_resilience import build_auth_headers
 from llama_mcp_bridge.hygiene import clean_mcp_output
 from llama_mcp_bridge.logging_utils import configure_logging
 from llama_mcp_bridge.metrics import METRICS, start_metrics_server
@@ -215,7 +216,7 @@ def run_warmup(cfg: BridgeConfig, presets: Sequence[str] | None = None) -> list[
     supervisor = LlamaSupervisor(cfg)
     if not supervisor.ensure_running():
         return []
-    headers = {"Authorization": f"Bearer {cfg.api_key}"} if cfg.api_key else None
+    headers = build_auth_headers(cfg.api_key) or None
     warmed: list[str] = []
     for preset in targets:
         try:
@@ -439,7 +440,7 @@ def query_llama(
         if stream:
             post_kwargs["stream"] = True
         if config.api_key:
-            post_kwargs["headers"] = {"Authorization": f"Bearer {config.api_key}"}
+            post_kwargs["headers"] = build_auth_headers(config.api_key)
 
         response = requests.post(
             f"http://{config.host}:{config.port}/v1/chat/completions",
@@ -600,7 +601,7 @@ def _query_llama_tts(
 
     effective_timeout: float = timeout_s if (timeout_s is not None and timeout_s > 0) else float(config.request_timeout_s)
     ext = output_file.suffix.lstrip(".").lower() or "wav"
-    headers = {"Authorization": f"Bearer {config.api_key}"} if config.api_key else {}
+    headers = build_auth_headers(config.api_key)
     speech_url = f"http://{config.host}:{config.port}/v1/audio/speech"
     tts_url = f"http://{config.host}:{config.port}/tts"
 
@@ -707,7 +708,7 @@ def _count_tokens_or_chars(
         return 0
     should_probe = bool(server_url) and (_probe_state is None or _probe_state[0])
     if should_probe:
-        headers = {"Authorization": f"Bearer {api_key}"} if api_key else {}
+        headers = build_auth_headers(api_key)
         try:
             resp = requests.post(
                 f"{server_url.rstrip('/')}/tokenize",
@@ -1972,7 +1973,7 @@ def warmup_model(
     )
     status = sup.get_status()
     loaded = set(status.get("loaded_models", []))
-    headers = {"Authorization": f"Bearer {cfg.api_key}"} if cfg.api_key else {}
+    headers = build_auth_headers(cfg.api_key)
     base = f"http://{cfg.host}:{cfg.port}"
 
     def _unload(name: str) -> bool:
@@ -2017,7 +2018,7 @@ def unload_model(
     if not _is_preset_allowed(preset, cfg):
         return json.dumps({"ok": False, "preset": preset, "error": f"Access denied for preset '{preset}'."})
     _get_lease_tracker().release(preset)
-    headers = {"Authorization": f"Bearer {cfg.api_key}"} if cfg.api_key else {}
+    headers = build_auth_headers(cfg.api_key)
     base = f"http://{cfg.host}:{cfg.port}"
     try:
         r = requests.post(f"{base}/models/unload", json={"model": preset}, headers=headers, timeout=10)

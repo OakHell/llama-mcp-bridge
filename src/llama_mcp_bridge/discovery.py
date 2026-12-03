@@ -431,7 +431,10 @@ def count_tokens_preflight(
             method="POST",
         )
         if api_key:
-            req.add_header("Authorization", f"Bearer {api_key}")
+            from llama_mcp_bridge.http_resilience import build_auth_headers
+
+            for k, v in build_auth_headers(api_key).items():
+                req.add_header(k, v)
         try:
             with urllib.request.urlopen(req, timeout=2.0) as resp:
                 payload = json.loads(resp.read().decode("utf-8"))
@@ -1301,7 +1304,9 @@ def rank_sections_hybrid(
     inputs = [q_text, *doc_texts]
     headers: dict[str, str] = {"Content-Type": "application/json"}
     if api_key:
-        headers["Authorization"] = f"Bearer {api_key}"
+        from llama_mcp_bridge.http_resilience import build_auth_headers
+
+        headers.update(build_auth_headers(api_key))
     payload: dict[str, object] = {"input": inputs}
     if embeddings_model:
         payload["model"] = embeddings_model
