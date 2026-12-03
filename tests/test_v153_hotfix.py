@@ -176,17 +176,48 @@ def test_select_selftest_preset_picks_smallest_text_output_skipping_embeddings(t
 
 
 def test_select_selftest_preset_none_fails_selftest_cleanly(tmp_path: Path, monkeypatch, capsys) -> None:
-    """When no text-output GGUF exists on disk, _select_selftest_preset returns None and run_selftest fails cleanly."""
-    from llama_mcp_bridge import diagnostics
+    """When no text-output GGUF exists on disk, _select_selftest_preset returns None and run_selftest fails cleanly with inline doctor."""
+    from llama_mcp_bridge import diagnostics, installer
 
+    missing_gguf = tmp_path / "missing.gguf"
     ini = tmp_path / "models.ini"
-    ini.write_text(f"[digest]\nmodel = {tmp_path / 'missing.gguf'}\n", encoding="utf-8")
+    ini.write_text(f"[digest]\nmodel = {missing_gguf}\n", encoding="utf-8")
     assert diagnostics._select_selftest_preset(ini) is None
 
     cfg = BridgeConfig(workspace=str(tmp_path), models_ini=str(ini), models_dir=str(tmp_path))
     monkeypatch.setattr(diagnostics, "load_config", lambda: cfg)
 
+    def fake_doctor(*, json_output: bool = False, verify_sha: bool = False) -> int:
+        print("DOCTOR_INLINE_OUTPUT")
+        return 1
+
+    monkeypatch.setattr(installer, "_run_doctor", fake_doctor)
+
     rc = diagnostics.run_selftest(json_output=False)
     out = capsys.readouterr().out
     assert rc == 1
-    assert "No locally downloaded text-output preset was found" in out
+    assert "Searching for a valid configured text model in models.ini..." in out
+    assert "Selftest FAIL: No valid configured text-generation model found." in out
+    assert str(missing_gguf) in out
+    assert "DOCTOR_INLINE_OUTPUT" in out
+
+
+def test_run_selftest_prints_progress_messages_on_success(tmp_path: Path, monkeypatch, capsys) -> None:
+    """Successful non-JSON run_selftest prints progress lines and Selftest PASS [<preset>]."""
+    from llama_mcp_bridge import diagnostics
+
+    digest_gguf = tmp_path / "digest.gguf"
+    digest_gguf.write_bytes(b"GGUF" + b"\x00" * 32)
+    ini = tmp_path / "models.ini"
+    ini.write_text(f"[digest]\nmodel = {digest_gguf}\n", encoding="utf-8")
+
+    cfg = BridgeConfig(workspace=str(tmp_path), models_ini=str(ini), models_dir=str(tmp_path))
+    monkeypatch.setattr(diagnostics, "load_config", lambda: cfg)
+
+    with patch("llama_mcp_bridge.bridge.ask_preset", return_value="PONG"):
+        rc = diagnostics.run_selftest(json_output=False)
+    out = capsys.readouterr().out
+    assert rc == 0
+    assert "Searching for a valid configured text model in models.ini..." in out
+    assert "Sending test prompt to 'digest'..." in out
+    assert "Selftest PASS [digest]" in out

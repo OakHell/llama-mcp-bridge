@@ -181,20 +181,73 @@ def _select_selftest_preset(models_ini: Path) -> str | None:
     return min(candidates, key=lambda item: item[1])[0]
 
 
+def _describe_selftest_missing_cause(models_ini: Path) -> str:
+    """Return a clear explanation for why no valid text-output preset was found."""
+    if not models_ini.is_file():
+        return f"models.ini was not found at {models_ini}."
+    cp = configparser.ConfigParser(interpolation=None)
+    cp.read(models_ini, encoding="utf-8")
+    missing_paths: list[str] = []
+    text_presets = 0
+    for section in cp.sections():
+        if section == "*":
+            continue
+        embeddings_flag = cp.get(section, "embeddings", fallback="").strip().lower() in {
+            "1",
+            "true",
+            "yes",
+            "on",
+        }
+        if embeddings_flag:
+            continue
+        modalities_out = cp.get(section, "modalities_out", fallback="text").strip().lower()
+        out_tokens = {tok.strip() for tok in modalities_out.split(",") if tok.strip()}
+        if "embedding" in out_tokens or "text" not in out_tokens:
+            continue
+        text_presets += 1
+        model_raw = cp.get(section, "model", fallback="").strip()
+        if not model_raw:
+            missing_paths.append(f"[{section}] (no model path configured)")
+        else:
+            model_path = Path(model_raw).expanduser()
+            if not model_path.is_file():
+                missing_paths.append(f"[{section}] {model_path}")
+    if text_presets == 0:
+        return f"No text-output presets are defined in {models_ini}."
+    return f"Configured GGUF model files do not exist on disk: {', '.join(missing_paths)}."
+
+
 def run_selftest(json_output: bool = False) -> int:
     """Run an end-to-end live smoke test against llama-server using an available text-output preset."""
     from llama_mcp_bridge.bridge import ask_preset
+    from llama_mcp_bridge.installer import _run_doctor
 
+    if not json_output:
+        print("Searching for a valid configured text model in models.ini...")
     cfg = load_config()
-    selftest_preset = _select_selftest_preset(Path(cfg.models_ini))
+    models_ini = Path(cfg.models_ini)
+    selftest_preset = _select_selftest_preset(models_ini)
     if selftest_preset is None:
-        msg = f"No locally downloaded text-output preset was found in {cfg.models_ini}."
+        cause = _describe_selftest_missing_cause(models_ini)
         if json_output:
-            print(json.dumps({"passed": False, "elapsed_s": 0.0, "reply": msg}, indent=2))
+            print(
+                json.dumps(
+                    {
+                        "passed": False,
+                        "elapsed_s": 0.0,
+                        "reply": f"No valid configured text-generation model found. {cause}",
+                    },
+                    indent=2,
+                )
+            )
         else:
-            print(f"Selftest FAIL: {msg}")
+            print("Selftest FAIL: No valid configured text-generation model found.")
+            print(f"Cause: {cause}")
+            _run_doctor(json_output=False)
         return 1
 
+    if not json_output:
+        print(f"Sending test prompt to '{selftest_preset}'...")
     t0 = time.perf_counter()
     reply = ask_preset(preset=selftest_preset, prompt="Reply with exactly: PONG")
     elapsed = time.perf_counter() - t0
