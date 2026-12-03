@@ -15,7 +15,7 @@ from typing import Any
 
 import requests
 
-from llama_mcp_bridge.config import BridgeConfig
+from llama_mcp_bridge.config import BridgeConfig, load_config
 from llama_mcp_bridge.gguf_header import parse_gguf_header
 from llama_mcp_bridge.hardware import SystemProfile, detect_hardware
 from llama_mcp_bridge.presets import generate_models_ini
@@ -142,24 +142,73 @@ def get_model_info(models_ini: Path, preset: str) -> dict[str, Any]:
     return {"preset": preset, "flags": flags, "gguf": gguf_meta}
 
 
+def _select_selftest_preset(models_ini: Path) -> str | None:
+    """Select an on-disk text-output preset from models.ini for --selftest."""
+    if not models_ini.is_file():
+        return None
+    cp = configparser.ConfigParser(interpolation=None)
+    cp.read(models_ini, encoding="utf-8")
+
+    candidates: list[tuple[str, int]] = []
+    for section in cp.sections():
+        if section == "*":
+            continue
+        embeddings_flag = cp.get(section, "embeddings", fallback="").strip().lower() in {
+            "1",
+            "true",
+            "yes",
+            "on",
+        }
+        if embeddings_flag:
+            continue
+        modalities_out = cp.get(section, "modalities_out", fallback="text").strip().lower()
+        out_tokens = {tok.strip() for tok in modalities_out.split(",") if tok.strip()}
+        if "embedding" in out_tokens or "text" not in out_tokens:
+            continue
+        model_raw = cp.get(section, "model", fallback="").strip()
+        if not model_raw:
+            continue
+        model_path = Path(model_raw).expanduser()
+        if not model_path.is_file():
+            continue
+        candidates.append((section, model_path.stat().st_size))
+
+    if not candidates:
+        return None
+    for name, _size in candidates:
+        if name == "digest":
+            return "digest"
+    return min(candidates, key=lambda item: item[1])[0]
+
+
 def run_selftest(json_output: bool = False) -> int:
-    """Run an end-to-end ask_digest('ping') live smoke test against llama-server."""
+    """Run an end-to-end live smoke test against llama-server using an available text-output preset."""
     from llama_mcp_bridge.bridge import ask_preset
 
+    cfg = load_config()
+    selftest_preset = _select_selftest_preset(Path(cfg.models_ini))
+    if selftest_preset is None:
+        msg = f"No locally downloaded text-output preset was found in {cfg.models_ini}."
+        if json_output:
+            print(json.dumps({"passed": False, "elapsed_s": 0.0, "reply": msg}, indent=2))
+        else:
+            print(f"Selftest FAIL: {msg}")
+        return 1
+
     t0 = time.perf_counter()
-    reply = ask_preset(preset="digest", prompt="ping")
+    reply = ask_preset(preset=selftest_preset, prompt="Reply with exactly: PONG")
     elapsed = time.perf_counter() - t0
     passed = bool(reply and reply.strip() and not reply.startswith("Error:"))
     if json_output:
         print(
             json.dumps(
-                {"passed": passed, "elapsed_s": round(elapsed, 3), "reply": reply[:200]},
+                {"passed": passed, "preset": selftest_preset, "elapsed_s": round(elapsed, 3), "reply": reply[:200]},
                 indent=2,
             )
         )
     else:
         status = "PASS" if passed else "FAIL"
-        print(f"Selftest {status} ({elapsed:.2f}s): {reply[:160]}")
+        print(f"Selftest {status} [{selftest_preset}] ({elapsed:.2f}s): {reply[:160]}")
     return 0 if passed else 1
 
 

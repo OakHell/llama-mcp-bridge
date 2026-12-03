@@ -113,3 +113,80 @@ def test_supervisor_spawns_with_sanitised_server_models_ini(tmp_path: Path) -> N
         cmd = popen_mock.call_args[0][0]
         idx = cmd.index("--models-preset")
         assert cmd[idx + 1] == str(tmp_path / ".cache" / "models.server.ini")
+
+
+def test_select_selftest_preset_prefers_digest_and_sends_system_prompt(tmp_path: Path, monkeypatch) -> None:
+    """_select_selftest_preset picks digest when on disk and run_selftest sends its system_prompt."""
+    from llama_mcp_bridge import diagnostics
+
+    digest_gguf = tmp_path / "digest.gguf"
+    digest_gguf.write_bytes(b"GGUF" + b"\x00" * 100)
+    coder_gguf = tmp_path / "coder.gguf"
+    coder_gguf.write_bytes(b"GGUF" + b"\x00" * 10)
+
+    ini = tmp_path / "models.ini"
+    ini.write_text(
+        f"[digest]\nmodel = {digest_gguf}\nsystem-prompt = Be concise.\n"
+        f"[coder]\nmodel = {coder_gguf}\n",
+        encoding="utf-8",
+    )
+    assert diagnostics._select_selftest_preset(ini) == "digest"
+
+    cfg = BridgeConfig(workspace=str(tmp_path), models_ini=str(ini), models_dir=str(tmp_path))
+    monkeypatch.setattr(diagnostics, "load_config", lambda: cfg)
+
+    captured: dict[str, object] = {}
+
+    def fake_ask_preset(*, preset: str, prompt: str) -> str:
+        from llama_mcp_bridge.presets import resolve_preset_metadata
+
+        meta = resolve_preset_metadata(ini, preset)
+        captured["preset"] = preset
+        captured["system_prompt"] = meta.get("system_prompt")
+        return "pong"
+
+    with patch("llama_mcp_bridge.bridge.ask_preset", side_effect=fake_ask_preset):
+        rc = diagnostics.run_selftest(json_output=True)
+
+    assert rc == 0
+    assert captured["preset"] == "digest"
+    assert captured["system_prompt"] == "Be concise."
+
+
+def test_select_selftest_preset_picks_smallest_text_output_skipping_embeddings(tmp_path: Path) -> None:
+    """When digest is missing, pick smallest on-disk text-output preset (including multimodal) and skip embeddings."""
+    from llama_mcp_bridge.diagnostics import _select_selftest_preset
+
+    embed_gguf = tmp_path / "embed.gguf"
+    embed_gguf.write_bytes(b"GGUF" + b"\x00" * 5)
+    vision_gguf = tmp_path / "vision.gguf"
+    vision_gguf.write_bytes(b"GGUF" + b"\x00" * 20)
+    reasoner_gguf = tmp_path / "reasoner.gguf"
+    reasoner_gguf.write_bytes(b"GGUF" + b"\x00" * 200)
+
+    ini = tmp_path / "models.ini"
+    ini.write_text(
+        f"[digest]\nmodel = {tmp_path / 'missing_digest.gguf'}\n"
+        f"[embed]\nmodel = {embed_gguf}\nembeddings = true\nmodalities_out = embedding\n"
+        f"[vision]\nmodel = {vision_gguf}\nmodalities_in = text,image\nmodalities_out = text\n"
+        f"[reasoner]\nmodel = {reasoner_gguf}\nmodalities_out = text\n",
+        encoding="utf-8",
+    )
+    assert _select_selftest_preset(ini) == "vision"
+
+
+def test_select_selftest_preset_none_fails_selftest_cleanly(tmp_path: Path, monkeypatch, capsys) -> None:
+    """When no text-output GGUF exists on disk, _select_selftest_preset returns None and run_selftest fails cleanly."""
+    from llama_mcp_bridge import diagnostics
+
+    ini = tmp_path / "models.ini"
+    ini.write_text(f"[digest]\nmodel = {tmp_path / 'missing.gguf'}\n", encoding="utf-8")
+    assert diagnostics._select_selftest_preset(ini) is None
+
+    cfg = BridgeConfig(workspace=str(tmp_path), models_ini=str(ini), models_dir=str(tmp_path))
+    monkeypatch.setattr(diagnostics, "load_config", lambda: cfg)
+
+    rc = diagnostics.run_selftest(json_output=False)
+    out = capsys.readouterr().out
+    assert rc == 1
+    assert "No locally downloaded text-output preset was found" in out

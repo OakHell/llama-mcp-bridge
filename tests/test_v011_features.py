@@ -246,7 +246,10 @@ def test_f8_f11_f16_f19_f21_diagnostics_and_config_introspection(
     assert has_update is True
 
     # F16: run_selftest
-    with patch("llama_mcp_bridge.bridge.ask_preset", return_value="pong"):
+    with (
+        patch.dict(os.environ, {"LLAMA_MCP_HOME": str(tmp_path)}),
+        patch("llama_mcp_bridge.bridge.ask_preset", return_value="PONG"),
+    ):
         assert run_selftest(json_output=True) == 0
     assert json.loads(capsys.readouterr().out)["passed"] is True
 
@@ -303,7 +306,9 @@ def test_t23_live_llama_server_version_smoke(tmp_path: Path, monkeypatch: pytest
 
     ws = tmp_path / "live_sim"
     ws.mkdir()
-    (ws / "models.ini").write_text("[digest]\nmodel = m.gguf\n", encoding="utf-8")
+    dummy_gguf = ws / "m.gguf"
+    dummy_gguf.write_bytes(b"GGUF")
+    (ws / "models.ini").write_text(f"[digest]\nmodel = {dummy_gguf}\n", encoding="utf-8")
     (ws / "bridge.ini").write_text(f"[bridge]\nworkspace = {ws}\n", encoding="utf-8")
     monkeypatch.setenv("LLAMA_MCP_HOME", str(ws))
 
