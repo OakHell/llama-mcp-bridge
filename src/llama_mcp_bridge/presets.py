@@ -9,10 +9,11 @@ import time
 import urllib.error
 import urllib.parse
 import urllib.request
-from collections.abc import Sequence
+from collections.abc import Mapping, Sequence
 from pathlib import Path
 from typing import Any
 
+from .config import PresetSpec, get_models_ini_snapshot
 from .hardware import SystemProfile
 from .http_resilience import DEFAULT_HTTP_CLIENT, CircuitBreakerOpenError
 
@@ -514,8 +515,10 @@ def regenerate_models_ini(
     return True, f"Regenerated {models_ini_path} ({len(updates_by_sec)} section(s) updated)."
 
 
-def is_embedding_only_preset(preset_cfg: dict[str, str] | configparser.SectionProxy) -> bool:
+def is_embedding_only_preset(preset_cfg: Mapping[str, str] | configparser.SectionProxy | PresetSpec) -> bool:
     """Return True when a preset section is configured exclusively for embeddings."""
+    if isinstance(preset_cfg, PresetSpec):
+        return preset_cfg.is_embedding_only
     emb_flag = str(preset_cfg.get("embeddings", "")).strip().lower()
     if emb_flag in {"true", "1", "yes", "on"}:
         return True
@@ -1222,102 +1225,73 @@ def resolve_preset_metadata(
     show_thinking: bool | None = None,
 ) -> dict[str, Any]:
     """Resolve system-prompt, fallback-preset, embeddings-preset, show_thinking, and modalities."""
-    cp = configparser.ConfigParser(interpolation=None)
-    ini_path = Path(models_ini) if models_ini else None
-    if ini_path and ini_path.is_file():
-        try:
-            cp.read(ini_path, encoding="utf-8")
-        except configparser.Error:
-            pass
+    if not models_ini:
+        return {
+            "system_prompt": system_prompt if system_prompt is not None else "",
+            "fallback_preset": None,
+            "embeddings_preset": None,
+            "show_thinking": bool(show_thinking) if show_thinking is not None else False,
+            "modalities_in": ["text"],
+            "modalities_out": ["text"],
+        }
 
-    def _get_opt(*keys: str) -> str | None:
-        for key in keys:
-            if cp.has_section(preset) and cp.has_option(preset, key):
-                return cp.get(preset, key).strip()
-        for key in keys:
-            if cp.has_section("*") and cp.has_option("*", key):
-                return cp.get("*", key).strip()
-        return None
+    snap = get_models_ini_snapshot(models_ini)
+    spec = snap.presets.get(preset)
 
-    def _read_prompt_file(raw_path: str | None) -> str | None:
-        if not raw_path:
-            return None
-        p = Path(raw_path).expanduser()
-        if not p.is_absolute() and ini_path is not None:
-            p = ini_path.parent / p
-        if p.is_file():
-            try:
-                return p.read_text(encoding="utf-8").strip()
-            except OSError:
-                return None
-        return None
-
-    ini_prompt = _get_opt("system-prompt", "system_prompt")
-    if system_prompt is not None:
-        resolved_prompt = system_prompt
-    elif ini_prompt is not None:
-        resolved_prompt = ini_prompt
+    if spec is not None:
+        resolved_prompt = system_prompt if system_prompt is not None else spec.system_prompt
+        fb = spec.fallback_preset
+        resolved_fallback = fb if (fb and fb.lower() != preset.lower()) else None
+        resolved_embeddings = spec.embeddings_preset
+        if not resolved_embeddings:
+            for sec_name, sec_spec in snap.presets.items():
+                if sec_spec.is_embedding_only:
+                    resolved_embeddings = sec_name
+                    break
+        resolved_thinking = show_thinking if show_thinking is not None else spec.show_thinking
+        modalities_in = list(spec.modalities_in)
+        modalities_out = list(spec.modalities_out)
     else:
-        file_prompt = _read_prompt_file(_get_opt("system-prompt-file", "system_prompt_file"))
-        resolved_prompt = file_prompt if file_prompt is not None else ""
+        g = snap.global_options
+        ini_prompt = (g.get("system-prompt") or g.get("system_prompt") or "").strip() or None
+        if system_prompt is not None:
+            resolved_prompt = system_prompt
+        elif ini_prompt is not None:
+            resolved_prompt = ini_prompt
+        else:
+            sp_file = (g.get("system-prompt-file") or g.get("system_prompt_file") or "").strip()
+            resolved_prompt = ""
+            if sp_file:
+                p = Path(sp_file).expanduser()
+                if not p.is_absolute():
+                    p = Path(snap.path).parent / p
+                if p.is_file():
+                    try:
+                        resolved_prompt = p.read_text(encoding="utf-8").strip()
+                    except OSError:
+                        resolved_prompt = ""
 
-    # fallback-preset: explicit empty-value opt-out on [preset], self-exclusion on [*] inheritance.
-    resolved_fallback: str | None = None
-    preset_has_fb = cp.has_section(preset) and (
-        cp.has_option(preset, "fallback-preset") or cp.has_option(preset, "fallback_preset")
-    )
-    if preset_has_fb:
-        fb_raw = (
-            cp.get(preset, "fallback-preset").strip()
-            if cp.has_option(preset, "fallback-preset")
-            else cp.get(preset, "fallback_preset").strip()
-        )
-        if fb_raw and fb_raw.lower() != preset.lower():
-            resolved_fallback = fb_raw
-    elif cp.has_section("*") and (
-        cp.has_option("*", "fallback-preset") or cp.has_option("*", "fallback_preset")
-    ):
-        fb_raw = (
-            cp.get("*", "fallback-preset").strip()
-            if cp.has_option("*", "fallback-preset")
-            else cp.get("*", "fallback_preset").strip()
-        )
-        if fb_raw and fb_raw.lower() != preset.lower():
-            resolved_fallback = fb_raw
+        fb_raw = (g.get("fallback-preset") or g.get("fallback_preset") or "").strip()
+        resolved_fallback = fb_raw if (fb_raw and fb_raw.lower() != preset.lower()) else None
 
-    # embeddings-preset: [preset] -> [*] -> topmost embedding preset in models.ini -> None.
-    resolved_embeddings: str | None = None
-    emb_opt = _get_opt("embeddings-preset", "embeddings_preset")
-    if emb_opt:
-        resolved_embeddings = emb_opt
-    else:
-        for sec in cp.sections():
-            if sec == "*":
-                continue
-            if is_embedding_only_preset(cp[sec]):
-                resolved_embeddings = sec
-                break
+        emb_opt = (g.get("embeddings-preset") or g.get("embeddings_preset") or "").strip()
+        resolved_embeddings = emb_opt if emb_opt else None
+        if not resolved_embeddings:
+            for sec_name, sec_spec in snap.presets.items():
+                if sec_spec.is_embedding_only:
+                    resolved_embeddings = sec_name
+                    break
 
-    if show_thinking is not None:
-        resolved_thinking = show_thinking
-    else:
-        preset_think = (
-            _parse_bool_flag(cp.get(preset, "show_thinking"))
-            if (cp.has_section(preset) and cp.has_option(preset, "show_thinking"))
-            else None
-        )
-        wild_think = (
-            _parse_bool_flag(cp.get("*", "show_thinking"))
-            if (cp.has_section("*") and cp.has_option("*", "show_thinking"))
-            else None
-        )
-        resolved_thinking = (
-            preset_think if preset_think is not None else (wild_think if wild_think is not None else False)
-        )
-    raw_in = _get_opt("modalities_in")
-    raw_out = _get_opt("modalities_out")
-    modalities_in = [m.strip() for m in raw_in.split(",") if m.strip()] if raw_in else ["text"]
-    modalities_out = [m.strip() for m in raw_out.split(",") if m.strip()] if raw_out else ["text"]
+        if show_thinking is not None:
+            resolved_thinking = show_thinking
+        else:
+            wild_think = _parse_bool_flag(g.get("show_thinking")) if "show_thinking" in g else None
+            resolved_thinking = wild_think if wild_think is not None else False
+
+        raw_in = g.get("modalities_in", "")
+        raw_out = g.get("modalities_out", "")
+        modalities_in = [m.strip() for m in raw_in.split(",") if m.strip()] if raw_in else ["text"]
+        modalities_out = [m.strip() for m in raw_out.split(",") if m.strip()] if raw_out else ["text"]
 
     return {
         "system_prompt": resolved_prompt,
