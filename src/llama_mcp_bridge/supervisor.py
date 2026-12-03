@@ -757,8 +757,10 @@ def materialize_server_models_ini(models_ini: Path | str) -> Path:
         kept_lines.append(line)
     content_bytes = "".join(kept_lines).encode("utf-8")
 
+    from llama_mcp_bridge.config import invalidate_models_ini_snapshot
     from llama_mcp_bridge.paths import atomic_write_bytes
 
+    invalidate_models_ini_snapshot(src_path)
     with _SERVER_MODELS_INI_LOCK:
         atomic_write_bytes(out_path, content_bytes, skip_if_unchanged=True)
     return out_path
