@@ -44,7 +44,7 @@ from llama_mcp_bridge.discovery import (
     _standalone_rel_path,
     _walk_dir_pruned,
 )
-from llama_mcp_bridge.hardware import SystemProfile, detect_hardware
+from llama_mcp_bridge.hardware import SystemProfile, detect_hardware, get_hardware_snapshot
 from llama_mcp_bridge.http_resilience import build_auth_headers
 from llama_mcp_bridge.hygiene import clean_mcp_output
 from llama_mcp_bridge.logging_utils import configure_logging
@@ -1953,8 +1953,6 @@ def warmup_model(
     When NOT to use: One-off queries or stingy residency setups where models unload immediately.
     Behavior: Enforces models_max; skips reload and extends the active lease if already warm, evicts the oldest unleased idle model when full, or returns {"ok": false, "error": ...} if all slots hold unexpired leases.
     """
-    from llama_mcp_bridge.presets import resolve_residency_settings
-
     cfg = load_config()
     if not _is_preset_allowed(preset, cfg):
         return json.dumps({"ok": False, "error": f"Access denied for preset '{preset}'."})
@@ -1963,8 +1961,8 @@ def warmup_model(
     if not sup.ensure_running():
         return json.dumps({"ok": False, "error": "llama-server failed to start."})
 
-    tier = _get_cached_hardware().tier
-    default_idle, default_max = resolve_residency_settings(tier, cfg.residency)
+    hw = get_hardware_snapshot(cfg.residency, profile=_get_cached_hardware())
+    default_idle, default_max = int(hw.residency_idle_s), hw.residency_models_max
     models_max = cfg.models_max if cfg.models_max > 0 else default_max
     idle_s = (
         idle_timeout_seconds
