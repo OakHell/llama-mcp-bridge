@@ -352,10 +352,10 @@ class LlamaSupervisor:
         if raw_ini:
             ini_path = Path(raw_ini)
             if ini_path.is_file():
-                cp = configparser.ConfigParser(interpolation=None)
+                from llama_mcp_bridge.config import get_models_ini_snapshot
+
                 try:
-                    cp.read(ini_path, encoding="utf-8")
-                    return [sec for sec in cp.sections() if sec != "*"]
+                    return list(get_models_ini_snapshot(ini_path).presets.keys())
                 except configparser.Error:
                     pass
         return list(_VALID_PRESETS)

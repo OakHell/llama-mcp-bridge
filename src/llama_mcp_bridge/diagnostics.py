@@ -15,7 +15,13 @@ from typing import Any
 
 import requests
 
-from llama_mcp_bridge.config import BridgeConfig, load_config, migrate_bridge_ini
+from llama_mcp_bridge.config import (
+    BridgeConfig,
+    get_models_ini_snapshot,
+    invalidate_models_ini_snapshot,
+    load_config,
+    migrate_bridge_ini,
+)
 from llama_mcp_bridge.gguf_header import parse_gguf_header
 from llama_mcp_bridge.hardware import SystemProfile, detect_hardware
 from llama_mcp_bridge.presets import generate_models_ini, migrate_models_ini
@@ -146,29 +152,15 @@ def _select_selftest_preset(models_ini: Path) -> str | None:
     """Select an on-disk text-output preset from models.ini for --selftest."""
     if not models_ini.is_file():
         return None
-    cp = configparser.ConfigParser(interpolation=None)
-    cp.read(models_ini, encoding="utf-8")
+    snap = get_models_ini_snapshot(models_ini)
 
     candidates: list[tuple[str, int]] = []
-    for section in cp.sections():
-        if section == "*":
+    for section, spec in snap.presets.items():
+        if spec.is_embedding_only or "text" not in spec.modalities_out:
             continue
-        embeddings_flag = cp.get(section, "embeddings", fallback="").strip().lower() in {
-            "1",
-            "true",
-            "yes",
-            "on",
-        }
-        if embeddings_flag:
+        if not spec.model_path:
             continue
-        modalities_out = cp.get(section, "modalities_out", fallback="text").strip().lower()
-        out_tokens = {tok.strip() for tok in modalities_out.split(",") if tok.strip()}
-        if "embedding" in out_tokens or "text" not in out_tokens:
-            continue
-        model_raw = cp.get(section, "model", fallback="").strip()
-        if not model_raw:
-            continue
-        model_path = Path(model_raw).expanduser()
+        model_path = Path(spec.model_path).expanduser()
         if not model_path.is_file():
             continue
         candidates.append((section, model_path.stat().st_size))
@@ -185,31 +177,17 @@ def _describe_selftest_missing_cause(models_ini: Path) -> str:
     """Return a clear explanation for why no valid text-output preset was found."""
     if not models_ini.is_file():
         return f"models.ini was not found at {models_ini}."
-    cp = configparser.ConfigParser(interpolation=None)
-    cp.read(models_ini, encoding="utf-8")
+    snap = get_models_ini_snapshot(models_ini)
     missing_paths: list[str] = []
     text_presets = 0
-    for section in cp.sections():
-        if section == "*":
-            continue
-        embeddings_flag = cp.get(section, "embeddings", fallback="").strip().lower() in {
-            "1",
-            "true",
-            "yes",
-            "on",
-        }
-        if embeddings_flag:
-            continue
-        modalities_out = cp.get(section, "modalities_out", fallback="text").strip().lower()
-        out_tokens = {tok.strip() for tok in modalities_out.split(",") if tok.strip()}
-        if "embedding" in out_tokens or "text" not in out_tokens:
+    for section, spec in snap.presets.items():
+        if spec.is_embedding_only or "text" not in spec.modalities_out:
             continue
         text_presets += 1
-        model_raw = cp.get(section, "model", fallback="").strip()
-        if not model_raw:
+        if not spec.model_path:
             missing_paths.append(f"[{section}] (no model path configured)")
         else:
-            model_path = Path(model_raw).expanduser()
+            model_path = Path(spec.model_path).expanduser()
             if not model_path.is_file():
                 missing_paths.append(f"[{section}] {model_path}")
     if text_presets == 0:
@@ -335,6 +313,7 @@ def _check_selftest_configs(cfg: BridgeConfig, fix: bool = False, json_output: b
                 fixed_actions.append(f"Migrated models.ini at {models_ini}")
 
     if models_ini.is_file():
+        invalidate_models_ini_snapshot(models_ini)
         materialize_server_models_ini(models_ini)
         fixed_actions.append("Materialised .cache/models.server.ini")
 

@@ -10,17 +10,25 @@ import logging
 import os
 import sys
 import tempfile
+import threading
+from collections.abc import Mapping
 from dataclasses import dataclass, field, fields, replace
 from pathlib import Path
+from types import MappingProxyType
 
 from llama_mcp_bridge.paths import resolve_workspace
 
 __all__ = [
     "CURRENT_SCHEMA_VERSION",
     "BridgeConfig",
+    "IniSnapshot",
+    "PresetSpec",
     "get_config_home",
+    "get_models_ini_snapshot",
+    "invalidate_models_ini_snapshot",
     "load_config",
     "migrate_bridge_ini",
+    "read_ini_safely",
     "resolve_path",
 ]
 
@@ -334,3 +342,145 @@ def migrate_bridge_ini(bridge_ini: Path, dry_run: bool = False) -> tuple[bool, s
         tmp_path = Path(tf.name)
     tmp_path.replace(bridge_ini)
     return True, f"Migrated {bridge_ini} (v{current_ver} -> v{CURRENT_SCHEMA_VERSION}); backup saved to {backup_path}."
+
+
+@dataclass(frozen=True)
+class PresetSpec:
+    """Immutable specification for a single [preset] section in models.ini."""
+
+    modalities_in: tuple[str, ...]
+    modalities_out: tuple[str, ...]
+    system_prompt: str
+    fallback_preset: str | None
+    embeddings_preset: str | None
+    show_thinking: bool
+    ctx_size: int
+    model_path: str
+    is_embedding_only: bool
+    raw_options: Mapping[str, str]
+
+
+@dataclass(frozen=True)
+class IniSnapshot:
+    """Immutable mtime_ns-keyed snapshot of a parsed models.ini file."""
+
+    path: str
+    mtime_ns: int
+    size: int
+    sections: tuple[str, ...]
+    global_options: Mapping[str, str]
+    presets: Mapping[str, PresetSpec]
+
+
+_INI_SNAPSHOT_LOCK = threading.Lock()
+_INI_SNAPSHOT_CACHE: dict[str, IniSnapshot] = {}
+
+
+def read_ini_safely(path: Path | str) -> configparser.ConfigParser:
+    """Read an INI file with interpolation disabled."""
+    cp = configparser.ConfigParser(interpolation=None)
+    p = Path(path)
+    if p.is_file():
+        cp.read(p, encoding="utf-8")
+    return cp
+
+
+def _parse_modalities_tuple(raw: str, default: tuple[str, ...] = ("text",)) -> tuple[str, ...]:
+    parts = tuple(tok.strip().lower() for tok in raw.split(",") if tok.strip())
+    return parts if parts else default
+
+
+def _build_ini_snapshot(models_ini: Path, mtime_ns: int, size: int) -> IniSnapshot:
+    cp = read_ini_safely(models_ini)
+    global_raw: dict[str, str] = dict(cp["*"]) if cp.has_section("*") else {}
+    global_proxy: Mapping[str, str] = MappingProxyType(global_raw)
+
+    presets_dict: dict[str, PresetSpec] = {}
+    for section in cp.sections():
+        if section == "*":
+            continue
+        merged: dict[str, str] = {**global_raw, **dict(cp[section])}
+        mod_in = _parse_modalities_tuple(merged.get("modalities_in", "text"))
+        mod_out = _parse_modalities_tuple(merged.get("modalities_out", "text"))
+        emb_flag = merged.get("embeddings", "").strip().lower() in {"1", "true", "yes", "on"}
+        is_emb_only = emb_flag or ("embedding" in mod_out)
+
+        sys_prompt = merged.get("system_prompt") or merged.get("system-prompt") or ""
+        if not sys_prompt:
+            sp_file = (merged.get("system_prompt_file") or merged.get("system-prompt-file") or "").strip()
+            if sp_file:
+                sp_path = Path(sp_file).expanduser()
+                if not sp_path.is_absolute():
+                    sp_path = models_ini.parent / sp_path
+                if sp_path.is_file():
+                    sys_prompt = sp_path.read_text(encoding="utf-8").strip()
+
+        fb_raw = (merged.get("fallback_preset") or merged.get("fallback-preset") or "").strip()
+        if fb_raw.lower() in {"", "none", "off", "false"}:
+            fb_preset: str | None = None
+        else:
+            fb_preset = fb_raw
+
+        emb_raw = (merged.get("embeddings_preset") or merged.get("embeddings-preset") or "").strip()
+        emb_preset: str | None = emb_raw if emb_raw else None
+
+        show_think_raw = (merged.get("show_thinking") or merged.get("show-thinking") or "").strip().lower()
+        show_thinking = show_think_raw in {"1", "true", "yes", "on"}
+
+        ctx_raw = (merged.get("ctx-size") or merged.get("ctx_size") or "0").strip()
+        try:
+            ctx_size = int(ctx_raw)
+        except ValueError:
+            ctx_size = 0
+
+        model_path = merged.get("model", "").strip()
+        presets_dict[section] = PresetSpec(
+            modalities_in=mod_in,
+            modalities_out=mod_out,
+            system_prompt=sys_prompt,
+            fallback_preset=fb_preset,
+            embeddings_preset=emb_preset,
+            show_thinking=show_thinking,
+            ctx_size=ctx_size,
+            model_path=model_path,
+            is_embedding_only=is_emb_only,
+            raw_options=MappingProxyType(merged),
+        )
+
+    return IniSnapshot(
+        path=str(models_ini),
+        mtime_ns=mtime_ns,
+        size=size,
+        sections=tuple(cp.sections()),
+        global_options=global_proxy,
+        presets=MappingProxyType(presets_dict),
+    )
+
+
+def get_models_ini_snapshot(models_ini: Path | str) -> IniSnapshot:
+    """Return a cached immutable IniSnapshot keyed by (resolved_path, st_mtime_ns, st_size)."""
+    p = Path(models_ini).expanduser().resolve()
+    key = str(p)
+    try:
+        st = p.stat()
+        mtime_ns, size = st.st_mtime_ns, st.st_size
+    except OSError:
+        mtime_ns, size = -1, -1
+
+    with _INI_SNAPSHOT_LOCK:
+        cached = _INI_SNAPSHOT_CACHE.get(key)
+        if cached is not None and cached.mtime_ns == mtime_ns and cached.size == size:
+            return cached
+        snap = _build_ini_snapshot(p, mtime_ns, size)
+        _INI_SNAPSHOT_CACHE[key] = snap
+        return snap
+
+
+def invalidate_models_ini_snapshot(models_ini: Path | str | None = None) -> None:
+    """Invalidate cached IniSnapshot for a specific models.ini path or all paths."""
+    with _INI_SNAPSHOT_LOCK:
+        if models_ini is None:
+            _INI_SNAPSHOT_CACHE.clear()
+        else:
+            key = str(Path(models_ini).expanduser().resolve())
+            _INI_SNAPSHOT_CACHE.pop(key, None)
