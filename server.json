@@ -3,7 +3,7 @@
   "name": "io.github.OakHell/llama-mcp-bridge",
   "title": "llama-mcp-bridge",
   "description": "Hardware-aware MCP bridge for llama.cpp with multimodal, hybrid search, and token-budgeted context.",
-  "version": "1.5.2",
+  "version": "1.5.3",
   "repository": {
     "url": "https://github.com/OakHell/llama-mcp-bridge",
     "source": "github"
@@ -12,7 +12,7 @@
     {
       "registryType": "pypi",
       "identifier": "llama-mcp-bridge",
-      "version": "1.5.2",
+      "version": "1.5.3",
       "transport": {
         "type": "stdio"
       }

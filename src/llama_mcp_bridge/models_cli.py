@@ -31,6 +31,7 @@ from llama_mcp_bridge.presets import (
     remove_models_from_ini,
     resolve_hf_gguf_repo,
 )
+from llama_mcp_bridge.supervisor import materialize_server_models_ini
 
 __all__ = [
     "_configured_presets",
@@ -320,6 +321,7 @@ def _print_models_list(
                         link_m,
                         mmproj_path=link_mm,
                     )
+                    materialize_server_models_ini(models_ini)
                     console.print(f"[green]Created preset [{preset_name}] -> {link_m}[/green]")
 
 
@@ -414,6 +416,7 @@ def _handle_custom_add(
         ctx_size=rec_ctx,
         n_gpu_layers=rec_ngl,
     )
+    materialize_server_models_ini(models_ini)
     if rec_ctx is not None:
         print(
             f"Disclaimer: Heuristic auto-tuning for '{preset_name}' is an estimate; "
@@ -566,6 +569,7 @@ def main() -> None:
             model_path=linked_m,
             mmproj_path=linked_mm,
         )
+        materialize_server_models_ini(models_ini)
         print(f"Linked canonical '{args.canonical}' -> preset '{preset_name}' ({linked_m})")
         return
 
@@ -636,6 +640,7 @@ def main() -> None:
             print(f"[DRY-RUN] Would add presets {add_targets} to {models_ini}")
         else:
             merge_models_ini(models_ini, profile, cfg.residency, models_dir, add_targets)
+            materialize_server_models_ini(models_ini)
         _download_tier_models(profile, models_dir, dry_run=args.dry_run, presets=add_targets)
         return
     if remove_targets:
@@ -646,6 +651,7 @@ def main() -> None:
             print("Cancelled.")
             return
         deleted = remove_models_from_ini(models_ini, remove_targets, models_dir, delete_files=True)
+        materialize_server_models_ini(models_ini)
         print(f"Removed {remove_targets}. Deleted unreferenced files: {deleted}")
         if any(p not in _VALID_PRESETS for p in remove_targets):
             print("Reminder: Restart active MCP clients (Claude Code, Cursor, Cline, Antigravity) so tools/list refreshes.")
@@ -657,6 +663,7 @@ def main() -> None:
     to_remove = [p for p in _VALID_PRESETS if p in current - chosen]
     if to_add and not args.dry_run:
         merge_models_ini(models_ini, profile, cfg.residency, models_dir, to_add)
+        materialize_server_models_ini(models_ini)
         _download_tier_models(profile, models_dir, dry_run=False, presets=to_add)
     if (
         to_remove
@@ -664,6 +671,7 @@ def main() -> None:
         and (args.yes or (sys.stdin.isatty() and Confirm.ask(f"Remove unchecked presets {to_remove}?", default=False)))
     ):
         remove_models_from_ini(models_ini, to_remove, models_dir, delete_files=True)
+        materialize_server_models_ini(models_ini)
     if not to_add and not to_remove:
         print("No preset changes selected.")
 

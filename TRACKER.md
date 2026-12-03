@@ -51,6 +51,9 @@
 ## Released: v1.2.0
 - [x] **Two-tier canonical model storage & lifecycle (`presets.py`, `model_download.py`, `models_cli.py`, `installer.py`):** Added `models/canonical/<model-stem-slug>/` + `models/<preset>/` symlinks, `llama-mcp-models import` / `add --canonical`, two-table `list --no-prompt`, two-pass `prune_unreferenced_models()`, external path preservation in `_rewrite_models_ini_dir()`, and `llama-server.pid` cross-process `--stop`.
 
+## Released: `v1.5.3`
+- [x] **Hotfix (`supervisor.py`, `bridge.py`, `service_install.py`, `models_cli.py`, `tests/test_v153_hotfix.py`):** Added `materialize_server_models_ini()` to strip bridge-only keys into `.cache/models.server.ini` atomically, updated `LlamaSupervisor` and `service_install.py` to pass `--models-preset` to `.cache/models.server.ini`, and wired synchronous refresh into `check_and_reload_models_ini()` and `models_cli.py`.
+
 ## Released: `v1.5.2`
 - [x] **Hotfix (`config.py`, `bridge.py`, `inspector.py`, `tests/test_v152_hotfix.py`):** Prevented `load_config()` from defaulting `config.sandbox_root` to `config.workspace`, aligned `ask_batch()` with `Path.cwd()` fallback, and hardened `inspector.py` to parse `<tool_call>` XML blocks and return corrective observations for malformed blocks.
 

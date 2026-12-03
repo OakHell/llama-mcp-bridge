@@ -2,6 +2,9 @@
 
 For upcoming milestones, see [ROADMAP.md](ROADMAP.md). For the full issue and feature checklist, see [TRACKER.md](TRACKER.md).
 
+### `v1.5.3` — Runtime `models.server.ini` Materialisation & Synchronous Reload Sync (Shipped)
+Added `materialize_server_models_ini()` in `supervisor.py` to strip bridge-only metadata keys into `.cache/models.server.ini` atomically, updated `LlamaSupervisor` and `service_install.py` to point `--models-preset` at the sanitised file, and wired synchronous refresh into `check_and_reload_models_ini()` (`bridge.py`) and `models_cli.py`.
+
 ### `v1.5.2` — `sandbox_root` `Path.cwd()` Fallback & XML `<tool_call>` Inspection Hardening (Shipped)
 Prevented `load_config()` from defaulting `config.sandbox_root` to `config.workspace`, aligned `ask_batch()` with the `Path.cwd()` fallback, and hardened `inspector.py` to parse `<tool_call><function=...>...</function></tool_call>` XML blocks without leaking raw XML tags.
 

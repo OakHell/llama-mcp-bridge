@@ -1,5 +1,10 @@
 # Changelog
 
+## [1.5.3] - 2026-12-03
+
+- **Fixed:** Added `materialize_server_models_ini()` in `supervisor.py` to strip bridge-owned metadata keys into `.cache/models.server.ini` atomically and skip no-op rewrites, and updated `LlamaSupervisor` and `service_install.py` to pass `--models-preset` to the sanitised file.
+- **Fixed:** Updated `check_and_reload_models_ini()` in `bridge.py` and `models_cli.py` to synchronously refresh `.cache/models.server.ini` on initial snapshot, live `models.ini` edits, and CLI preset changes.
+
 ## [1.5.2] - 2026-12-03
 
 - **Fixed:** Prevented `load_config()` in `config.py` from defaulting `config.sandbox_root` to `config.workspace` (`LLAMA_MCP_HOME`), allowing `ask_preset()` and `search_files()` to fall back to `Path.cwd()` when `sandbox_root` is omitted.

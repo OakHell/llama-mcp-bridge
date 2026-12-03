@@ -461,8 +461,19 @@ def _install_reboot_crontab(server_bin: str, models_ini: str, host: str, port: i
 
 def _generate_service_file(dry_run: bool) -> None:
     """Generate an OS-specific service unit or startup task."""
+    from llama_mcp_bridge.supervisor import materialize_server_models_ini
+
     cfg = load_config()
     server_bin = cfg.llama_server_bin or "llama-server"
+    server_models_ini = (
+        str(materialize_server_models_ini(cfg.models_ini))
+        if cfg.models_ini and Path(cfg.models_ini).is_file() and not dry_run
+        else (
+            str(Path(cfg.models_ini).parent / ".cache" / "models.server.ini")
+            if cfg.models_ini
+            else ""
+        )
+    )
 
     if sys.platform == "win32":
         workspace = Path(cfg.workspace)
@@ -470,7 +481,7 @@ def _generate_service_file(dry_run: bool) -> None:
         bat_content = (
             "@echo off\n"
             'cd /d "%~dp0"\n'
-            f'start "" /B "{server_bin}" --models-preset "{cfg.models_ini}" '
+            f'start "" /B "{server_bin}" --models-preset "{server_models_ini}" '
             f"--host {cfg.host} --port {cfg.port}\n"
         )
         schtasks_cmd = [
@@ -509,7 +520,7 @@ def _generate_service_file(dry_run: bool) -> None:
             "  <array>\n"
             f"    <string>{server_bin}</string>\n"
             "    <string>--models-preset</string>\n"
-            f"    <string>{cfg.models_ini}</string>\n"
+            f"    <string>{server_models_ini}</string>\n"
             "    <string>--host</string>\n"
             f"    <string>{cfg.host}</string>\n"
             "    <string>--port</string>\n"
@@ -549,7 +560,7 @@ def _generate_service_file(dry_run: bool) -> None:
                 "After=network.target\n\n"
                 "[Service]\n"
                 f"WorkingDirectory={cfg.workspace}\n"
-                f"ExecStart={server_bin} --models-preset {cfg.models_ini} "
+                f"ExecStart={server_bin} --models-preset {server_models_ini} "
                 f"--host {cfg.host} --port {cfg.port}\n"
                 "Restart=on-failure\n\n"
                 "[Install]\n"
@@ -571,25 +582,25 @@ def _generate_service_file(dry_run: bool) -> None:
             return
 
         _inst_attr("_install_reboot_crontab", _install_reboot_crontab)(
-            server_bin, cfg.models_ini, cfg.host, cfg.port, dry_run
+            server_bin, server_models_ini, cfg.host, cfg.port, dry_run
         )
         print(
             "\nOpenRC reference (/etc/init.d/llama-server):\n"
             f'command="{server_bin}"\n'
-            f'command_args="--models-preset {cfg.models_ini} --host {cfg.host} --port {cfg.port}"\n'
+            f'command_args="--models-preset {server_models_ini} --host {cfg.host} --port {cfg.port}"\n'
             "command_background=true\n"
         )
         return
 
     if sys.platform.startswith(("freebsd", "openbsd", "netbsd")):
         _inst_attr("_install_reboot_crontab", _install_reboot_crontab)(
-            server_bin, cfg.models_ini, cfg.host, cfg.port, dry_run
+            server_bin, server_models_ini, cfg.host, cfg.port, dry_run
         )
         print(
             "\nFreeBSD rc.d template (/usr/local/etc/rc.d/llama_server via daemon(8)):\n"
             'command="/usr/sbin/daemon"\n'
             f'command_args="-f -P /var/run/llama_server.pid {server_bin} '
-            f'--models-preset {cfg.models_ini} --host {cfg.host} --port {cfg.port}"\n'
+            f'--models-preset {server_models_ini} --host {cfg.host} --port {cfg.port}"\n'
         )
         return
 

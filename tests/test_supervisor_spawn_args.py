@@ -56,7 +56,9 @@ def test_start_server_passes_host_port_models_and_residency(
     cmd = popen.call_args.args[0]
     assert "--host" in cmd and cmd[cmd.index("--host") + 1] == "127.0.0.1"
     assert "--port" in cmd and cmd[cmd.index("--port") + 1] == "8099"
-    assert "--models-preset" in cmd and cmd[cmd.index("--models-preset") + 1] == str(models_ini)
+    assert "--models-preset" in cmd and cmd[cmd.index("--models-preset") + 1] == str(
+        tmp_path / ".cache" / "models.server.ini"
+    )
     assert "--models-dir" in cmd and cmd[cmd.index("--models-dir") + 1] == str(models_dir)
     assert "--models-max" in cmd and cmd[cmd.index("--models-max") + 1] == str(expected_max)
     assert "--sleep-idle-seconds" in cmd and cmd[cmd.index("--sleep-idle-seconds") + 1] == str(expected_sleep)

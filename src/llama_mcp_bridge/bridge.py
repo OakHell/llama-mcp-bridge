@@ -44,7 +44,11 @@ from llama_mcp_bridge.hygiene import clean_mcp_output
 from llama_mcp_bridge.logging_utils import configure_logging
 from llama_mcp_bridge.metrics import METRICS, start_metrics_server
 from llama_mcp_bridge.paths import resolve_workspace
-from llama_mcp_bridge.supervisor import LlamaSupervisor, classify_inference_error
+from llama_mcp_bridge.supervisor import (
+    LlamaSupervisor,
+    classify_inference_error,
+    materialize_server_models_ini,
+)
 
 mcp = FastMCP("Local Model Specialist")
 _LOGGER = logging.getLogger(__name__)
@@ -104,10 +108,14 @@ def check_and_reload_models_ini(ctx: Any = None, target_mcp: FastMCP | None = No
             snap = _snapshot_models_ini(ini_path)
         if _MODELS_INI_STATE is None:
             _MODELS_INI_STATE = snap
+            if ini_path.is_file():
+                materialize_server_models_ini(ini_path)
             return False
         if snap == _MODELS_INI_STATE:
             return False
         _MODELS_INI_STATE = snap
+        if ini_path.is_file():
+            materialize_server_models_ini(ini_path)
     _register_configured_tools(target_mcp)
     session = getattr(ctx, "session", None)
     sender = getattr(session, "send_tool_list_changed", None) or getattr(ctx, "send_tool_list_changed", None)
