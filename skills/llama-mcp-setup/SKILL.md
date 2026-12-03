@@ -76,13 +76,13 @@ Non-login shells often omit `~/.local/bin` (POSIX) or `%USERPROFILE%\.local\bin`
   llama-mcp-models add my_preset --canonical my-model
   llama-mcp-models list --no-prompt
   ```
-- **Per-preset `system_prompt`, `show_thinking` & Modalities:** `models.ini` (`[*]` and `[preset]`) supports `system_prompt`, `show_thinking`, `modalities_in`, and `modalities_out`. `llama-mcp-bridge` passes `models.ini` directly to `llama-server` without shadow copies and downgrades bridge-key warnings to `INFO`. Per-call `system_prompt` and `show_thinking` overrides are available on `ask_preset` and `ask_batch` (`json_schema` always forces `show_thinking = False`).
+- **Per-preset `system_prompt`, `show_thinking` & Modalities:** `models.ini` (`[*]` and `[preset]`) supports `system_prompt`, `show_thinking`, `modalities_in`, and `modalities_out`. `llama-mcp-bridge` sanitises `models.ini` into `.cache/models.server.ini` (stripping bridge-owned metadata keys before passing `--models-preset` to `llama-server`) and refreshes it automatically on live edits and CLI writes. Per-call `system_prompt` and `show_thinking` overrides are available on `ask_preset` and `ask_batch` (`json_schema` always forces `show_thinking = False`).
 
 ### Black-Box Diagnostic Decision Tree
 Always run black-box CLI diagnostics before inspecting source code or logs:
 
 1. **`llama-mcp-install --verify-all`** (or `--doctor`) — Checks Hugging Face URLs, `bridge.ini` & `models.ini`, `schema_version` (`--migrate-config` if outdated), `llama-server` binary, GGUF files (`--verify-sha` optional), case-folded `mmproj` path collisions, and `/health` (`Standby` when `auto_spawn = true`). Use `--log-format json` on any CLI for machine-parseable logs.
-2. **`llama-mcp-install --selftest`** — Runs a live `ask_preset(preset="digest", prompt="ping")` smoke test against `llama-server`.
+2. **`llama-mcp-install --selftest`** (or `--selftest --fix`) — Runs pre-flight `bridge.ini`/`models.ini` validation, selects an on-disk text-output preset (preferring `digest`, injecting `system-prompt`), and runs a live smoke test against `llama-server`; failures report exact `llama-server.log` / audit log paths and inline `--doctor` diagnostics.
 3. **`llama-mcp-ps`** — Shows `ONLINE` / `STANDBY (auto-spawn)` / `OFFLINE`, active `residency`, VRAM tier, and `LOADED` / `IDLE` presets.
 4. **`llama-mcp-install --verify-models`** — Checks Hugging Face starter-pack URLs and suggests live GGUF alternatives on 404.
 5. **Common Failures:**

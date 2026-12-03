@@ -1,7 +1,8 @@
 # Troubleshooting
 
 ## 1. `--doctor` reports `Standby`
-This is normal when `auto_spawn = true` in `bridge.ini`. `llama-server` spawns lazily on the first MCP tool call. Run `llama-mcp-install --selftest` to verify end-to-end auto-spawn.
+This is normal when `auto_spawn = true` in `bridge.ini`. `llama-server` spawns lazily on the first MCP tool call. Run `llama-mcp-install --selftest` (or `--selftest --fix` to auto-repair/migrate configs) to verify end-to-end auto-spawn; failures print exact `llama-server.log` / audit log paths and inline `--doctor` diagnostics.
+Note: `llama-server` receives a runtime-sanitised `.cache/models.server.ini` (with bridge-owned metadata keys stripped), refreshed automatically on `models.ini` live edits and CLI writes.
 
 ## 2. Newly added preset not recognised by `ask_preset`
 Ensure the `[<name>]` section is present in `models.ini` (and not excluded by `allowed_presets` in `bridge.ini`). `llama-mcp-bridge` hot-reloads `models.ini` automatically, so `ask_preset(preset="<name>", ...)` works immediately without restarting your MCP client.

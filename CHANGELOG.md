@@ -4,6 +4,7 @@
 
 - **Fixed:** Added `materialize_server_models_ini()` in `supervisor.py` to strip bridge-owned metadata keys into `.cache/models.server.ini` atomically and skip no-op rewrites, and updated `LlamaSupervisor` and `service_install.py` to pass `--models-preset` to the sanitised file.
 - **Fixed:** Updated `check_and_reload_models_ini()` in `bridge.py` and `models_cli.py` to synchronously refresh `.cache/models.server.ini` on initial snapshot, live `models.ini` edits, and CLI preset changes.
+- **Added:** Updated `run_selftest()` in `diagnostics.py` (and `--fix` in `installer.py`) with pre-flight `bridge.ini`/`models.ini` validation (fast-failing on missing, damaged, or outdated schemas), `--selftest --fix` auto-repair/migration, on-disk text-output preset selection (preferring `digest`, injecting `system-prompt`, deterministic `"Reply with exactly: PONG"` prompt), inline `--doctor` diagnostics, and `llama-server.log` / audit log path reporting on failure.
 
 ## [1.5.2] - 2026-12-03
 

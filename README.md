@@ -62,7 +62,8 @@ Verify your setup and wire it into your MCP client:
 
 ```bash
 llama-mcp-install --doctor      # Standby is normal when auto_spawn = true
-llama-mcp-install --selftest    # Live end-to-end ask_preset(preset="digest") check
+llama-mcp-install --selftest        # Live end-to-end text-preset check (pre-flight config + log paths)
+llama-mcp-install --selftest --fix  # Auto-repair/migrate missing, damaged, or outdated INIs before selftest
 ```
 
 Add to your MCP client's `mcpServers` config (then reload/restart the client; see [docs/config.md](docs/config.md) for `LLAMA_MCP_HOME` details):

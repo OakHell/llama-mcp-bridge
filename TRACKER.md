@@ -53,6 +53,7 @@
 
 ## Released: `v1.5.3`
 - [x] **Hotfix (`supervisor.py`, `bridge.py`, `service_install.py`, `models_cli.py`, `tests/test_v153_hotfix.py`):** Added `materialize_server_models_ini()` to strip bridge-only keys into `.cache/models.server.ini` atomically, updated `LlamaSupervisor` and `service_install.py` to pass `--models-preset` to `.cache/models.server.ini`, and wired synchronous refresh into `check_and_reload_models_ini()` and `models_cli.py`.
+- [x] **Hotfix (`diagnostics.py`, `installer.py`, `tests/test_v153_hotfix.py`):** Enhanced `--selftest` with pre-flight `bridge.ini`/`models.ini` validation, `--selftest --fix` auto-repair/migration, on-disk text-output preset fallback (preferring `digest`, injecting `system-prompt`), inline `--doctor` diagnostics, and `llama-server.log` / audit log path reporting on failure.
 
 ## Released: `v1.5.2`
 - [x] **Hotfix (`config.py`, `bridge.py`, `inspector.py`, `tests/test_v152_hotfix.py`):** Prevented `load_config()` from defaulting `config.sandbox_root` to `config.workspace`, aligned `ask_batch()` with `Path.cwd()` fallback, and hardened `inspector.py` to parse `<tool_call>` XML blocks and return corrective observations for malformed blocks.
