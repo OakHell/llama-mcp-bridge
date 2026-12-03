@@ -217,6 +217,21 @@ def _describe_selftest_missing_cause(models_ini: Path) -> str:
     return f"Configured GGUF model files do not exist on disk: {', '.join(missing_paths)}."
 
 
+def _format_selftest_log_locations(cfg: BridgeConfig) -> str:
+    """Format resolved server and optional audit log paths with on-disk existence."""
+    workspace = Path(cfg.workspace)
+    server_log = Path(cfg.server_log) if cfg.server_log else workspace / "llama-server.log"
+    server_state = "exists" if server_log.is_file() else "missing"
+    parts = [f"llama-server={server_log} ({server_state})"]
+    if cfg.audit_log:
+        audit_path = Path(cfg.audit_log)
+        if not audit_path.is_absolute():
+            audit_path = workspace / audit_path
+        audit_state = "exists" if audit_path.is_file() else "missing"
+        parts.append(f"audit={audit_path} ({audit_state})")
+    return f"Logs: {', '.join(parts)}"
+
+
 def run_selftest(json_output: bool = False) -> int:
     """Run an end-to-end live smoke test against llama-server using an available text-output preset."""
     from llama_mcp_bridge.bridge import ask_preset
@@ -243,6 +258,7 @@ def run_selftest(json_output: bool = False) -> int:
         else:
             print("Selftest FAIL: No valid configured text-generation model found.")
             print(f"Cause: {cause}")
+            print(_format_selftest_log_locations(cfg))
             _run_doctor(json_output=False)
         return 1
 
@@ -262,6 +278,8 @@ def run_selftest(json_output: bool = False) -> int:
     else:
         status = "PASS" if passed else "FAIL"
         print(f"Selftest {status} [{selftest_preset}] ({elapsed:.2f}s): {reply[:160]}")
+        if not passed:
+            print(_format_selftest_log_locations(cfg))
     return 0 if passed else 1
 
 

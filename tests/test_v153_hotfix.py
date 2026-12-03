@@ -199,7 +199,35 @@ def test_select_selftest_preset_none_fails_selftest_cleanly(tmp_path: Path, monk
     assert "Searching for a valid configured text model in models.ini..." in out
     assert "Selftest FAIL: No valid configured text-generation model found." in out
     assert str(missing_gguf) in out
+    assert f"Logs: llama-server={tmp_path / 'llama-server.log'} (missing)" in out
     assert "DOCTOR_INLINE_OUTPUT" in out
+
+
+def test_run_selftest_prints_log_locations_on_inference_failure(tmp_path: Path, monkeypatch, capsys) -> None:
+    """When ask_preset returns an error, run_selftest prints log file locations."""
+    from llama_mcp_bridge import diagnostics
+
+    digest_gguf = tmp_path / "digest.gguf"
+    digest_gguf.write_bytes(b"GGUF" + b"\x00" * 32)
+    ini = tmp_path / "models.ini"
+    ini.write_text(f"[digest]\nmodel = {digest_gguf}\n", encoding="utf-8")
+    server_log = tmp_path / "llama-server.log"
+    server_log.write_text("server log line\n", encoding="utf-8")
+
+    cfg = BridgeConfig(
+        workspace=str(tmp_path),
+        models_ini=str(ini),
+        models_dir=str(tmp_path),
+        server_log=str(server_log),
+    )
+    monkeypatch.setattr(diagnostics, "load_config", lambda: cfg)
+
+    with patch("llama_mcp_bridge.bridge.ask_preset", return_value="Error: connection refused"):
+        rc = diagnostics.run_selftest(json_output=False)
+    out = capsys.readouterr().out
+    assert rc == 1
+    assert "Selftest FAIL [digest]" in out
+    assert f"Logs: llama-server={server_log} (exists)" in out
 
 
 def test_run_selftest_prints_progress_messages_on_success(tmp_path: Path, monkeypatch, capsys) -> None:
