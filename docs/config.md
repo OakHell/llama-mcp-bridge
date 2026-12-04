@@ -41,8 +41,8 @@ Passing `idle_timeout_seconds` to `warmup_model` overrides `sleep_idle_seconds` 
 ## Audio & Multimedia Preset Keys (`v1.3.0`)
 
 - `mmproj = ...` automatically enables vision/image input (`image_path` / `render_paths`) without requiring a redundant `modalities_in` key in `models.ini`.
-- `modalities_in = text,audio` (with `mmproj = ...`) is required to enable `audio_path` / `audio_paths` on `ask_preset` and `ask_batch`.
-- `modalities_out = audio` routes `ask_preset` / `ask_batch` to `POST /v1/audio/speech` (falling back to `POST /tts`) and writes the resulting audio file to the workspace-bounded `output_path`.
+- `modalities_in = text,audio` (with `mmproj = ...`) is required to enable `audio_paths` on `ask_preset`.
+- `modalities_out = audio` routes `ask_preset` to `POST /v1/audio/speech` (falling back to `POST /tts`) and writes the resulting audio file to the workspace-bounded `output_path`.
 - `[renderers]` in `bridge.ini` (`schema_version = 2`, updated via `llama-mcp-install --migrate-config` alongside `models.ini` `modalities_in` / `modalities_out` backfill) persists `pdf_renderer` (`pdftoppm` -> `mutool` -> `gs` -> `gswin64c` -> `magick` -> `none`) and `svg_renderer` (`rsvg-convert` -> `inkscape` -> `resvg` -> `magick` -> `none`).
 
 ## Search Backend (`[search]`, `schema_version = 3`)

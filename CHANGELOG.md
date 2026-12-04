@@ -1,5 +1,16 @@
 # Changelog
 
+## [1.6.0] - 2026-12-04
+
+- **Removed:** Removed the deprecated `ask_batch` MCP tool (use `ask_preset(prompt=[...])` instead), restoring the strict 5-tool MCP surface (`get_bridge_status`, `ask_preset`, `search_files`, `warmup_model`, `unload_model`).
+- **Changed:** Data-Oriented Design (DOD) consolidation across core modules:
+  - Added immutable `mtime_ns`-keyed `IniSnapshot` / `PresetSpec` caching, `read_ini_safely()`, `load_ini()`, `write_ini_atomic()`, `parse_schema_version()`, and `_inst_attr()` in `config.py`.
+  - Added `atomic_write_bytes()`, `atomic_write_text()`, and `link_or_copy_file()` in `paths.py`.
+  - Added `build_auth_headers()` and `post_json_with_error_classification()` in `http_resilience.py`.
+  - Added immutable `HardwareSnapshot` and `get_hardware_snapshot()` in `hardware.py`.
+  - Consolidated preset preflight, metadata, and CLI workflow helpers in `presets.py`, and deduplicated OOM/error handling in `bridge.py`.
+- **Tests:** Added AST regression tests enforcing a strict acyclic module-level import DAG (`test_v160_hardware_cleanup.py`) and zero duplicate/near-duplicate functions (`test_v160_duplicate_functions.py`).
+
 ## [1.5.3] - 2026-12-03
 
 - **Fixed:** Added `materialize_server_models_ini()` in `supervisor.py` to strip bridge-owned metadata keys into `.cache/models.server.ini` atomically and skip no-op rewrites, and updated `LlamaSupervisor` and `service_install.py` to pass `--models-preset` to the sanitised file.

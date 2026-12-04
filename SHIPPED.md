@@ -2,6 +2,9 @@
 
 For upcoming milestones, see [ROADMAP.md](ROADMAP.md). For the full issue and feature checklist, see [TRACKER.md](TRACKER.md).
 
+### `v1.6.0` — Data-Oriented Consolidation & `ask_batch` Removal (Shipped)
+Removed the deprecated `ask_batch` MCP tool (consolidated into `ask_preset(prompt=[...])`), introduced immutable `mtime_ns`-keyed `IniSnapshot` / `PresetSpec` caching (`config.py`), `HardwareSnapshot` (`hardware.py`), shared atomic writes/symlinks (`paths.py`), shared auth-header/error-classification helpers (`http_resilience.py`), and added AST regression tests for acyclic module-level imports and duplicate-function detection.
+
 ### `v1.5.3` — Runtime `models.server.ini` Materialisation & Synchronous Reload Sync (Shipped)
 Added `materialize_server_models_ini()` in `supervisor.py` to strip bridge-only metadata keys into `.cache/models.server.ini` atomically, updated `LlamaSupervisor` and `service_install.py` to point `--models-preset` at the sanitised file, and wired synchronous refresh into `check_and_reload_models_ini()` (`bridge.py`) and `models_cli.py`. Enhanced `--selftest` (`diagnostics.py`, `installer.py --fix`) with pre-flight `bridge.ini`/`models.ini` validation, `--selftest --fix` auto-repair, on-disk text-output preset selection (preferring `digest`, injecting `system-prompt`), inline `--doctor` diagnostics, and log path reporting.
 

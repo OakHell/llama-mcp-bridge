@@ -10,8 +10,8 @@
 - **Config File Preservation:** Never overwrite an existing user `models.ini` or `bridge.ini` without explicit consent or schema migration logic, and always parse INI files with `ConfigParser(interpolation=None)`.
 
 ## 3. MCP Tool Surface & Local Delegation (`local-ai`)
-- **5 Static MCP Tools Only:** `llama-mcp-bridge` exposes exactly five static tools: `get_bridge_status`, `ask_preset`, `ask_batch`, `warmup_model`, and `unload_model`. Never reference unexposed per-preset tool names (`ask_coder`, `ask_digest`, etc.) in MCP tool docstrings or schemas.
-- **Delegation Scope:** Use `ask_preset` / `ask_batch` (`digest`, `coder`, `reasoner`, `vision`, `analyst` presets configured in `models.ini`) for bounded single-file checks, structured JSON extraction, or isolated sub-tasks—never for whole-repository audits.
+- **5 Static MCP Tools Only:** `llama-mcp-bridge` exposes exactly five static tools: `get_bridge_status`, `ask_preset`, `search_files`, `warmup_model`, and `unload_model`. Never reference unexposed per-preset tool names (`ask_coder`, `ask_digest`, etc.) or removed tools (`ask_batch`) in MCP tool docstrings or schemas.
+- **Delegation Scope:** Use `ask_preset` (`digest`, `coder`, `reasoner`, `vision`, `analyst` presets configured in `models.ini`) for bounded single-file checks, structured JSON extraction, or isolated sub-tasks—never for whole-repository audits.
 
 ## 4. Verification Standard & Release Workflow
 - **Quality Gate:** Run `make check` (`uv run ruff check .`, `uv run mypy src`, `uv run pytest -v`) before every commit.

@@ -73,3 +73,12 @@ flowchart TD
    - **`bridge.py` ↔ `enterprise/`:** Opt-in lazy import gated by `--enterprise` / `enterprise_mode = true`.
 
 5. **Heuristic Preset Routing (`F24` — `presets.py`):** `rank_presets_by_heuristics()` scores candidate presets using GGUF header geometry (`bpw`, `kv_bytes_per_token`, `params_b`) and live `llama-server` residency (`GET /models`) to prefer warm presets under `stingy`/`moderate` residency.
+
+
+## Data-Oriented Consolidation
+
+- **Immutable `IniSnapshot` (`config.py`):** `get_models_ini_snapshot()` caches parsed `models.ini` sections as frozen `PresetSpec` / `IniSnapshot` dataclasses keyed by `(resolved_path, st_mtime_ns, st_size)`, eliminating per-call `ConfigParser` reads.
+- **Shared Atomic I/O (`paths.py`):** `atomic_write_bytes()`, `atomic_write_text()`, and `link_or_copy_file()` provide cross-platform temp-file + `os.replace()` writes and symlink/copy fallbacks.
+- **Shared HTTP & Auth (`http_resilience.py`):** `build_auth_headers()` and `post_json_with_error_classification()` centralise Bearer auth and OOM/timeout classification.
+- **Hardware Snapshot (`hardware.py`):** `HardwareSnapshot` and `get_hardware_snapshot()` combine hardware tier detection with residency limits.
+- **Static Invariants:** Enforced via `tests/test_v160_hardware_cleanup.py` (strict acyclic module-level import DAG) and `tests/test_v160_duplicate_functions.py` (AST duplicate-function detection).

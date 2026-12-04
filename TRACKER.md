@@ -51,6 +51,9 @@
 ## Released: v1.2.0
 - [x] **Two-tier canonical model storage & lifecycle (`presets.py`, `model_download.py`, `models_cli.py`, `installer.py`):** Added `models/canonical/<model-stem-slug>/` + `models/<preset>/` symlinks, `llama-mcp-models import` / `add --canonical`, two-table `list --no-prompt`, two-pass `prune_unreferenced_models()`, external path preservation in `_rewrite_models_ini_dir()`, and `llama-server.pid` cross-process `--stop`.
 
+## Released: `v1.6.0`
+- [x] **DOD Consolidation & `ask_batch` Removal (`config.py`, `paths.py`, `http_resilience.py`, `hardware.py`, `presets.py`, `bridge.py`):** Removed deprecated `ask_batch` MCP tool, added `IniSnapshot`/`PresetSpec` (`mtime_ns`-keyed), `HardwareSnapshot`, `atomic_write_bytes`/`link_or_copy_file`, `build_auth_headers`/`post_json_with_error_classification`, and AST DAG + duplicate-function regression tests (`test_v160_*.py`).
+
 ## Released: `v1.5.3`
 - [x] **Hotfix (`supervisor.py`, `bridge.py`, `service_install.py`, `models_cli.py`, `tests/test_v153_hotfix.py`):** Added `materialize_server_models_ini()` to strip bridge-only keys into `.cache/models.server.ini` atomically, updated `LlamaSupervisor` and `service_install.py` to pass `--models-preset` to `.cache/models.server.ini`, and wired synchronous refresh into `check_and_reload_models_ini()` and `models_cli.py`.
 - [x] **Hotfix (`diagnostics.py`, `installer.py`, `tests/test_v153_hotfix.py`):** Enhanced `--selftest` with pre-flight `bridge.ini`/`models.ini` validation, `--selftest --fix` auto-repair/migration, on-disk text-output preset fallback (preferring `digest`, injecting `system-prompt`), inline `--doctor` diagnostics, and `llama-server.log` / audit log path reporting on failure.
