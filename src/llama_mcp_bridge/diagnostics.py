@@ -15,6 +15,7 @@ from typing import Any
 
 import requests
 
+from llama_mcp_bridge._stage_cli_workflows import get_selftest_preset as _select_selftest_preset
 from llama_mcp_bridge._stage_ini_ops import load_ini, parse_schema_version
 from llama_mcp_bridge.config import (
     BridgeConfig,
@@ -145,31 +146,6 @@ def get_model_info(models_ini: Path, preset: str) -> dict[str, Any]:
         except (ValueError, OSError):
             gguf_meta = None
     return {"preset": preset, "flags": flags, "gguf": gguf_meta}
-
-
-def _select_selftest_preset(models_ini: Path) -> str | None:
-    """Select an on-disk text-output preset from models.ini for --selftest."""
-    if not models_ini.is_file():
-        return None
-    snap = get_models_ini_snapshot(models_ini)
-
-    candidates: list[tuple[str, int]] = []
-    for section, spec in snap.presets.items():
-        if spec.is_embedding_only or "text" not in spec.modalities_out:
-            continue
-        if not spec.model_path:
-            continue
-        model_path = Path(spec.model_path).expanduser()
-        if not model_path.is_file():
-            continue
-        candidates.append((section, model_path.stat().st_size))
-
-    if not candidates:
-        return None
-    for name, _size in candidates:
-        if name == "digest":
-            return "digest"
-    return min(candidates, key=lambda item: item[1])[0]
 
 
 def _describe_selftest_missing_cause(models_ini: Path) -> str:

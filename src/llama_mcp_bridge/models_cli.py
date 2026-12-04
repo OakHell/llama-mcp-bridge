@@ -16,6 +16,12 @@ from rich.prompt import Confirm, Prompt
 from rich.table import Table
 from rich.text import Text
 
+from llama_mcp_bridge._stage_cli_workflows import (
+    get_configured_presets as _configured_presets,
+)
+from llama_mcp_bridge._stage_cli_workflows import (
+    preset_total_size_gb as _preset_total_size_gb,
+)
 from llama_mcp_bridge.config import load_config
 from llama_mcp_bridge.gguf_header import parse_gguf_header, recommend_gguf_tuning
 from llama_mcp_bridge.hardware import SystemProfile, detect_hardware
@@ -142,20 +148,6 @@ def select_presets_interactive(
             elif key in ("\r", "\n"):
                 return [p for p in _VALID_PRESETS if p in selected]
             live.update(_render_selector(cursor), refresh=True)
-
-
-def _configured_presets(models_ini: Path, include_custom: bool = False) -> set[str]:
-    if not models_ini.is_file():
-        return set()
-    cp = configparser.ConfigParser(interpolation=None)
-    cp.read(models_ini, encoding="utf-8")
-    if include_custom:
-        return {s for s in cp.sections() if s != "*"}
-    return {s for s in cp.sections() if s in _VALID_PRESETS}
-
-
-def _preset_total_size_gb(tier: str, preset: str) -> float:
-    return sum(s["size_gb"] for s in get_tier_model_specs(tier, presets=[preset]))
 
 
 def _preset_disk_status(
