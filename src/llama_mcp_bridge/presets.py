@@ -550,9 +550,9 @@ def install_embedding_preset(
             "modalities_in": str(spec["modalities_in"]),
             "modalities_out": str(spec["modalities_out"]),
         }
-        models_ini_path.parent.mkdir(parents=True, exist_ok=True)
-        with models_ini_path.open("w", encoding="utf-8") as fh:
-            cp.write(fh)
+        from llama_mcp_bridge._stage_ini_ops import write_ini_atomic
+
+        write_ini_atomic(models_ini_path, cp)
     return preset_name, link_path
 
 
@@ -1398,10 +1398,9 @@ def migrate_models_layout(
         raise
 
     if moves and not dry_run:
-        tmp_ini = models_ini.with_suffix(".ini.tmp")
-        with tmp_ini.open("w", encoding="utf-8") as fh:
-            cp.write(fh)
-        tmp_ini.replace(models_ini)
+        from llama_mcp_bridge._stage_ini_ops import write_ini_atomic
+
+        write_ini_atomic(models_ini, cp)
     return moves
 
 
