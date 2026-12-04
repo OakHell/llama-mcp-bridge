@@ -15,18 +15,24 @@ from typing import Any
 
 import requests
 
-from llama_mcp_bridge._stage_cli_workflows import get_selftest_preset as _select_selftest_preset
-from llama_mcp_bridge._stage_ini_ops import load_ini, parse_schema_version
 from llama_mcp_bridge.config import (
     BridgeConfig,
     get_models_ini_snapshot,
     invalidate_models_ini_snapshot,
     load_config,
+    load_ini,
     migrate_bridge_ini,
+    parse_schema_version,
 )
 from llama_mcp_bridge.gguf_header import parse_gguf_header
 from llama_mcp_bridge.hardware import SystemProfile, detect_hardware
-from llama_mcp_bridge.presets import generate_models_ini, migrate_models_ini
+from llama_mcp_bridge.presets import (
+    generate_models_ini,
+    migrate_models_ini,
+)
+from llama_mcp_bridge.presets import (
+    get_selftest_preset as _select_selftest_preset,
+)
 from llama_mcp_bridge.supervisor import LlamaSupervisor, materialize_server_models_ini
 
 __all__ = [

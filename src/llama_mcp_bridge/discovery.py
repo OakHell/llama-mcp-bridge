@@ -25,8 +25,6 @@ from typing import Literal
 
 import pathspec
 
-from llama_mcp_bridge._stage_discovery_pipeline import _cosine_similarity, fuse_rrf_rankings
-
 __all__ = [
     "DEFAULT_IGNORES",
     "SectionChunk",
@@ -1248,6 +1246,30 @@ def rank_sections_bm25(
 
     scored.sort(reverse=True)
     return [item[2] for item in scored]
+
+
+def fuse_rrf_rankings(
+    bm25_ranked: Sequence[SectionChunk],
+    semantic_ranked: Sequence[SectionChunk],
+    *,
+    k: int = 60,
+) -> list[SectionChunk]:
+    """Fuse two ranked SectionChunk lists via Reciprocal Rank Fusion: 1/(k+r_bm25) + 1/(k+r_sem)."""
+    scores: dict[SectionChunk, float] = {}
+    for rank, sec in enumerate(bm25_ranked, start=1):
+        scores[sec] = scores.get(sec, 0.0) + 1.0 / (k + rank)
+    for rank, sec in enumerate(semantic_ranked, start=1):
+        scores[sec] = scores.get(sec, 0.0) + 1.0 / (k + rank)
+    return sorted(scores.keys(), key=lambda s: scores[s], reverse=True)
+
+
+def _cosine_similarity(a: Sequence[float], b: Sequence[float]) -> float:
+    dot = sum(x * y for x, y in zip(a, b, strict=True))
+    na = math.sqrt(sum(x * x for x in a))
+    nb = math.sqrt(sum(y * y for y in b))
+    if na == 0.0 or nb == 0.0:
+        return 0.0
+    return dot / (na * nb)
 
 
 def rank_sections_hybrid(

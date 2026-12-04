@@ -16,12 +16,6 @@ from rich.prompt import Confirm, Prompt
 from rich.table import Table
 from rich.text import Text
 
-from llama_mcp_bridge._stage_cli_workflows import (
-    get_configured_presets as _configured_presets,
-)
-from llama_mcp_bridge._stage_cli_workflows import (
-    preset_total_size_gb as _preset_total_size_gb,
-)
 from llama_mcp_bridge.config import load_config
 from llama_mcp_bridge.gguf_header import parse_gguf_header, recommend_gguf_tuning
 from llama_mcp_bridge.hardware import SystemProfile, detect_hardware
@@ -36,6 +30,12 @@ from llama_mcp_bridge.presets import (
     prune_unreferenced_models,
     remove_models_from_ini,
     resolve_hf_gguf_repo,
+)
+from llama_mcp_bridge.presets import (
+    get_configured_presets as _configured_presets,
+)
+from llama_mcp_bridge.presets import (
+    preset_total_size_gb as _preset_total_size_gb,
 )
 from llama_mcp_bridge.supervisor import materialize_server_models_ini
 

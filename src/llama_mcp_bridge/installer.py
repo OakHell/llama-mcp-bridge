@@ -17,7 +17,6 @@ from rich.progress import Progress
 from rich.prompt import Confirm, Prompt
 from rich.table import Table
 
-from llama_mcp_bridge._stage_ini_ops import load_ini, parse_schema_version
 from llama_mcp_bridge.client_config import (
     _HARNESS_GUIDES,
     _build_mcp_snippet,
@@ -30,7 +29,9 @@ from llama_mcp_bridge.config import (
     CURRENT_SCHEMA_VERSION,
     get_config_home,
     load_config,
+    load_ini,
     migrate_bridge_ini,
+    parse_schema_version,
 )
 from llama_mcp_bridge.diagnostics import (
     check_for_update,
