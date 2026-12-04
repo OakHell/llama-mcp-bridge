@@ -27,6 +27,7 @@ from fastmcp import Context, FastMCP
 from mcp.types import ToolAnnotations
 from pydantic import Field
 
+from llama_mcp_bridge._stage_bridge_inference import _handle_inference_error
 from llama_mcp_bridge._stage_bridge_preflight import (
     _check_not_embedding_only,
     _resolve_preset_ctx_size,
@@ -57,7 +58,6 @@ from llama_mcp_bridge.metrics import METRICS, start_metrics_server
 from llama_mcp_bridge.paths import resolve_workspace
 from llama_mcp_bridge.supervisor import (
     LlamaSupervisor,
-    classify_inference_error,
     materialize_server_models_ini,
 )
 
@@ -304,69 +304,6 @@ def _collect_image_uris(
     return uris, None
 
 
-def _try_oom_fallback(
-    *,
-    config: BridgeConfig,
-    model: str,
-    fallback_preset: str | None,
-    attempted_presets: set[str],
-    system_prompt: str,
-    prompt: str,
-    max_tokens: int,
-    timeout: int,
-    image_data_uris: list[str] | None,
-    audio_parts: list[dict[str, Any]] | None,
-    json_schema: dict[str, Any] | None,
-    stream: bool,
-    timeout_s: float | None,
-    ctx: Any,
-    show_thinking: bool,
-) -> str | None:
-    """Attempt OOM fallback to fallback_preset if configured, unvisited, and modality-compatible."""
-    if not fallback_preset or fallback_preset.lower() in attempted_presets:
-        return None
-    if not config.models_ini:
-        return None
-    ini_path = Path(config.models_ini)
-    if not ini_path.is_file():
-        return None
-    cp = configparser.ConfigParser(interpolation=None)
-    try:
-        cp.read(ini_path, encoding="utf-8")
-    except configparser.Error:
-        return None
-    if not cp.has_section(fallback_preset):
-        return None
-    from llama_mcp_bridge.presets import resolve_preset_metadata
-
-    fb_meta = resolve_preset_metadata(config.models_ini, fallback_preset)
-    fb_mods_in = [str(m).strip().lower() for m in fb_meta.get("modalities_in", ["text"])]
-    if image_data_uris and "image" not in fb_mods_in:
-        return None
-    if audio_parts and "audio" not in fb_mods_in:
-        return None
-    fallback_out = query_llama(
-        model=fallback_preset,
-        system_prompt=system_prompt,
-        prompt=prompt,
-        max_tokens=max_tokens,
-        timeout=timeout,
-        image_data_uris=image_data_uris,
-        audio_parts=audio_parts,
-        json_schema=json_schema,
-        stream=stream,
-        timeout_s=timeout_s,
-        ctx=ctx,
-        show_thinking=show_thinking,
-        fallback_preset=fb_meta.get("fallback_preset"),
-        attempted_presets=attempted_presets,
-    )
-    return (
-        f"[Notice: Preset '{model}' hit VRAM/RAM OOM; automatically fell back to '{fallback_preset}'.]\n\n"
-        f"{fallback_out}"
-    )
-
-
 def query_llama(
     model: str,
     system_prompt: str,
@@ -453,38 +390,28 @@ def query_llama(
         )
 
         if response.status_code in (500, 503):
-            exc = RuntimeError(f"HTTP {response.status_code}: {response.text[:300]}")
-            is_oom, diag = classify_inference_error(
-                exc,
-                supervisor.get_stderr_tail(),
-                model,
-                _get_cached_hardware(),
-                config.residency,
+            return _handle_inference_error(
+                exc=RuntimeError(f"HTTP {response.status_code}: {response.text[:300]}"),
+                stderr_tail=supervisor.get_stderr_tail(),
+                model=model,
+                hardware=_get_cached_hardware(),
+                config=config,
+                t0=t0,
+                fallback_preset=fallback_preset,
+                attempted_presets=attempted,
+                system_prompt=system_prompt,
+                prompt=prompt,
+                max_tokens=max_tokens,
+                timeout=timeout,
+                image_data_uris=image_data_uris,
+                audio_parts=audio_parts,
+                json_schema=json_schema,
+                stream=stream,
+                timeout_s=timeout_s,
+                ctx=ctx,
+                show_thinking=show_thinking,
+                query_fn=query_llama,
             )
-            if is_oom:
-                METRICS.record_oom(model)
-            METRICS.record_request(model, "oom" if is_oom else "error", time.perf_counter() - t0)
-            if is_oom:
-                fb_result = _try_oom_fallback(
-                    config=config,
-                    model=model,
-                    fallback_preset=fallback_preset,
-                    attempted_presets=attempted,
-                    system_prompt=system_prompt,
-                    prompt=prompt,
-                    max_tokens=max_tokens,
-                    timeout=timeout,
-                    image_data_uris=image_data_uris,
-                    audio_parts=audio_parts,
-                    json_schema=json_schema,
-                    stream=stream,
-                    timeout_s=timeout_s,
-                    ctx=ctx,
-                    show_thinking=show_thinking,
-                )
-                if fb_result is not None:
-                    return fb_result
-            return diag
         if response.status_code != 200:
             METRICS.record_request(model, "error", time.perf_counter() - t0)
             return f"Error: Local model server returned status {response.status_code} ({response.text[:200]})"
@@ -517,37 +444,28 @@ def query_llama(
         return content
 
     except (TimeoutError, requests.exceptions.Timeout, requests.exceptions.RequestException, ValueError, KeyError) as e:
-        is_oom, diag = classify_inference_error(
-            e,
-            supervisor.get_stderr_tail(),
-            model,
-            _get_cached_hardware(),
-            config.residency,
+        return _handle_inference_error(
+            exc=e,
+            stderr_tail=supervisor.get_stderr_tail(),
+            model=model,
+            hardware=_get_cached_hardware(),
+            config=config,
+            t0=t0,
+            fallback_preset=fallback_preset,
+            attempted_presets=attempted,
+            system_prompt=system_prompt,
+            prompt=prompt,
+            max_tokens=max_tokens,
+            timeout=timeout,
+            image_data_uris=image_data_uris,
+            audio_parts=audio_parts,
+            json_schema=json_schema,
+            stream=stream,
+            timeout_s=timeout_s,
+            ctx=ctx,
+            show_thinking=show_thinking,
+            query_fn=query_llama,
         )
-        if is_oom:
-            METRICS.record_oom(model)
-        METRICS.record_request(model, "oom" if is_oom else "error", time.perf_counter() - t0)
-        if is_oom:
-            fb_result = _try_oom_fallback(
-                config=config,
-                model=model,
-                fallback_preset=fallback_preset,
-                attempted_presets=attempted,
-                system_prompt=system_prompt,
-                prompt=prompt,
-                max_tokens=max_tokens,
-                timeout=timeout,
-                image_data_uris=image_data_uris,
-                audio_parts=audio_parts,
-                json_schema=json_schema,
-                stream=stream,
-                timeout_s=timeout_s,
-                ctx=ctx,
-                show_thinking=show_thinking,
-            )
-            if fb_result is not None:
-                return fb_result
-        return diag
     finally:
         stop_event.set()
 
