@@ -2,9 +2,7 @@
 
 from __future__ import annotations
 
-import asyncio
 import configparser
-import json
 import os
 from pathlib import Path
 from types import SimpleNamespace
@@ -12,7 +10,7 @@ from typing import Any
 
 import pytest
 
-from llama_mcp_bridge.bridge import ask_batch, ask_preset
+from llama_mcp_bridge.bridge import ask_preset
 from llama_mcp_bridge.config import BridgeConfig
 from llama_mcp_bridge.discovery import resolve_safe_output_path
 
@@ -135,38 +133,3 @@ def test_ask_preset_tts_routes_speech_and_falls_back_to_tts(
     assert (ws / "audio" / "hello.wav").read_bytes() == b"RIFFWAVEDATA"
 
 
-def test_ask_batch_per_item_output_paths(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
-) -> None:
-    ws = tmp_path / "ws"
-    (ws / "models").mkdir(parents=True)
-    monkeypatch.chdir(ws)
-    ini_path = ws / "models.ini"
-    _write_ini(ini_path, modalities_out="text")
-
-    monkeypatch.setattr(
-        "llama_mcp_bridge.bridge.load_config",
-        lambda *a, **kw: BridgeConfig(models_ini=str(ini_path), models_dir=str(ws / "models")),
-    )
-    monkeypatch.setattr("llama_mcp_bridge.bridge.LlamaSupervisor.ensure_running", lambda self: None)
-    monkeypatch.setattr(
-        "llama_mcp_bridge.bridge.requests.post",
-        lambda *a, **kw: SimpleNamespace(
-            status_code=200,
-            json=lambda: {"choices": [{"message": {"content": "batch-ok"}}]},
-            text="batch-ok",
-        ),
-    )
-
-    raw = asyncio.run(
-        ask_batch(
-            preset="digest",
-            prompts=["One", "Two"],
-            output_paths=["out/one.txt", None],
-        )
-    )
-    parsed = json.loads(raw)
-    assert parsed["results"][0]["ok"] is True
-    assert "Saved output" in parsed["results"][0]["output"]
-    assert (ws / "out" / "one.txt").is_file()
-    assert "batch-ok" in parsed["results"][1]["output"]

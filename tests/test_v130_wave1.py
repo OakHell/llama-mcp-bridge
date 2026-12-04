@@ -2,17 +2,15 @@
 
 from __future__ import annotations
 
-import asyncio
 import base64
 import configparser
-import json
 from pathlib import Path
 from types import SimpleNamespace
 from typing import Any
 
 import pytest
 
-from llama_mcp_bridge.bridge import ask_batch, ask_preset
+from llama_mcp_bridge.bridge import ask_preset
 from llama_mcp_bridge.config import BridgeConfig
 from llama_mcp_bridge.discovery import encode_audio_parts
 
@@ -120,40 +118,3 @@ def test_ask_preset_encodes_wav_and_mp3_in_payload(tmp_path: Path, monkeypatch: 
     assert audio_parts[1]["input_audio"]["data"] == base64.b64encode(b"MP3BYTES").decode("utf-8")
 
 
-def test_ask_batch_audio_and_oom_fallback_drops_audio(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
-    wav = tmp_path / "clip.wav"
-    wav.write_bytes(b"WAVBYTES")
-    ini_path = tmp_path / "models.ini"
-    _write_audio_ini(ini_path, with_audio=True, with_mmproj=True)
-
-    monkeypatch.setattr(
-        "llama_mcp_bridge.bridge.load_config",
-        lambda *a, **kw: BridgeConfig(models_ini=str(ini_path), fallback_on_oom=True),
-    )
-    monkeypatch.setattr("llama_mcp_bridge.bridge.LlamaSupervisor.ensure_running", lambda self: None)
-    monkeypatch.setattr("llama_mcp_bridge.bridge.LlamaSupervisor.get_stderr_tail", lambda self: ["CUDA out of memory"])
-
-    calls: list[dict[str, Any]] = []
-
-    def _fake_post(url: str, json: dict[str, Any], **kwargs: Any) -> SimpleNamespace:
-        calls.append(json)
-        if json["model"] == "audio_preset":
-            raise TimeoutError("CUDA out of memory")
-        return SimpleNamespace(
-            status_code=200,
-            json=lambda: {"choices": [{"message": {"content": "digest-ok"}}]},
-            text="digest-ok",
-        )
-
-    monkeypatch.setattr("llama_mcp_bridge.bridge.requests.post", _fake_post)
-
-    raw_batch = asyncio.run(
-        ask_batch(
-            preset="audio_preset",
-            prompts=["Transcribe"],
-            audio_paths=[str(wav)],
-        )
-    )
-    parsed = json.loads(raw_batch)
-    assert parsed["results"][0]["ok"] is False
-    assert "out of memory" in parsed["results"][0]["output"].lower()

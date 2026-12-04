@@ -18,18 +18,29 @@ ALLOWED_SIMILAR_FUNCTIONS: frozenset[tuple[str, str]] = frozenset(
             "llama_mcp_bridge.presets:_validate_audio_preset_preflight",
             "llama_mcp_bridge.presets:_validate_vision_preset_preflight",
         ),
+        # Opposite domain operations (mask vs unmask)
+        ("llama_mcp_bridge.hygiene:mask", "llama_mcp_bridge.hygiene:unmask"),
     }
 )
 
 
-def _iter_top_level_functions() -> list[tuple[str, ast.FunctionDef | ast.AsyncFunctionDef]]:
-    funcs: list[tuple[str, ast.FunctionDef | ast.AsyncFunctionDef]] = []
+def _iter_all_functions() -> list[tuple[str, str, ast.FunctionDef | ast.AsyncFunctionDef]]:
+    """Yield (module, qualified_path, node) for all top-level and nested functions."""
+    funcs: list[tuple[str, str, ast.FunctionDef | ast.AsyncFunctionDef]] = []
+
+    def _visit(mod: str, node: ast.AST, prefix: str) -> None:
+        for child in ast.iter_child_nodes(node):
+            if isinstance(child, (ast.FunctionDef, ast.AsyncFunctionDef)):
+                qual = f"{prefix}.{child.name}" if prefix else child.name
+                funcs.append((mod, qual, child))
+                _visit(mod, child, qual)
+            else:
+                _visit(mod, child, prefix)
+
     for p in sorted(SRC_ROOT.rglob("*.py")):
         rel = ".".join(p.relative_to(SRC_ROOT.parent).with_suffix("").parts)
         tree = ast.parse(p.read_text(encoding="utf-8"))
-        for node in tree.body:
-            if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef)):
-                funcs.append((rel, node))
+        _visit(rel, tree, "")
     return funcs
 
 
@@ -57,32 +68,32 @@ def _normalize_ast_body(node: ast.FunctionDef | ast.AsyncFunctionDef) -> str:
 
 
 def test_no_exact_duplicate_function_names_across_modules() -> None:
-    """Rule 1: No top-level function name (excluding main) defined in multiple modules."""
+    """Rule 1: No bare function name (excluding main and dunders) defined multiple times."""
     by_name: dict[str, list[str]] = {}
-    for mod, node in _iter_top_level_functions():
-        if node.name == "main":
+    for mod, qual, node in _iter_all_functions():
+        if node.name == "main" or (node.name.startswith("__") and node.name.endswith("__")):
             continue
-        by_name.setdefault(node.name, []).append(mod)
-    dups = {name: mods for name, mods in by_name.items() if len(mods) > 1}
-    assert dups == {}, f"Exact duplicate function names across modules: {dups}"
+        by_name.setdefault(node.name, []).append(f"{mod}:{qual}")
+    dups = {name: locs for name, locs in by_name.items() if len(locs) > 1}
+    assert dups == {}, f"Exact duplicate function names: {dups}"
 
 
 def test_no_similar_names_with_similar_signatures() -> None:
     """Rule 2: No functions with >=0.80 name similarity and >=0.75 parameter Jaccard similarity."""
-    funcs = _iter_top_level_functions()
+    funcs = _iter_all_functions()
     flagged: list[tuple[str, str, float, float]] = []
     for i in range(len(funcs)):
-        mod_a, fn_a = funcs[i]
+        mod_a, qual_a, fn_a = funcs[i]
         params_a = _param_names(fn_a)
         if len(params_a) < 2:
             continue
         name_a = fn_a.name.lstrip("_")
         for j in range(i + 1, len(funcs)):
-            mod_b, fn_b = funcs[j]
+            mod_b, qual_b, fn_b = funcs[j]
             params_b = _param_names(fn_b)
             if len(params_b) < 2:
                 continue
-            pair = tuple(sorted((f"{mod_a}:{fn_a.name}", f"{mod_b}:{fn_b.name}")))
+            pair = tuple(sorted((f"{mod_a}:{qual_a}", f"{mod_b}:{qual_b}")))
             if pair in ALLOWED_SIMILAR_FUNCTIONS:
                 continue
             name_b = fn_b.name.lstrip("_")
@@ -96,12 +107,12 @@ def test_no_similar_names_with_similar_signatures() -> None:
 
 
 def test_no_identical_normalized_ast_bodies() -> None:
-    """Rule 3: No top-level functions (>=10 statements) with identical normalized AST bodies."""
+    """Rule 3: No functions (>=8 statements) with identical normalized AST bodies."""
     by_body: dict[str, list[str]] = {}
-    for mod, node in _iter_top_level_functions():
-        if len(node.body) < 10:
+    for mod, qual, node in _iter_all_functions():
+        if len(node.body) < 8:
             continue
         key = _normalize_ast_body(node)
-        by_body.setdefault(key, []).append(f"{mod}:{node.name}")
+        by_body.setdefault(key, []).append(f"{mod}:{qual}")
     dups = [locs for locs in by_body.values() if len(locs) > 1]
     assert dups == [], f"Identical normalized AST bodies: {dups}"

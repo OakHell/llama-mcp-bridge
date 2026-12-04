@@ -2,7 +2,6 @@
 
 from __future__ import annotations
 
-import asyncio
 import json
 from pathlib import Path
 from types import SimpleNamespace
@@ -10,7 +9,7 @@ from unittest.mock import patch
 
 import pytest
 
-from llama_mcp_bridge.bridge import ask_batch, ask_preset, search_files
+from llama_mcp_bridge.bridge import ask_preset, search_files
 from llama_mcp_bridge.config import load_config
 from llama_mcp_bridge.inspector import _parse_action, run_bounded_inspection
 
@@ -65,19 +64,6 @@ def test_relative_paths_resolve_against_cwd_not_llama_mcp_home(
     ):
         res = ask_preset(preset="digest", prompt="Check", file_paths=["src/app.py"])
         assert res == "ok"
-
-        # 3. ask_batch resolves relative output_paths against cwd (repo), not home
-        batch_raw = asyncio.run(
-            ask_batch(
-                preset="digest",
-                prompts=["Check"],
-                output_paths=["out.txt"],
-            )
-        )
-        batch_data = json.loads(batch_raw)
-        assert len(batch_data["results"]) == 1
-        assert (repo / "out.txt").exists()
-        assert not (home / "out.txt").exists()
 
 
 def test_parse_action_xml_tool_call() -> None:

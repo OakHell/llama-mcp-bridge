@@ -141,37 +141,6 @@ def test_doctor_embeddings_row(
     assert "preset=embed" in emb_checks[0]["details"]
 
 
-def test_ask_batch_rejects_embedding_preset_and_status_excludes_it(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
-) -> None:
-    import asyncio
-
-    from llama_mcp_bridge.bridge import ask_batch, get_bridge_status
-    from llama_mcp_bridge.presets import EMBEDDING_PRESET_SPECS
-
-    models_ini = tmp_path / "models.ini"
-    models_ini.write_text(
-        "[digest]\nmodel = /tmp/digest.gguf\n[embed]\nmodel = /tmp/embed.gguf\nembeddings = true\n",
-        encoding="utf-8",
-    )
-    monkeypatch.setattr(
-        "llama_mcp_bridge.bridge.load_config",
-        lambda *a, **kw: BridgeConfig(models_ini=str(models_ini)),
-    )
-    monkeypatch.setattr(
-        "llama_mcp_bridge.bridge.LlamaSupervisor.get_status",
-        lambda self: {"status": "standby", "configured_presets": ["digest", "embed"]},
-    )
-
-    st = json.loads(get_bridge_status())
-    assert st["configured_presets"] == ["digest"]
-    assert st["embedding_presets"] == ["embed"]
-
-    raw = asyncio.run(ask_batch(preset="embed", prompts=["hi"]))
-    assert "embedding-only preset" in json.loads(raw)["error"]
-
-    assert EMBEDDING_PRESET_SPECS["embed"]["repo"] == "Qwen/Qwen3-Embedding-0.6B-GGUF"
-    assert EMBEDDING_PRESET_SPECS["embed-lite"]["repo"] == "nomic-ai/nomic-embed-text-v1.5-GGUF"
 
 
 def test_prompt_embedding_choice_and_hf_urls(monkeypatch: pytest.MonkeyPatch) -> None:

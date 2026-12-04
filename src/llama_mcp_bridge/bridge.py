@@ -258,7 +258,6 @@ __all__ = [
     "_register_custom_preset_tools",
     "_standalone_rel_path",
     "_walk_dir_pruned",
-    "ask_batch",
     "ask_preset",
     "check_and_reload_models_ini",
     "get_bridge_status",
@@ -590,7 +589,7 @@ _READONLY_ANNOTATIONS = ToolAnnotations(read_only_hint=True, idempotent_hint=Tru
 def get_bridge_status() -> str:
     """Return live JSON server health, hardware profile, and active preset catalogue.
 
-    When to use: Discover available presets before calling ask_preset/ask_batch, check warm models, or diagnose OOM/timeout issues.
+    When to use: Discover available presets before calling ask_preset, check warm models, or diagnose OOM/timeout issues.
     When NOT to use: Not needed as a pre-flight check before routine queries (inference tools start the server automatically when offline).
     Behavior: Performs an uncached HTTP probe of llama-server (falling back to standby/offline) without spawning or loading models.
     """
@@ -1413,191 +1412,6 @@ def ask_preset(
     return cleaned
 
 
-@mcp.tool(annotations=_INFERENCE_ANNOTATIONS)
-async def ask_batch(
-    preset: Annotated[str, Field(description="Target [preset] section name from models.ini.")],
-    prompts: Annotated[list[str], Field(description="List of prompts to execute in parallel.")],
-    system_prompt: Annotated[str | None, Field(description="Optional shared system prompt override.")] = None,
-    show_thinking: Annotated[bool | None, Field(description="Optional override to preserve <think> reasoning in output (forced False when json_schema is set).")] = None,
-    json_schema: Annotated[str, Field(description="Optional JSON Schema string for structured output.")] = "",
-    audio_paths: Annotated[list[str | list[str] | None] | None, Field(description="Optional per-item audio file path(s) matching prompts.")] = None,
-    output_paths: Annotated[list[str | None] | None, Field(description="Optional per-item workspace-bounded output file paths matching prompts.")] = None,
-    file_slices: Annotated[list[list[str] | None] | None, Field(description="Optional per-item 'path:line' / 'path:start-end' slice lists matching prompts.")] = None,
-    timeout_s: Annotated[float | None, Field(description="Per-call HTTP timeout override in seconds.")] = None,
-    ctx: Context | None = None,
-) -> str:
-    """Execute N independent prompts concurrently against a single models.ini preset, bounded by its parallel slot count.
-
-    When to use: Fanning out 2+ independent prompts (classifications, per-item extractions, parallel checks) to the same preset in one round-trip.
-    When NOT to use: Single prompts or queries requiring file_paths or images (use ask_preset).
-    Behavior: Preserves the exact input order of prompts (results[i] maps to prompts[i]) and returns individual item failures inline as Error: entries without aborting sibling prompts. Optional audio_paths and output_paths align positionally 1-to-1 by index with prompts (failing validation on length mismatch), and output_paths writes workspace-bounded files to disk.
-    """
-    _LOGGER.warning("ask_batch is deprecated and will be removed in v1.6.0; pass prompt=[...] to ask_preset instead.")
-    from llama_mcp_bridge.presets import resolve_preset_metadata
-
-    config = load_config()
-    if not prompts:
-        return json.dumps({"deprecated": True, "preset": preset, "parallel": 1, "results": []})
-
-    parsed_schema: dict[str, Any] | None = None
-    if json_schema and json_schema.strip():
-        try:
-            loaded = json.loads(json_schema)
-            if isinstance(loaded, dict):
-                parsed_schema = loaded
-        except json.JSONDecodeError as exc:
-            return json.dumps({"deprecated": True, "error": f"Invalid json_schema: {exc}"})
-
-    if audio_paths is None and output_paths is None and file_slices is None:
-        raw_json = ask_preset(
-            preset=preset,
-            prompt=prompts,
-            system_prompt=system_prompt,
-            show_thinking=show_thinking,
-            json_schema=parsed_schema,
-            timeout_s=timeout_s,
-            ctx=ctx,
-        )
-        try:
-            parsed = json.loads(raw_json)
-            if isinstance(parsed, dict):
-                parsed["deprecated"] = True
-                if isinstance(parsed.get("results"), list):
-                    for item in parsed["results"]:
-                        if isinstance(item, dict):
-                            item.pop("prompt", None)
-                return json.dumps(parsed, indent=2)
-        except json.JSONDecodeError:
-            pass
-        return raw_json
-
-    meta = resolve_preset_metadata(
-        config.models_ini, preset, system_prompt=system_prompt, show_thinking=show_thinking
-    )
-    effective_system_prompt = str(meta["system_prompt"])
-    effective_show_thinking = False if json_schema.strip() else bool(meta["show_thinking"])
-    if not _is_preset_allowed(preset, config):
-        return json.dumps({"deprecated": True, "error": f"Access denied for preset '{preset}' (not in allowed_presets)."})
-    emb_err = _check_not_embedding_only(config.models_ini, preset)
-    if emb_err:
-        return json.dumps({"deprecated": True, "error": emb_err})
-
-    parallel = 1
-    if config.models_ini and Path(config.models_ini).is_file():
-        cp = configparser.ConfigParser(interpolation=None)
-        try:
-            cp.read(config.models_ini, encoding="utf-8")
-            raw_p = cp.get(preset, "parallel", fallback="") or cp.get("*", "parallel", fallback="1")
-            parallel = max(1, int(raw_p))
-        except (configparser.Error, ValueError):
-            parallel = 1
-
-    if audio_paths is not None:
-        if len(audio_paths) != len(prompts):
-            return json.dumps({"error": "audio_paths length must match prompts length."})
-        if any(audio_paths):
-            audio_err = _validate_audio_preset_preflight(config.models_ini, preset, meta)
-            if audio_err:
-                return json.dumps({"error": audio_err})
-
-    is_audio_out = "audio" in [str(m).strip().lower() for m in meta.get("modalities_out", [])]
-
-    workspace_root = (
-        Path(config.sandbox_root).expanduser().resolve()
-        if config.sandbox_root
-        else Path.cwd().resolve()
-    )
-    safe_out_paths: list[Path | None] = [None] * len(prompts)
-    if output_paths is not None:
-        if len(output_paths) != len(prompts):
-            return json.dumps({"error": "output_paths length must match prompts length."})
-        from llama_mcp_bridge.discovery import resolve_safe_output_path
-
-        for idx, raw_out in enumerate(output_paths):
-            if raw_out is not None:
-                try:
-                    safe_out_paths[idx] = resolve_safe_output_path(raw_out, workspace_root)
-                except ValueError as exc:
-                    return json.dumps({"error": f"Item {idx} output_path invalid: {exc}"})
-    elif is_audio_out:
-        from llama_mcp_bridge.discovery import resolve_safe_output_path
-
-        ts = int(time.time())
-        for idx in range(len(prompts)):
-            safe_out_paths[idx] = resolve_safe_output_path(
-                f".llama-mcp/outputs/{preset}-{ts}-{idx}.wav", workspace_root
-            )
-
-    if file_slices is not None and len(file_slices) != len(prompts):
-        return json.dumps({"error": "file_slices length must match prompts length."})
-
-    sem = asyncio.Semaphore(parallel)
-
-    async def _run_one(idx: int, item_prompt: str) -> dict[str, Any]:
-        async with sem:
-            try:
-                item_out = safe_out_paths[idx]
-                if is_audio_out and item_out is not None:
-                    tts_out = await asyncio.to_thread(
-                        _query_llama_tts,
-                        preset,
-                        item_prompt,
-                        item_out,
-                        timeout_s=timeout_s,
-                    )
-                    return {"index": idx, "ok": not tts_out.startswith("Error:"), "output": tts_out}
-                item_audio_parts: list[dict[str, Any]] | None = None
-                if audio_paths is not None and audio_paths[idx]:
-                    from llama_mcp_bridge.discovery import encode_audio_parts
-
-                    item_spec = audio_paths[idx]
-                    if isinstance(item_spec, str):
-                        item_audio_parts = encode_audio_parts(audio_path=item_spec)
-                    else:
-                        item_audio_parts = encode_audio_parts(audio_paths=item_spec)
-                item_prompt_eff = item_prompt
-                if file_slices is not None and file_slices[idx]:
-                    from llama_mcp_bridge.discovery import build_file_slices_context
-
-                    slice_ctx, _ = build_file_slices_context(
-                        file_slices[idx] or [], max_total_chars=config.max_total_chars
-                    )
-                    if slice_ctx:
-                        item_prompt_eff = f"{slice_ctx}\n\n{item_prompt}"
-                raw = await asyncio.to_thread(
-                    query_llama,
-                    preset,
-                    effective_system_prompt,
-                    item_prompt_eff,
-                    4096,
-                    int(config.request_timeout_s),
-                    None,
-                    parsed_schema,
-                    False,
-                    timeout_s,
-                    ctx,
-                    effective_show_thinking,
-                    item_audio_parts,
-                )
-                cleaned = clean_mcp_output(
-                    raw,
-                    include_audit_notice=not bool(parsed_schema),
-                    show_thinking=effective_show_thinking,
-                )
-                ok = not cleaned.startswith("Error:")
-                if ok and item_out is not None:
-                    item_out.parent.mkdir(parents=True, exist_ok=True)
-                    encoded_bytes = cleaned.encode("utf-8")
-                    item_out.write_bytes(encoded_bytes)
-                    cleaned = f"Saved output ({len(encoded_bytes)} bytes) to {item_out}"
-                return {"index": idx, "ok": ok, "output": cleaned}
-            except (RuntimeError, OSError, ValueError) as exc:
-                return {"index": idx, "ok": False, "output": f"Error: {exc}"}
-
-    results = await asyncio.gather(*[_run_one(i, p) for i, p in enumerate(prompts)])
-    return json.dumps({"preset": preset, "parallel": parallel, "results": list(results)}, indent=2)
-
-
 @mcp.tool(annotations=_READONLY_ANNOTATIONS)
 def search_files(
     query: Annotated[str, Field(description="Search query string (keywords, identifiers, or natural-language question).")],
@@ -1685,7 +1499,6 @@ def _register_configured_tools_unlocked(target_mcp: FastMCP | None = None) -> li
             (
                 "tool:get_bridge_status",
                 "tool:ask_preset",
-                "tool:ask_batch",
                 "tool:search_files",
                 "tool:warmup_model",
                 "tool:unload_model",

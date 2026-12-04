@@ -1,9 +1,8 @@
-"""Tests for v0.12.0 streaming, hot-reload, ask_batch, progress, auth, metrics, multi-workspace, warmup, and signing."""
+"""Tests for v0.12.0 streaming, hot-reload, progress, auth, metrics, multi-workspace, warmup, and signing."""
 
 from __future__ import annotations
 
 import asyncio
-import json
 import threading
 import urllib.request
 from pathlib import Path
@@ -14,7 +13,6 @@ import pytest
 from llama_mcp_bridge.bridge import (
     _register_configured_tools,
     _start_progress_heartbeat,
-    ask_batch,
     ask_preset,
     check_and_reload_models_ini,
     mcp,
@@ -106,32 +104,13 @@ def test_f2_hot_reload_models_ini_emits_list_changed(tmp_path: Path, monkeypatch
     assert {t.name for t in tools} == {
         "get_bridge_status",
         "ask_preset",
-        "ask_batch",
-        "search_files",
+                "search_files",
         "warmup_model",
         "unload_model",
     }
 
 
 # --- F6: ask_batch bounded concurrency and per-item error isolation ---
-def test_f6_ask_batch_parallel_and_error_isolation(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
-    ws = _setup_workspace(tmp_path)
-    monkeypatch.setenv("LLAMA_MCP_HOME", str(ws))
-
-    def _fake_query(model: str, system_prompt: str, prompt: str, *args: object, **kwargs: object) -> str:
-        if "fail" in prompt:
-            return "Error: simulated failure"
-        return f"ok:{prompt}"
-
-    with patch("llama_mcp_bridge.bridge.query_llama", side_effect=_fake_query):
-        raw = asyncio.run(ask_batch("digest", ["p1", "fail_p2", "p3"]))
-    data = json.loads(raw)
-    assert data["preset"] == "digest"
-    assert data["parallel"] == 2
-    assert len(data["results"]) == 3
-    assert data["results"][0] == {"index": 0, "ok": True, "output": "ok:p1"}
-    assert data["results"][1]["ok"] is False
-    assert data["results"][2] == {"index": 2, "ok": True, "output": "ok:p3"}
 
 
 # --- F7: notifications/progress emission after threshold ---

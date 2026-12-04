@@ -2,17 +2,10 @@
 
 from __future__ import annotations
 
-import asyncio
-import configparser
-import json
 from pathlib import Path
-from types import SimpleNamespace
-from typing import Any
 
 import pytest
 
-from llama_mcp_bridge.bridge import ask_batch, ask_preset
-from llama_mcp_bridge.config import BridgeConfig
 from llama_mcp_bridge.discovery import (
     build_file_slices_context,
     merge_line_ranges,
@@ -62,51 +55,3 @@ def test_build_file_slices_context_clamping_escaping_and_budget(tmp_path: Path) 
     assert "other.py" not in ctx_trunc
 
 
-def test_ask_preset_and_ask_batch_with_file_slices(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
-) -> None:
-    f = tmp_path / "code.py"
-    f.write_text("def foo():\n    return 42\n", encoding="utf-8")
-
-    ini_path = tmp_path / "models.ini"
-    cp = configparser.ConfigParser(interpolation=None)
-    cp["digest"] = {"model": "/tmp/digest.gguf"}
-    with ini_path.open("w", encoding="utf-8") as fh:
-        cp.write(fh)
-
-    monkeypatch.setattr(
-        "llama_mcp_bridge.bridge.load_config",
-        lambda *a, **kw: BridgeConfig(models_ini=str(ini_path)),
-    )
-    monkeypatch.setattr("llama_mcp_bridge.bridge.LlamaSupervisor.ensure_running", lambda self: None)
-
-    captured: list[str] = []
-
-    def _fake_post(url: str, json: dict[str, Any], **kwargs: Any) -> SimpleNamespace:
-        if url.endswith("/v1/chat/completions"):
-            captured.append(json["messages"][-1]["content"])
-            return SimpleNamespace(
-                status_code=200,
-                json=lambda: {"choices": [{"message": {"content": "ok"}}]},
-                text="ok",
-            )
-        return SimpleNamespace(status_code=404, json=dict, text="")
-
-    monkeypatch.setattr("llama_mcp_bridge.bridge.requests.post", _fake_post)
-
-    out = ask_preset(preset="digest", prompt="Check foo", file_paths=[f"{f}:1-2"])
-    assert "ok" in out
-    assert '<file_slice path="' in captured[0]
-    assert "def foo():" in captured[0]
-
-    raw_batch = asyncio.run(
-        ask_batch(
-            preset="digest",
-            prompts=["Check 1", "Check 2"],
-            file_slices=[[f"{f}:1-2"], None],
-        )
-    )
-    parsed = json.loads(raw_batch)
-    assert parsed["results"][0]["ok"] is True
-    assert '<file_slice path="' in captured[1]
-    assert parsed["results"][1]["ok"] is True

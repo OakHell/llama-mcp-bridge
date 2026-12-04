@@ -242,7 +242,7 @@ def test_t22_configure_client_apply_and_mcp_tools_list(
 
     tools = asyncio.run(mcp.list_tools())
     tool_names = {t.name for t in tools}
-    assert tool_names == {"get_bridge_status", "ask_preset", "ask_batch", "search_files", "warmup_model", "unload_model"}
+    assert tool_names == {"get_bridge_status", "ask_preset", "search_files", "warmup_model", "unload_model"}
 
 
 # --- M1, M2, M8: Harness cleanup across all 6 file harnesses & empty mcpServers removal ---
