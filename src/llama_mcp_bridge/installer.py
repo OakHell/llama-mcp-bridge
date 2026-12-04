@@ -17,6 +17,7 @@ from rich.progress import Progress
 from rich.prompt import Confirm, Prompt
 from rich.table import Table
 
+from llama_mcp_bridge._stage_ini_ops import load_ini, parse_schema_version
 from llama_mcp_bridge.client_config import (
     _HARNESS_GUIDES,
     _build_mcp_snippet,
@@ -282,10 +283,8 @@ def _run_doctor(json_output: bool = False, verify_sha: bool = False) -> int:
     ren_svg = cfg.svg_renderer
     if bridge_ini.is_file():
         try:
-            rcp = configparser.ConfigParser(interpolation=None)
-            rcp.read(bridge_ini, encoding="utf-8")
-            raw_sv = rcp.get("bridge", "schema_version", fallback="0").strip()
-            sv = int(raw_sv) if raw_sv.isdigit() else 0
+            rcp = load_ini(bridge_ini)
+            sv = parse_schema_version(rcp, default=0)
             if (
                 sv >= 2
                 and rcp.has_section("renderers")
@@ -310,10 +309,8 @@ def _run_doctor(json_output: bool = False, verify_sha: bool = False) -> int:
     search_val = cfg.search_backend
     if bridge_ini.is_file():
         try:
-            scp = configparser.ConfigParser(interpolation=None)
-            scp.read(bridge_ini, encoding="utf-8")
-            raw_sv2 = scp.get("bridge", "schema_version", fallback="0").strip()
-            sv2 = int(raw_sv2) if raw_sv2.isdigit() else 0
+            scp = load_ini(bridge_ini)
+            sv2 = parse_schema_version(scp, default=0)
             if sv2 >= 3 and scp.has_section("search") and scp.has_option("search", "search_backend"):
                 search_val = scp.get("search", "search_backend").strip() or search_val
                 search_ok = True

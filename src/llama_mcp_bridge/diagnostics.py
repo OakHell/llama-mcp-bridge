@@ -15,6 +15,7 @@ from typing import Any
 
 import requests
 
+from llama_mcp_bridge._stage_ini_ops import load_ini, parse_schema_version
 from llama_mcp_bridge.config import (
     BridgeConfig,
     get_models_ini_snapshot,
@@ -88,8 +89,7 @@ def export_merged_config(models_ini: Path) -> str:
     """Return effective merged [*] + [preset] INI configuration."""
     if not models_ini.is_file():
         raise FileNotFoundError(f"models.ini not found at {models_ini}")
-    cp = configparser.ConfigParser(interpolation=None)
-    cp.read(models_ini, encoding="utf-8")
+    cp = load_ini(models_ini)
     defaults = dict(cp.items("*")) if cp.has_section("*") else {}
 
     lines: list[str] = []
@@ -131,8 +131,7 @@ def get_model_info(models_ini: Path, preset: str) -> dict[str, Any]:
     """Return effective merged llama-server flags and parsed GGUF metadata for a preset."""
     if not models_ini.is_file():
         raise FileNotFoundError(f"models.ini not found at {models_ini}")
-    cp = configparser.ConfigParser(interpolation=None)
-    cp.read(models_ini, encoding="utf-8")
+    cp = load_ini(models_ini)
     if not cp.has_section(preset):
         raise KeyError(f"Preset '{preset}' not found in {models_ini}")
     defaults = dict(cp.items("*")) if cp.has_section("*") else {}
@@ -227,10 +226,7 @@ def _check_selftest_configs(cfg: BridgeConfig, fix: bool = False, json_output: b
         except configparser.Error as exc:
             issues.append(("bridge", "damaged", f"bridge.ini is damaged/unparseable ({exc})"))
         else:
-            try:
-                schema_ver = int(b_cp.get("bridge", "schema_version", fallback="1") or "1")
-            except ValueError:
-                schema_ver = 1
+            schema_ver = parse_schema_version(b_cp, default=1)
             if not b_cp.has_section("search") or schema_ver < 3:
                 issues.append(("bridge", "outdated", "bridge.ini schema is outdated (missing [search] or schema_version < 3)"))
 
@@ -384,8 +380,7 @@ def run_profile_benchmark(cfg: BridgeConfig, json_output: bool = False) -> int:
     models_ini = Path(cfg.models_ini)
     if not models_ini.is_file():
         raise FileNotFoundError(f"models.ini not found at {models_ini}")
-    cp = configparser.ConfigParser(interpolation=None)
-    cp.read(models_ini, encoding="utf-8")
+    cp = load_ini(models_ini)
     presets = [s for s in cp.sections() if s != "*"]
     if not presets:
         print("No presets configured in models.ini.")
