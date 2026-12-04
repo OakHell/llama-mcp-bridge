@@ -5,9 +5,7 @@ from __future__ import annotations
 import importlib.resources
 import logging
 import shutil
-import sys
 from pathlib import Path
-from typing import Any
 
 _LOGGER = logging.getLogger(__name__)
 
@@ -18,9 +16,7 @@ __all__ = [
 ]
 
 
-def _inst_attr(name: str, default: Any) -> Any:
-    mod = sys.modules.get("llama_mcp_bridge.installer")
-    return getattr(mod, name, default) if mod is not None else default
+from llama_mcp_bridge.config import _inst_attr
 
 
 def _resolve_bundled_skill_path() -> Path:

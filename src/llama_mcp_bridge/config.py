@@ -15,6 +15,7 @@ from collections.abc import Mapping
 from dataclasses import dataclass, field, fields, replace
 from pathlib import Path
 from types import MappingProxyType
+from typing import Any
 
 from llama_mcp_bridge.paths import resolve_workspace
 
@@ -524,3 +525,9 @@ def parse_schema_version(
         return int(raw)
     except ValueError:
         return default
+
+
+def _inst_attr(name: str, default: Any) -> Any:
+    """Resolve a monkeypatched attribute on llama_mcp_bridge.installer if loaded."""
+    mod = sys.modules.get("llama_mcp_bridge.installer")
+    return getattr(mod, name, default) if mod is not None else default

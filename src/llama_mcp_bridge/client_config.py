@@ -36,9 +36,7 @@ _HARNESS_GUIDES: dict[str, tuple[str, str]] = {
 }
 
 
-def _inst_attr(name: str, default: Any) -> Any:
-    mod = sys.modules.get("llama_mcp_bridge.installer")
-    return getattr(mod, name, default) if mod is not None else default
+from llama_mcp_bridge.config import _inst_attr
 
 
 def _resolve_bridge_command() -> str:
