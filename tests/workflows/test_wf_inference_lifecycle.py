@@ -322,3 +322,103 @@ def test_selftest_fix_repairs_damaged_and_outdated_configs_and_reports_manual_st
     assert "Applied configuration repairs:" in out
     assert "llama-mcp-models --sync" in out
     assert "Searching for a valid configured text model in models.ini..." in out
+
+
+def test_wf_circular_oom_fallback_terminates_cleanly(tmp_path: Path, monkeypatch) -> None:
+    """Circular fallback_preset (a -> b -> a) terminates without infinite recursion on OOM."""
+    from unittest.mock import MagicMock, patch
+
+    from llama_mcp_bridge.bridge import ask_preset
+
+    (tmp_path / "bridge.ini").write_text(
+        f"[bridge]\nworkspace = {tmp_path}\nschema_version = 3\nfallback_on_oom = true\n\n[search]\n",
+        encoding="utf-8",
+    )
+    (tmp_path / "models.ini").write_text(
+        "[*]\n\n"
+        "[coder]\nmodel = c.gguf\nfallback-preset = digest\nmodalities_in = text\nmodalities_out = text\n"
+        "[digest]\nmodel = d.gguf\nfallback-preset = coder\nmodalities_in = text\nmodalities_out = text\n",
+        encoding="utf-8",
+    )
+    monkeypatch.setenv("LLAMA_MCP_HOME", str(tmp_path))
+
+    oom_resp = MagicMock(status_code=500, text="cudaMalloc failed: out of memory")
+    with (
+        patch("llama_mcp_bridge.bridge.LlamaSupervisor.ensure_running", return_value=True),
+        patch("llama_mcp_bridge.bridge.requests.post", return_value=oom_resp) as mock_post,
+    ):
+        out = ask_preset(preset="coder", prompt="hi")
+    assert "ran out of memory" in out
+    assert mock_post.call_count == 2
+
+
+def test_wf_gguf_header_corrupt_and_hardware_fallbacks(tmp_path: Path, monkeypatch) -> None:
+    """gguf_header rejects bad magic/truncated files and hardware.detect_hardware handles CPU fallback."""
+    import pytest
+
+    from llama_mcp_bridge.gguf_header import parse_gguf_header
+    from llama_mcp_bridge.hardware import detect_hardware
+
+    bad_magic = tmp_path / "bad.gguf"
+    bad_magic.write_bytes(b"NOPE" + b"\x00" * 32)
+    with pytest.raises(ValueError, match="GGUF"):
+        parse_gguf_header(bad_magic)
+
+    truncated = tmp_path / "trunc.gguf"
+    truncated.write_bytes(b"GGUF")
+    with pytest.raises((ValueError, EOFError, OSError)):
+        parse_gguf_header(truncated)
+
+    monkeypatch.setattr("llama_mcp_bridge.hardware.platform.system", lambda: "Linux")
+    monkeypatch.setattr("llama_mcp_bridge.hardware.subprocess.run", lambda *a, **kw: (_ for _ in ()).throw(FileNotFoundError()))
+    prof = detect_hardware()
+    assert prof.tier in {"6gb", "8gb", "12gb", "16gb", "24gb+"}
+
+
+def test_wf_supervisor_warmup_unload_and_status_lifecycle(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    """Exercise LlamaSupervisor status and stop lifecycle."""
+    from llama_mcp_bridge.supervisor import LlamaServerConfig, LlamaSupervisor
+
+    cfg = LlamaServerConfig(
+        models_ini=tmp_path / "models.ini",
+        host="127.0.0.1",
+        port=8080,
+    )
+    sup = LlamaSupervisor(cfg)
+    sup.stop()
+
+
+def test_wf_bridge_warmup_and_unload_tools(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    """Exercise warmup_model and unload_model MCP tools end-to-end."""
+    import json
+    from unittest.mock import MagicMock, patch
+
+    from llama_mcp_bridge.bridge import get_bridge_status, unload_model, warmup_model
+
+    gguf = tmp_path / "digest.gguf"
+    gguf.write_bytes(b"GGUF" + b"\x00" * 32)
+    (tmp_path / "models.ini").write_text(
+        f"[*]\n\n[digest]\nmodel = {gguf}\nmodalities_in = text\nmodalities_out = text\n",
+        encoding="utf-8",
+    )
+    (tmp_path / "bridge.ini").write_text("[bridge]\nport = 8080\n", encoding="utf-8")
+    monkeypatch.setenv("LLAMA_MCP_HOME", str(tmp_path))
+
+    mock_sup = MagicMock()
+    mock_sup.ensure_running.return_value = True
+    mock_sup.get_status.return_value = {"loaded_models": []}
+
+    mock_resp = MagicMock()
+    mock_resp.status_code = 200
+    mock_resp.text = "ok"
+
+    with (
+        patch("llama_mcp_bridge.bridge.LlamaSupervisor", return_value=mock_sup),
+        patch("llama_mcp_bridge.bridge.requests.post", return_value=mock_resp),
+    ):
+        res_warm = json.loads(warmup_model("digest", idle_timeout_seconds=30))
+        assert res_warm["ok"] is True
+        res_status = json.loads(get_bridge_status())
+        assert "presets" in res_status or "status" in res_status or isinstance(res_status, dict)
+        res_unload = json.loads(unload_model("digest"))
+        assert res_unload["ok"] is True

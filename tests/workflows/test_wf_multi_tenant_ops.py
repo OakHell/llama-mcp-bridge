@@ -156,3 +156,78 @@ def test_e11_tenant_isolation_and_advisory_lock(tmp_path: Path) -> None:
     lock_file = tmp_path / "shared" / ".download.lock"
     with advisory_file_lock(lock_file):
         assert lock_file.exists()
+
+
+def test_wf_probes_sd_notify_watchdog_and_readiness(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    """Exercise sd_notify (Unix, abstract @, missing, OSError), start_watchdog_loop, and check_readiness."""
+    import socket
+    import threading
+    from unittest.mock import patch
+
+    from llama_mcp_bridge.enterprise import probes
+
+    # 1. Missing NOTIFY_SOCKET
+    monkeypatch.delenv("NOTIFY_SOCKET", raising=False)
+    assert probes.sd_notify("READY=1") is False
+
+    # 2. Abstract @ socket (Linux) + OSError handling
+    monkeypatch.setenv("NOTIFY_SOCKET", "@llama_mcp_test_sock")
+    with patch("llama_mcp_bridge.enterprise.probes.socket.socket") as mock_sock:
+        mock_sock.return_value.__enter__.return_value.sendall.side_effect = OSError("conn refused")
+        assert probes.sd_notify("READY=1") is False
+
+    # 3. Real Unix datagram socket
+    sock_path = tmp_path / "notify.sock"
+    srv = socket.socket(socket.AF_UNIX, socket.SOCK_DGRAM)
+    srv.bind(str(sock_path))
+    try:
+        monkeypatch.setenv("NOTIFY_SOCKET", str(sock_path))
+        assert probes.sd_notify("READY=1") is True
+        data = srv.recv(1024)
+        assert data == b"READY=1"
+    finally:
+        srv.close()
+
+    # 4. start_watchdog_loop with invalid/zero WATCHDOG_USEC
+    monkeypatch.setenv("WATCHDOG_USEC", "not_an_int")
+    assert probes.start_watchdog_loop(stop_event=threading.Event()) is None
+    monkeypatch.setenv("WATCHDOG_USEC", "0")
+    assert probes.start_watchdog_loop(stop_event=threading.Event()) is None
+
+    # 5. start_watchdog_loop with valid WATCHDOG_USEC and clean stop_event shutdown
+    monkeypatch.setenv("WATCHDOG_USEC", "20000")
+    stop_ev = threading.Event()
+    with patch("llama_mcp_bridge.enterprise.probes.sd_notify", return_value=True):
+        t = probes.start_watchdog_loop(stop_event=stop_ev)
+        assert t is not None
+        stop_ev.set()
+        t.join(timeout=2.0)
+        assert not t.is_alive()
+
+    # 6. check_readiness: ready (200), not_ready (503), exception (503)
+    code, body = probes.check_readiness(lambda: (True, "ok"))
+    assert code == 200 and body["status"] == "ready"
+    code2, body2 = probes.check_readiness(lambda: (False, "loading"))
+    assert code2 == 503 and body2["status"] == "not_ready"
+
+    def _boom() -> tuple[bool, str]:
+        raise RuntimeError("probe boom")
+
+    code3, body3 = probes.check_readiness(_boom)
+    assert code3 == 503 and body3["status"] == "error"
+
+
+def test_wf_tenant_symlink_rejection_and_invalid_names(tmp_path: Path) -> None:
+    """Exercise tenant.py symlink rejection and invalid tenant name guards."""
+    from llama_mcp_bridge.enterprise.tenant import resolve_tenant_workspace
+
+    for bad_name in ("", "../evil", "a/b", "a\\b", ".", ".."):
+        with pytest.raises(ValueError):
+            resolve_tenant_workspace(tmp_path, bad_name)
+
+    real_dir = tmp_path / "real"
+    real_dir.mkdir()
+    tenants_root = tmp_path / "tenants"
+    tenants_root.symlink_to(real_dir)
+    with pytest.raises(ValueError, match="symlink"):
+        resolve_tenant_workspace(tmp_path, "acme")

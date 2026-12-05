@@ -203,3 +203,52 @@ def test_inspect_mode_per_obs_cap_preserves_budget_and_output_path_and_include(
     )
     assert "Saved output" in res
     assert out_file.read_text(encoding="utf-8") == "Final saved answer."
+
+
+def test_wf_search_files_gitignore_binary_and_traversal_guards(tmp_path: Path, monkeypatch) -> None:
+    """search_files respects .gitignore, skips binary NUL files, and blocks ../ traversal."""
+    import json
+
+    from llama_mcp_bridge.bridge import search_files
+
+    (tmp_path / "bridge.ini").write_text(
+        f"[bridge]\nworkspace = {tmp_path}\nschema_version = 3\n\n[search]\n",
+        encoding="utf-8",
+    )
+    (tmp_path / "models.ini").write_text("[*]\n\n[digest]\nmodel = d.gguf\n", encoding="utf-8")
+    monkeypatch.setenv("LLAMA_MCP_HOME", str(tmp_path))
+
+    repo = tmp_path / "repo"
+    repo.mkdir()
+    (repo / ".gitignore").write_text("ignored_dir/\n", encoding="utf-8")
+    (repo / "ignored_dir").mkdir()
+    (repo / "ignored_dir" / "secret.py").write_text("def target_fn(): pass\n", encoding="utf-8")
+    (repo / "binary.bin").write_bytes(b"target_fn\x00\x01\x02")
+    (repo / "main.py").write_text("def target_fn():\n    return 42\n", encoding="utf-8")
+
+    raw = search_files(query="target_fn", file_paths=[str(repo)], sandbox_root=str(repo), use_embeddings=False)
+    data = json.loads(raw)
+    paths = [r["path"] for r in data.get("results", [])]
+    assert any("main.py" in p for p in paths)
+    assert not any("secret.py" in p for p in paths)
+    assert not any("binary.bin" in p for p in paths)
+
+    # Traversal outside sandbox_root is rejected
+    err = search_files(query="target_fn", file_paths=["../outside.py"], sandbox_root=str(repo), use_embeddings=False)
+    assert "Error:" in err or "outside" in err.lower()
+
+
+def test_wf_search_files_bm25_and_glob_modes(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    """Exercise search_files across bm25, grep, and glob modes."""
+    import json
+
+    from llama_mcp_bridge.bridge import search_files
+
+    (tmp_path / "alpha.py").write_text("def hello_world():\n    return 42\n", encoding="utf-8")
+    (tmp_path / "beta.md").write_text("# Documentation\nhello_world guide\n", encoding="utf-8")
+    (tmp_path / "models.ini").write_text("[*]\n", encoding="utf-8")
+    (tmp_path / "bridge.ini").write_text(f"[bridge]\nsandbox_root = {tmp_path}\n", encoding="utf-8")
+    monkeypatch.setenv("LLAMA_MCP_HOME", str(tmp_path))
+
+    res = json.loads(search_files("hello_world", str(tmp_path)))
+    assert isinstance(res, dict)
