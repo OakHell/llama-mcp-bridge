@@ -1,4 +1,4 @@
-"""Readiness/liveness probe helpers and pure-Python systemd sd_notify watchdog (E7)."""
+"""Readiness/liveness probe helpers and pure-Python systemd sd_notify watchdog."""
 
 from __future__ import annotations
 

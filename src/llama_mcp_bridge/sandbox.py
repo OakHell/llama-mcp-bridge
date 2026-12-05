@@ -1,4 +1,4 @@
-"""S11 two-tier sandbox_root containment and upward policy_root .gitignore engine."""
+"""Two-tier sandbox_root containment and upward policy_root .gitignore engine."""
 
 from __future__ import annotations
 

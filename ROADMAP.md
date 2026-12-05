@@ -13,4 +13,11 @@ Removed the deprecated `ask_batch` MCP tool (consolidated into `ask_preset(promp
 
 ## Upcoming
 
-- **Field Validation:** Gathering staging/production feedback on `--enterprise` (`E3`, `E7`, `E11`) before graduating it into the `1.x` SemVer contract.
+- **`v1.7.0` — Stateful `chat-lite` & Bounded Session Loop (`F39`–`F41`, `S12`, `T42`, `D66`):**
+  Pure-Python stateful session engine (`chat_lite.py`), 4-stage context shrinking pipeline (`prune_old_tool_outputs` -> `summarize_middle_turns` -> `drop_oldest_turns` -> `hard_truncate_latest`), bounded read-only `inspector.py` integration, `llama-mcp-chat` CLI, and `chat_session` MCP tool.
+- **`v1.8.0` — Runtime Preset Profiling & Memory Spillover Watchdog (`F42`–`F44`, `T43`, `D67`):**
+  `profiler.py` parsing `llama-server` GPU layer offload / `CPU_Mapped` host RAM spillover and `/v1/chat/completions` `timings` telemetry into rolling `telemetry.json` stats, chronic spillover watchdog warnings in `get_bridge_status` / `--doctor` / `AuditLogger`, and `llama-mcp-models --profile` / `--tune` concrete `models.ini` advisor.
+- **`v1.9.0` — Sandboxed Arbitrary Local-Model Tooling (`F45`–`F46`, `S13`, `T44`, `D68`):**
+  `custom_tools.py` enforcing a strict three-gate default-deny policy (`bridge.ini` `[custom_tools]` `enabled = false` master allowlist -> `models.ini` `custom_tools` intersection narrowing -> mandatory runtime opt-in `enable_custom_tools=True`), `shell=False` execution locked inside `sandbox_root`, timeouts/byte caps, and `hygiene.py` output redaction.
+- **`v1.10.0` — Enterprise Control Plane & Multi-Tenant Operations (`E13`–`E16`, `T45`, `D69`):**
+  Per-tenant concurrency/token/VRAM quotas (`enterprise/quotas.py`), signed `bridge.ini` + `[custom_tools]` policy verification (`enterprise/policy.py` via `signing.py`), `/metrics/prometheus` fleet exposition, `llama-mcp-admin` CLI, and graduating `--enterprise` from Pre-1.0 Provisional into the `1.x` SemVer contract.

@@ -1,4 +1,4 @@
-"""Rotating JSONL audit logger for MCP tool invocations (E3)."""
+"""Rotating JSONL audit logger for MCP tool invocations."""
 
 from __future__ import annotations
 

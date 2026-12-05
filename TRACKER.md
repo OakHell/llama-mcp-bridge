@@ -1,6 +1,6 @@
 # Issue & Feature Tracker — `llama-mcp-bridge`
 
-> **Release Ledger:** Items shipped in `v1.0.0`–`v1.1.0` are summarized in [`SHIPPED.md`](SHIPPED.md) and archived by tracker code in the collapsible sections at the bottom of this file. Open `[ ]` items below represent the active `v1.2.0` code, CI, test, and documentation backlog.
+> **Release Ledger:** Items shipped in `v1.0.0`–`v1.1.0` are summarized in [`SHIPPED.md`](SHIPPED.md) and archived by tracker code in the collapsible sections at the bottom of this file. Open `[ ]` items below represent the active `v1.7.0`–`v1.10.0` code, CI, test, and documentation backlog.
 
 ---
 
@@ -10,68 +10,41 @@
 
 ---
 
-## Released: v1.4.3
-- [x] **Context-budget guard & deduplication (`bridge.py`, `tests/test_v142_ctx_budget.py`):** Enforced per-preset `ctx-size` budgets + pre-flight `/tokenize` trim in `_assemble_tiered_context()`, routed `file_paths` exclusively through `<file_slice>` assembly, deduplicated Tier 1/2/3 ranges, and updated `server.json` / `pyproject.toml` descriptions.
-- [x] **Fast loopback fallback (`discovery.py`, `bridge.py`):** Skipped dead `/v1/embeddings` probes when unconfigured, shortened probe timeouts, and cached unreachable `/tokenize` state per request.
+## Active Backlog (`v1.7.0` – `v1.10.0`)
 
-## Released: v1.4.1
-- [x] **Embedding presets & installer (`presets.py`, `installer.py`, `config.py`):** Added `embed` (`Qwen3-Embedding-0.6B-Q8_0`) and `embed-lite` (`nomic-embed-text-v1.5.Q8_0`), `--enable-embeddings` / `--enable-embeddings=lite`, interactive TUI selection, `[search] embeddings_preset`, and `--doctor` diagnostics.
-- [x] **Embedding guards & `/v1/embeddings` prefixes (`bridge.py`, `discovery.py`):** Blocked direct `ask_preset` / `ask_batch` calls on embedding-only presets, excluded them from `configured_presets` in `get_bridge_status()`, and added Qwen3/Nomic instruction prefixes.
+### `v1.7.0` — Stateful `chat-lite` & Bounded Session Loop
+- [ ] **F39 — Core stateful session engine & 4-stage context shrinking (`chat_lite.py`):** Implement pure-Python session state persistence and the 4-stage context shrinking pipeline (`prune_old_tool_outputs` -> `summarize_middle_turns` -> `drop_oldest_turns` -> `hard_truncate_latest`).
+- [ ] **S12 — Session ID path-traversal validation & persistence redaction (`chat_lite.py`, `hygiene.py`):** Validate `session_id` against path traversal / symlink escapes and redact secrets/PII via `hygiene.py` before persisting session transcripts.
+- [ ] **F40 — Bounded read-only `inspector.py` multi-turn integration (`chat_lite.py`, `inspector.py`):** Wire `inspector.py` read-only workspace actions into `chat-lite` turns with step and byte caps.
+- [ ] **F41 — `llama-mcp-chat` CLI & `chat_session` MCP tool (`chat_lite.py`, `bridge.py`, `pyproject.toml`):** Expose the `llama-mcp-chat` CLI entrypoint and `chat_session` MCP tool.
+- [ ] **T42 — Unit & workflow tests for `chat-lite` (`tests/`):** Cover 4-stage context shrinking, `session_id` traversal guards, `hygiene.py` redaction, and multi-turn `inspector.py` sessions.
+- [ ] **D66 — Document `chat-lite` & `llama-mcp-chat` (`README.md`, `SKILL.md`, `docs/tools.md`, `docs/cli.md`):** Add usage examples, session lifecycle, and security bounds.
 
-## Released: v1.4.0
-- [x] **F35 — Targeted `file_slices` (`path:line` / `path:start-end`) range merging (`discovery.py`, `bridge.py`):** Parse line-range slices, merge overlapping ranges per file, and assemble compact line-numbered context blocks.
-- [x] **F36 — Keyword search & structural `adaptive_window` expansion (`discovery.py`):** Implement `rg` -> `grep -rnE` -> Python keyword search fallback with structural `adaptive_window` expansion around matched symbols/blocks.
-- [x] **F37 — Zero-DB hybrid BM25 + optional `/v1/embeddings` RRF semantic section search & unified 3-tier `/tokenize` budgeter (`discovery.py`, `bridge.py`):** Combine lexical BM25 and optional `/v1/embeddings` Reciprocal Rank Fusion (RRF) for section ranking alongside a unified 3-tier `/tokenize` context budgeter.
-- [x] **T39 — Regression tests for `file_slices`, `adaptive_window`, hybrid RRF search, and `/tokenize` budgeting (`tests/`):** Cover range merging, search fallbacks, RRF ranking, and token budget truncation.
-- [x] **D64 — Document targeted `file_slices`, hybrid search, and `/tokenize` budgeting (`docs/tools.md`, `docs/config.md`):** Add usage examples and tuning guidance.
+### `v1.8.0` — Runtime Preset Profiling & Memory Spillover Watchdog
+- [ ] **F42 — Runtime offload/spillover & `timings` telemetry parser (`profiler.py`):** Parse `llama-server` GPU layer offload / `CPU_Mapped` host RAM spillover and `/v1/chat/completions` `timings` telemetry into rolling `telemetry.json` stats.
+- [ ] **F43 — Chronic spillover watchdog alerts (`bridge.py`, `diagnostics.py`, `enterprise/audit.py`):** Surface chronic spillover watchdog warnings in `get_bridge_status`, `--doctor`, and `AuditLogger`.
+- [ ] **F44 — Concrete `models.ini` tuning advisor (`models_cli.py`, `profiler.py`):** Add `llama-mcp-models --profile` and `--tune` to recommend concrete `models.ini` adjustments from rolling telemetry.
+- [ ] **T43 — Unit & workflow tests for `profiler.py` & spillover watchdog (`tests/`):** Cover stderr offload parsing, `timings` aggregation, watchdog thresholds, and `--tune` recommendations.
+- [ ] **D67 — Document runtime profiling & spillover watchdog (`docs/cli.md`, `docs/config.md`, `docs/troubleshooting.md`):** Document `--profile`, `--tune`, and spillover remediation.
 
-## Released: v1.3.2
-- [x] **`models.ini` modalities migration & doctor check (`presets.py`, `installer.py`):** Emitted `modalities_in` / `modalities_out` in `generate_models_ini()`, added `migrate_models_ini()` to `--migrate-config`, and added missing-modality `WARN` diagnostics in `_run_doctor()`.
-- [x] **Vision modality inference & Glama TDQS (`bridge.py`, `docs/config.md`, `docs/tools.md`):** Inferred `"image"` support from configured `mmproj` when `modalities_in` is omitted in `_validate_vision_preset_preflight()`, and refined MCP tool docstrings/schemas.
+### `v1.9.0` — Sandboxed Arbitrary Local-Model Tooling
+- [ ] **F45 — Three-gate `custom_tools.py` runner (`custom_tools.py`):** Implement `shell=False` tool execution locked inside `sandbox_root` with timeouts and output byte caps.
+- [ ] **S13 — Default-deny policy, preset intersection narrowing & redaction (`custom_tools.py`, `config.py`, `hygiene.py`):** Enforce `bridge.ini` `[custom_tools]` `enabled = false` master allowlist -> `models.ini` `custom_tools` intersection narrowing -> mandatory runtime `enable_custom_tools=True` opt-in, plus `hygiene.py` output redaction.
+- [ ] **F46 — Custom tool metrics & audit trail integration (`metrics.py`, `enterprise/audit.py`):** Emit structured execution metrics and audit records for custom tool invocations.
+- [ ] **T44 — Unit & security tests for `custom_tools.py` (`tests/`):** Cover default-deny gates, `shell=False` enforcement, `sandbox_root` containment, timeouts/byte caps, and output redaction.
+- [ ] **D68 — Document sandboxed custom tools (`SECURITY.md`, `docs/config.md`, `docs/tools.md`):** Document the three-gate opt-in model and threat boundaries.
 
-## Released: v1.3.1
-- [x] **Schema `v2` & `[renderers]` doctor check (`config.py`, `installer.py`, `bridge.example.ini`):** Bumped `CURRENT_SCHEMA_VERSION = 2`, persisted/refreshed `[renderers]` in `--migrate-config`, and enforced `WARN` in `_run_doctor()` when `[renderers]` or `schema_version >= 2` is missing.
-- [x] **Glama TDQS polish (`bridge.py`, `tests/test_tools.py`):** Set `readOnlyHint=False` on `ask_preset` / `ask_batch`, documented positional batch alignment + `output_path` disk writes and `unload_model` in-flight slot eviction, and verified parameter schema descriptions across all 5 tools.
+### `v1.10.0` — Enterprise Control Plane & Multi-Tenant Operations
+- [ ] **E13 — Per-tenant concurrency, token & VRAM quotas (`enterprise/quotas.py`):** Enforce per-tenant concurrency, token, and VRAM limits.
+- [ ] **E14 — Signed `bridge.ini` & `[custom_tools]` policy verification (`enterprise/policy.py`, `signing.py`):** Verify cryptographic signatures on `bridge.ini` and `[custom_tools]` policies before applying them.
+- [ ] **E15 — Fleet Prometheus exposition (`enterprise/probes.py`, `metrics.py`):** Expose `/metrics/prometheus` for fleet-wide observability.
+- [ ] **E16 — `llama-mcp-admin` CLI & `--enterprise` 1.x graduation (`enterprise/admin_cli.py`, `STABILITY.md`):** Add `llama-mcp-admin` CLI and graduate `--enterprise` from Pre-1.0 Provisional into the `1.x` SemVer contract.
+- [ ] **T45 — Enterprise quota, signed-policy & Prometheus tests (`tests/`):** Cover quota enforcement, signature verification failures, `/metrics/prometheus`, and `llama-mcp-admin`.
+- [ ] **D69 — Document enterprise control plane (`docs/enterprise.md`, `STABILITY.md`, `README.md`):** Document quotas, signed policies, Prometheus metrics, and `1.x` stability guarantees.
 
-## Released: v1.3.0
-- [x] **C25 — Retry MCP Registry publish & Glama TDQS docstring/schema polish (`.github/workflows/release.yml`, `bridge.py`):** Added retry resilience to `publish-mcp-registry` and tightened `get_bridge_status`, `ask_batch`, and `unload_model` docstrings for Glama TDQS.
-- [x] **F32 — Audio input support (`audio_path` / `audio_paths`) on `ask_preset` & `ask_batch` (`bridge.py`, `discovery.py`):** Encode local audio inputs as OpenAI-compatible `input_audio` base64 content parts and validate `modalities_in` + `mmproj` upfront before querying `llama-server`.
-- [x] **F33 — Workspace-bounded `output_path` & `/v1/audio/speech` TTS routing (`bridge.py`, `discovery.py`, `supervisor.py`):** Add `output_path: str | None = None` on `ask_preset` / `ask_batch` to write generated audio (`modalities_out = audio` via `/v1/audio/speech` or `/tts`) or large text/code outputs to disk and return the saved path + byte size.
-- [x] **S10 — Path-traversal & overwrite bounds for `output_path` (`discovery.py`, `bridge.py`):** Validate that `output_path` resolves inside the active workspace (or an explicitly permitted output directory) and reject symlink escapes or path traversal before writing bytes.
-- [x] **T37 — Regression tests for audio inputs, TTS routing, and `output_path` security (`tests/`):** Cover `audio_paths` modality preflight errors, `input_audio` payload formatting, `/v1/audio/speech` file output, and `output_path` traversal rejection (`S10`).
-- [x] **D62 — Document audio inputs and `output_path` workflows (`README.md`, `docs/tools.md`, `docs/config.md`):** Add usage examples and security bounds for `audio_paths` and `output_path`.
-- [x] **F34 — Ephemeral binary-to-multimedia rendering (`bridge.py`, `discovery.py`, `config.py`, `installer.py`):** Temporary conversion of `.pdf` and `.svg` files into PNGs for `vision` / `vision-deep` via cross-OS optional system tools (`[renderers]` persisted in `bridge.ini`), while `.mmd`/`.mermaid` files remain native plain text via `file_paths`.
+---
 
-## Released: v1.2.1
-- [x] **Chained symlink flattening (`presets.py`, `tests/test_v120_wave3.py`):** `migrate_models_layout()` checks immediate symlink targets via `os.readlink()` and flattens chained sibling symlinks to point directly to `../canonical/<stem>/<file>.gguf`.
-- [x] **Two-tier layout docs (`skills/llama-mcp-setup/SKILL.md`, `docs/models.md`):** Aligned `import-ollama` and `migrate-layout` documentation with `models/canonical/<model-stem>/` + `models/<preset>/` symlinks.
-- [x] **D63 — Doc alignment (`docs/install-wheel.md`, `ARCHITECTURE.md`, `docs/troubleshooting.md`, `ROADMAP.md`):** Updated pinned wheel URLs to `v1.2.1`, removed stale per-preset `ask_<name>` MCP tool references, and updated `ROADMAP.md` for `v1.2.1` + `v1.3.0`–`v1.5.0`.
-- [x] **T38 — Documentation & version-parity guardrail (`tests/test_docs_parity.py`):** Added automated checks verifying `server.json`, `ROADMAP.md`, and `docs/install-wheel.md` match `pyproject.toml` and that no stale `ask_<name>` / `ask_<preset>` references remain in docs.
-
-## Released: v1.2.0
-- [x] **Two-tier canonical model storage & lifecycle (`presets.py`, `model_download.py`, `models_cli.py`, `installer.py`):** Added `models/canonical/<model-stem-slug>/` + `models/<preset>/` symlinks, `llama-mcp-models import` / `add --canonical`, two-table `list --no-prompt`, two-pass `prune_unreferenced_models()`, external path preservation in `_rewrite_models_ini_dir()`, and `llama-server.pid` cross-process `--stop`.
-
-## Released: `v1.6.0`
-- [x] **DOD Consolidation & `ask_batch` Removal (`config.py`, `paths.py`, `http_resilience.py`, `hardware.py`, `presets.py`, `bridge.py`):** Removed deprecated `ask_batch` MCP tool, added `IniSnapshot`/`PresetSpec` (`mtime_ns`-keyed), `HardwareSnapshot`, `atomic_write_bytes`/`link_or_copy_file`, `build_auth_headers`/`post_json_with_error_classification`, and AST DAG + duplicate-function regression tests (`test_v160_*.py`).
-
-## Released: `v1.5.3`
-- [x] **Hotfix (`supervisor.py`, `bridge.py`, `service_install.py`, `models_cli.py`, `tests/test_v153_hotfix.py`):** Added `materialize_server_models_ini()` to strip bridge-only keys into `.cache/models.server.ini` atomically, updated `LlamaSupervisor` and `service_install.py` to pass `--models-preset` to `.cache/models.server.ini`, and wired synchronous refresh into `check_and_reload_models_ini()` and `models_cli.py`.
-- [x] **Hotfix (`diagnostics.py`, `installer.py`, `tests/test_v153_hotfix.py`):** Enhanced `--selftest` with pre-flight `bridge.ini`/`models.ini` validation, `--selftest --fix` auto-repair/migration, on-disk text-output preset fallback (preferring `digest`, injecting `system-prompt`), inline `--doctor` diagnostics, and `llama-server.log` / audit log path reporting on failure.
-
-## Released: `v1.5.2`
-- [x] **Hotfix (`config.py`, `bridge.py`, `inspector.py`, `tests/test_v152_hotfix.py`):** Prevented `load_config()` from defaulting `config.sandbox_root` to `config.workspace`, aligned `ask_batch()` with `Path.cwd()` fallback, and hardened `inspector.py` to parse `<tool_call>` XML blocks and return corrective observations for malformed blocks.
-
-## Released: `v1.5.1`
-- [x] **Hotfix (`sandbox.py`, `discovery.py`, `inspector.py`, `config.py`, `bridge.py`):** Decoupled per-call `sandbox_root` from `bridge.ini` `workspace`, restored `Path.cwd()` relative resolution when `sandbox_root` is unset, added two-phase project-anchored `.gitignore` discovery, added configurable `[search] max_file_bytes` with pre-decode binary/size skipping, and expanded Glama/MCP schemas and docs.
-
-## Released: `v1.5.0`
-- [x] **Wave 1 — Config-Driven Presets, Fallback & `--regenerate-config` (`bridge.py`, `presets.py`, `installer.py`):** Removed hardcoded per-preset tools; made `models.ini` the sole source of `system-prompt`, cycle-guarded `fallback-preset`, and cascading `embeddings-preset`; added `--regenerate-config`.
-- [x] **Wave 2 — `S11` Sandbox & Policy Containment (`src/llama_mcp_bridge/sandbox.py`, `discovery.py`, `bridge.py`):** Implemented `sandbox_root` ceiling, `policy_root` `.gitignore` collection, external `gitignore_paths` layering, `include`/`ignore` precedence, and symlink escape protection.
-- [x] **Wave 3 — Unified `file_paths` & Implicit Semantic Search (`bridge.py`, `discovery.py`):** Added inline `path:line` / `path:start-end` slicing inside `file_paths` with cross-deduplication, `extract_implicit_search_query()`, and media parameter consolidation.
-- [x] **Standalone `search_files` MCP Tool (`discovery.py`, `bridge.py`):** Sandboxed hybrid BM25 + `/v1/embeddings` RRF search tool returning `path:start-end` slices, scores, and snippets without invoking a generative LLM.
-- [x] **Wave 4 — Unified Multi-Prompt `ask_preset` & `ask_batch` Deprecation (`bridge.py`):** Upgraded `ask_preset` to accept `prompt: str | list[str]` with shared media/context preparation and slot-bounded parallel execution, and deprecated `ask_batch` (`v1.6.0` removal).
-- [x] **Wave 5 — `F38` Opt-In Bounded Read-Only Inspection Loop (`src/llama_mcp_bridge/inspector.py`, `bridge.py`):** Added sandboxed `read_slice`, `search_code`, and `list_dir` actions bounded by `max_inspect_steps`, per-observation caps, and loop detection.
-- [x] **Wave 6 — `T40` & `D65` Documentation Overhaul & Release (`README.md`, `SKILL.md`, `docs/`, `tests/`):** Updated `README.md`, `SKILL.md`, `ARCHITECTURE.md`, `SECURITY.md`, `docs/*.md`, and `1.5.0` release prep.
+---
 
 ---
 
@@ -83,21 +56,49 @@
 
 ## ID Registry & Next Available Codes
 
-| Prefix | Category | Shipped (`v1.0.x`–`v1.2.1`) | Active (`v1.3.0`–`v1.5.0`) | Next Free ID |
+| Prefix | Category | Shipped (`v1.0.x`–`v1.6.1`) | Active (`v1.7.0`–`v1.10.0`) | Next Free ID |
 | :--- | :--- | :--- | :--- | :--- |
 | **B** | Bugs | `B0`–`B26` *(B5 retracted)* | — | **`B27`** |
-| **S** | Security | `S1`–`S9` | `S10`–`S11` | **`S12`** |
+| **S** | Security | `S1`–`S11` | `S12`–`S13` | **`S14`** |
 | **M** | Medium Edge Cases | `M1`–`M28` | — | **`M29`** |
 | **N** | Nits & Audits | `N1`–`N20` *(N18 open)* | — | **`N21`** |
-| **F** | Features | `F1`–`F31` | `F32`–`F38` | **`F39`** |
+| **F** | Features | `F1`–`F38` | `F39`–`F46` | **`F47`** |
 | **C** | Chores & CI | `C1`–`C25` *(C22 retracted)* | — | **`C26`** |
-| **T** | Testing Gaps | `T0`–`T36`, `T38` | `T37`, `T39`–`T40` | **`T41`** |
-| **D** | Documentation | `D1`–`D61`, `D63` *(D43 open)* | `D62`, `D64`–`D65` | **`D66`** |
-| **E** | Enterprise | `E1`–`E12` | — | **`E13`** |
+| **T** | Testing Gaps | `T0`–`T41` | `T42`–`T45` | **`T46`** |
+| **D** | Documentation | `D1`–`D65` *(D43 open)* | `D66`–`D69` | **`D70`** |
+| **E** | Enterprise | `E1`–`E12` | `E13`–`E16` | **`E17`** |
 
 ---
 
-## Completed Archive (`v1.0.0` – `v1.0.8`)
+## Completed Archive (`v1.0.0` – `v1.6.1`)
+
+<details>
+<summary><strong>v1.6.0 – v1.6.1 DOD Consolidation, Layout Migration &amp; 3-Tier Test Suite (<code>T41</code>)</strong> — 3 completed</summary>
+
+- [x] **v1.6.1 — Legacy `0.8.0` layout migration (`installer.py`):** Restored `migrate_models_layout()` in `--migrate-config` to upgrade flat `models/*.gguf` layouts into `models/canonical/` + per-preset symlinks.
+- [x] **v1.6.1 (`T41`) — 3-tier test suite &amp; branch coverage (`tests/meta/`, `tests/unit/`, `tests/workflows/`, `pyproject.toml`):** Reorganised tests into `meta/`, `unit/`, and `workflows/`, added `pytest-cov`, and enforced 80% branch coverage.
+- [x] **v1.6.0 — DOD consolidation &amp; `ask_batch` removal (`config.py`, `paths.py`, `http_resilience.py`, `hardware.py`, `presets.py`, `bridge.py`):** Removed `ask_batch`, added `IniSnapshot`/`PresetSpec`, `HardwareSnapshot`, `atomic_write_bytes`/`link_or_copy_file`, `build_auth_headers`/`post_json_with_error_classification`, and AST DAG/dedup tests.
+
+</details>
+
+<details>
+<summary><strong>v1.5.0 – v1.5.3 Config-Driven Presets, Sandbox Containment &amp; Inspection (<code>S11</code>, <code>F38</code>, <code>T40</code>, <code>D65</code>)</strong> — 11 completed</summary>
+
+- [x] **v1.5.3 — Server INI materialisation &amp; `--selftest --fix` (`supervisor.py`, `diagnostics.py`, `installer.py`):** Added `materialize_server_models_ini()` (`.cache/models.server.ini`), `--selftest` pre-flight/auto-repair, and inline `--doctor` diagnostics.
+- [x] **v1.5.2 — Sandbox &amp; inspector hardening (`config.py`, `bridge.py`, `inspector.py`):** Prevented `load_config()` from defaulting `sandbox_root` to `workspace` and hardened `<tool_call>` XML parsing in `inspector.py`.
+- [x] **v1.5.1 — Two-phase `.gitignore` &amp; `max_file_bytes` (`sandbox.py`, `discovery.py`, `config.py`):** Decoupled `sandbox_root` from `workspace`, added project-anchored `.gitignore` discovery, and added `[search] max_file_bytes`.
+- [x] **v1.5.0 (Waves 1–6: `S11`, `F38`, `T40`, `D65`) — Config-driven presets, `search_files`, multi-prompt `ask_preset`, `inspector.py`, and docs:** Removed hardcoded per-preset tools, implemented `sandbox_root` + `.gitignore` containment (`S11`), added `search_files` and `ask_preset(prompt=[...])`, added bounded read-only `inspector.py` (`F38`), and updated all docs (`T40`, `D65`).
+
+</details>
+
+<details>
+<summary><strong>v1.2.0 – v1.4.3 Canonical Storage, Multimodal I/O &amp; Hybrid RRF Search (<code>C25</code>, <code>S10</code>, <code>F32</code>–<code>F37</code>, <code>T37</code>–<code>T39</code>, <code>D62</code>–<code>D64</code>)</strong> — 18 completed</summary>
+
+- [x] **v1.4.0 – v1.4.3 (`F35`–`F37`, `T39`, `D64`):** Added targeted `file_slices` range merging, `rg`/`grep`/Python keyword search with `adaptive_window`, hybrid BM25 + `/v1/embeddings` RRF search, unified 3-tier `/tokenize` budgeter, `embed`/`embed-lite` presets, and fast loopback fallback.
+- [x] **v1.3.0 – v1.3.2 (`C25`, `S10`, `F32`–`F34`, `T37`, `D62`):** Added `audio_paths` inputs, workspace-bounded `output_path` + `/v1/audio/speech` TTS routing, ephemeral `.pdf`/`.svg` rendering (`[renderers]`), `schema_version = 2`, and `modalities_in`/`modalities_out` migration.
+- [x] **v1.2.0 – v1.2.1 (`T38`, `D63`):** Added `models/canonical/` + per-preset symlink storage, `llama-mcp-models`, `llama-server.pid` `--stop`, chained symlink flattening, and `test_docs_parity.py`.
+
+</details>
 
 <details>
 <summary><strong>v1.0.6 – v1.0.8 Hardening, Lifecycle &amp; 5-Static-Tool Surface (<code>C23</code>, <code>D60</code>, <code>F23</code>–<code>F27</code>, <code>B24</code>, <code>N20</code>, <code>T31</code>–<code>T34</code>)</strong> — 23 completed</summary>

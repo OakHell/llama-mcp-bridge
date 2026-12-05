@@ -1,4 +1,4 @@
-"""F38 bounded read-only workspace inspection loop for ask_preset(inspect_mode=True)."""
+"""Bounded read-only workspace inspection loop for ask_preset(inspect_mode=True)."""
 
 from __future__ import annotations
 

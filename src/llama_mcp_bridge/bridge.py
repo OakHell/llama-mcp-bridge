@@ -884,7 +884,7 @@ def ask_preset(
         str | None,
         Field(
             description=(
-                "Optional absolute workspace root directory for resolving relative paths and enforcing S11 containment. "
+                "Optional absolute workspace root directory for resolving relative paths and enforcing sandbox containment. "
                 "Recommended when querying a directory outside cwd, running a shared daemon, or using inspect_mode=True."
             )
         ),
@@ -1428,7 +1428,7 @@ def search_files(
         str | None,
         Field(
             description=(
-                "Optional absolute workspace root directory for resolving relative paths and enforcing S11 containment. "
+                "Optional absolute workspace root directory for resolving relative paths and enforcing sandbox containment. "
                 "Recommended when querying a directory outside cwd or running a shared daemon."
             )
         ),
@@ -1447,7 +1447,7 @@ def search_files(
 
     When to use: Fast, zero-LLM-generation code/doc retrieval returning exact path:start-end slices, RRF scores, and snippets.
     When NOT to use: When you need LLM synthesis, reasoning, or multi-step exploration (use ask_preset with inspect_mode=True).
-    Behavior: Resolves relative paths against cwd when sandbox_root is omitted, or enforces S11 containment inside sandbox_root when set, with layered .gitignore rules.
+    Behavior: Resolves relative paths against cwd when sandbox_root is omitted, or enforces sandbox containment inside sandbox_root when set, with layered .gitignore rules.
     """
     from llama_mcp_bridge.config import _resolve_effective_sandbox_root
     from llama_mcp_bridge.discovery import run_semantic_search

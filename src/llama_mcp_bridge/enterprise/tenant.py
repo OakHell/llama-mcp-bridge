@@ -1,4 +1,4 @@
-"""Multi-tenant workspace isolation and cross-platform advisory file locking (E11)."""
+"""Multi-tenant workspace isolation and cross-platform advisory file locking."""
 
 from __future__ import annotations
 
