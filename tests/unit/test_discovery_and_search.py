@@ -1031,3 +1031,33 @@ def test_use_embeddings_without_search_query_invokes_embeddings(tmp_path: Path, 
     assert out == "ok"
     assert len(emb_calls) >= 1
 
+
+
+def test_discovery_empty_repo_binary_files_and_tiny_budget(tmp_path: Path) -> None:
+    """Exercise discovery on empty repos, binary/non-UTF8 files, and tiny char budgets."""
+    from llama_mcp_bridge.discovery import chunk_files_for_budget, search_keyword_slices
+
+    # 1. Empty directory
+    empty_dir = tmp_path / "empty"
+    empty_dir.mkdir()
+    ctx, _ = search_keyword_slices("anything", [empty_dir], max_total_chars=500)
+    assert ctx == ""
+
+    # 2. Binary / non-UTF8 file + valid text file with tiny budget
+    repo = tmp_path / "repo"
+    repo.mkdir()
+    (repo / "bin.dat").write_bytes(b"\xff\xfe\x00\x01binary\x00data")
+    (repo / "a.py").write_text("def alpha():\n    return 'alpha'\n" * 20, encoding="utf-8")
+    (repo / "b.py").write_text("def beta():\n    return 'alpha'\n" * 20, encoding="utf-8")
+
+    ctx2, _ = search_keyword_slices("alpha", [repo], max_total_chars=120)
+    assert isinstance(ctx2, str)
+    assert len(ctx2) > 0
+
+    # 3. chunk_files_for_budget
+    chunks, err = chunk_files_for_budget(
+        "Summarise",
+        [str(repo / "a.py"), str(repo / "b.py")],
+    )
+    assert err is None
+    assert len(chunks) >= 1

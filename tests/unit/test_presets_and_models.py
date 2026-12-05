@@ -1213,3 +1213,32 @@ def test_build_file_slices_context_clamping_escaping_and_budget(tmp_path: Path) 
     assert "sample.py" in ctx_trunc
     assert "other.py" not in ctx_trunc
 
+
+
+def test_regenerate_models_ini_with_valid_gguf_and_dry_run(tmp_path: Path) -> None:
+    """Exercise regenerate_models_ini with a valid GGUF file under dry_run=True and dry_run=False."""
+    import struct
+
+    from llama_mcp_bridge.presets import regenerate_models_ini
+
+    gguf = tmp_path / "digest.gguf"
+    key = b"general.architecture"
+    val = b"llama"
+    kv1 = struct.pack("<Q", len(key)) + key + struct.pack("<I", 8) + struct.pack("<Q", len(val)) + val
+    key2 = b"llama.block_count"
+    kv2 = struct.pack("<Q", len(key2)) + key2 + struct.pack("<I", 4) + struct.pack("<I", 32)
+    gguf.write_bytes(struct.pack("<4sIQQ", b"GGUF", 3, 0, 2) + kv1 + kv2 + b"\x00" * 64)
+
+    ini_path = tmp_path / "models.ini"
+    ini_path.write_text(
+        f"[*]\n\n[digest]\nmodel = {gguf}\nctx-size = 1024\nmodalities_in = text\nmodalities_out = text\n",
+        encoding="utf-8",
+    )
+
+    changed_dry, msg_dry = regenerate_models_ini(ini_path, dry_run=True)
+    assert isinstance(changed_dry, bool)
+    assert isinstance(msg_dry, str)
+
+    changed_real, msg_real = regenerate_models_ini(ini_path, dry_run=False)
+    assert isinstance(changed_real, bool)
+    assert isinstance(msg_real, str)

@@ -422,3 +422,68 @@ def test_wf_bridge_warmup_and_unload_tools(tmp_path: Path, monkeypatch: pytest.M
         assert "presets" in res_status or "status" in res_status or isinstance(res_status, dict)
         res_unload = json.loads(unload_model("digest"))
         assert res_unload["ok"] is True
+
+
+def test_wf_ask_preset_chunk_overflow_and_warmup_errors(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    """Exercise ask_preset overflow_strategy='chunk' map-reduce and warmup_model error paths."""
+    import json
+    from unittest.mock import MagicMock, patch
+
+    import requests
+
+    from llama_mcp_bridge.bridge import ask_preset, warmup_model
+
+    gguf = tmp_path / "digest.gguf"
+    gguf.write_bytes(b"GGUF" + b"\x00" * 32)
+    (tmp_path / "models.ini").write_text(
+        f"[*]\n\n[digest]\nmodel = {gguf}\nmodalities_in = text\nmodalities_out = text\n",
+        encoding="utf-8",
+    )
+    (tmp_path / "bridge.ini").write_text("[bridge]\nport = 8080\n", encoding="utf-8")
+    target = tmp_path / "sample.py"
+    target.write_text("def foo():\n    return 1\n", encoding="utf-8")
+    monkeypatch.setenv("LLAMA_MCP_HOME", str(tmp_path))
+
+    # 1. ask_preset with overflow_strategy="chunk" (2 chunks -> synthesis)
+    with (
+        patch(
+            "llama_mcp_bridge.discovery.chunk_files_for_budget",
+            return_value=(["chunk 1 prompt", "chunk 2 prompt"], None),
+        ),
+        patch(
+            "llama_mcp_bridge.bridge.query_llama",
+            side_effect=["part 1", "part 2", "final synthesis"],
+        ),
+    ):
+        out = ask_preset(
+            prompt="Summarise",
+            preset="digest",
+            file_paths=[str(target)],
+            overflow_strategy="chunk",
+            search_query="foo",
+        )
+        assert "final synthesis" in out
+
+    # 2. warmup_model error paths: ensure_running False, HTTP 500, RequestException
+    mock_sup = MagicMock()
+    mock_sup.ensure_running.return_value = False
+    with patch("llama_mcp_bridge.bridge.LlamaSupervisor", return_value=mock_sup):
+        res = json.loads(warmup_model("digest"))
+        assert res["ok"] is False
+
+    mock_sup.ensure_running.return_value = True
+    mock_sup.get_status.return_value = {"loaded_models": []}
+    mock_resp = MagicMock(status_code=500, text="oom")
+    with (
+        patch("llama_mcp_bridge.bridge.LlamaSupervisor", return_value=mock_sup),
+        patch("llama_mcp_bridge.bridge.requests.post", return_value=mock_resp),
+    ):
+        res = json.loads(warmup_model("digest"))
+        assert res["ok"] is False
+
+    with (
+        patch("llama_mcp_bridge.bridge.LlamaSupervisor", return_value=mock_sup),
+        patch("llama_mcp_bridge.bridge.requests.post", side_effect=requests.RequestException("conn err")),
+    ):
+        res = json.loads(warmup_model("digest"))
+        assert res["ok"] is False
