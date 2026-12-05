@@ -926,7 +926,7 @@ def main() -> None:
         print(f"Enabled embedding preset [{preset_name}] ({spec['filename']}).")
         return
     if args.migrate_config:
-        from llama_mcp_bridge.presets import migrate_models_ini
+        from llama_mcp_bridge.presets import migrate_models_ini, migrate_models_layout
 
         cfg = load_config()
         _, msg = migrate_bridge_ini(Path(cfg.workspace) / "bridge.ini", dry_run=args.dry_run)
@@ -938,6 +938,11 @@ def main() -> None:
             print(f"{verb} {models_ini} (backfilled missing modalities_in / modalities_out).")
         elif models_ini.is_file():
             print(f"{models_ini} modalities_in / modalities_out are already up to date.")
+        if models_ini.is_file():
+            moves = migrate_models_layout(models_ini, Path(cfg.models_dir), dry_run=args.dry_run)
+            if moves:
+                l_verb = "Would migrate" if args.dry_run else "Migrated"
+                print(f"{l_verb} {len(moves)} model file(s) to canonical/presets layout.")
         return
     if args.regenerate_config:
         from llama_mcp_bridge.presets import regenerate_models_ini
