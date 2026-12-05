@@ -39,7 +39,7 @@ llama-mcp-models = "llama_mcp_bridge.models_cli:main"
 llama-mcp-config = "llama_mcp_bridge.config_cli:main"
 
 [dependency-groups]
-dev = ["pytest", "ruff", "mypy", "types-requests"]
+dev = ["pytest", "pytest-cov", "ruff", "mypy", "types-requests"]
 
 [tool.hatch.build.targets.wheel]
 packages = ["src/llama_mcp_bridge"]

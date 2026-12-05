@@ -108,7 +108,7 @@ def test_e4_config_schema_version_and_migrate_config(
 
 # --- E5, E6, E8: Release workflow YAML & STABILITY.md ---
 def test_e5_e6_e8_release_workflow_and_stability_policy() -> None:
-    repo_root = Path(__file__).resolve().parents[1]
+    repo_root = Path(__file__).resolve().parents[2]
     rel = yaml.safe_load((repo_root / ".github" / "workflows" / "release.yml").read_text(encoding="utf-8"))
     on_block = rel.get("on") or rel.get(True)
     assert "tags" in on_block["push"]

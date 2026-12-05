@@ -5,7 +5,7 @@ from llama_mcp_bridge.installer import _install_skill, _resolve_bundled_skill_pa
 
 
 def test_skill_md_exists_with_valid_frontmatter_and_commands():
-    repo_skill = Path(__file__).resolve().parents[1] / "skills" / "llama-mcp-setup" / "SKILL.md"
+    repo_skill = Path(__file__).resolve().parents[2] / "skills" / "llama-mcp-setup" / "SKILL.md"
     assert repo_skill.is_file()
     text = repo_skill.read_text(encoding="utf-8")
     assert text.startswith("---\n")

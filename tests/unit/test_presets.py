@@ -158,7 +158,7 @@ def test_readme_tier_table_matches_presets_py() -> None:
     """README.md Hardware Tiers table must match presets.py parallel and coder/coder-long ctx."""
     import re
 
-    readme = Path(__file__).resolve().parents[1] / "README.md"
+    readme = Path(__file__).resolve().parents[2] / "README.md"
     text = readme.read_text(encoding="utf-8")
     rows = re.findall(
         r"^\|\s*`(6gb|8gb|12gb|16gb|24gb\+)`\s*\|[^|]+\|[^|]+\|\s*(\d+)K\s*/\s*(\d+)K\s*\|\s*(\d+)\s*\|",

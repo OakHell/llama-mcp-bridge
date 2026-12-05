@@ -96,7 +96,7 @@ def test_preflight_tokenize_guard_trims_tier3_when_exceeding_ctx(tmp_path: Path)
 
 
 def test_server_json_description_length_and_wording() -> None:
-    root = Path(__file__).resolve().parent.parent
+    root = Path(__file__).resolve().parent.parent.parent
     data = json.loads((root / "server.json").read_text(encoding="utf-8"))
     desc = data["description"]
     assert len(desc) <= 100
