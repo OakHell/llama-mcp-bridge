@@ -290,6 +290,8 @@ class ChatSession:
         inspect_mode: bool = False,
         sandbox_root: Path | str | None = None,
         max_inspect_steps: int = 4,
+        use_embeddings: bool = False,
+        models_ini: Path | str | None = None,
     ) -> str:
         """Append user turn, shrink context to budget, optionally run bounded inspection, query llama-server, and persist."""
         active_preset = preset or self.preset
@@ -324,12 +326,20 @@ class ChatSession:
                     timeout_s=timeout_s,
                 )
 
+            dirs, files = _list_single_level(sb)
+            root_hint = "Root directory entries: " + ", ".join([*(f"{d}/" for d in dirs[:20]), *files[:30]])
+            inspect_prompt = f"{root_hint}\n\n{user_prompt}" if (dirs or files) else user_prompt
+
             clean_reply = run_bounded_inspection(
-                user_prompt,
+                inspect_prompt,
                 query_fn=_step_query,
                 final_query_fn=_step_query,
                 sandbox_root=sb,
+                models_ini=models_ini,
+                server_url=server_url or "",
+                api_key=api_key,
                 max_steps=max_inspect_steps,
+                use_embeddings=use_embeddings,
             )
             self.messages.append(ChatMessage(role="tool", content=f"[inspect_mode] {clean_reply[:240]}"))
         else:
@@ -407,13 +417,20 @@ def _style_error(text: str) -> str:
 
 
 def list_runnable_presets(models_ini: Path) -> list[str]:
-    """Return non-embedding preset names configured in models.ini."""
+    """Return text-chat preset names configured in models.ini (excluding embed/tts/missing)."""
     if not models_ini.is_file():
         return []
     from llama_mcp_bridge.config import get_models_ini_snapshot
 
     snapshot = get_models_ini_snapshot(models_ini)
-    return [name for name, spec in snapshot.presets.items() if not spec.is_embedding_only]
+    return [
+        name
+        for name, spec in snapshot.presets.items()
+        if not spec.is_embedding_only
+        and "text" in spec.modalities_in
+        and "text" in spec.modalities_out
+        and bool(spec.model_path)
+    ]
 
 
 def resolve_active_preset(
@@ -435,6 +452,61 @@ def resolve_active_preset(
     if default_preset and default_preset in runnable:
         return default_preset, runnable
     return runnable[0], runnable
+
+
+def _list_single_level(sandbox_root: Path, subpath: str = "") -> tuple[list[str], list[str]]:
+    """List one directory level under sandbox_root (subdirs, files), normalizing trailing slashes."""
+    from llama_mcp_bridge.discovery import DEFAULT_IGNORES
+
+    base = sandbox_root.resolve()
+    norm = subpath.strip().strip("/")
+    target = (base / norm).resolve() if norm else base
+    if target != base and base not in target.parents:
+        raise ValueError(f"Path '{subpath}' escapes sandbox_root.")
+    if not target.is_dir():
+        return [], []
+    dirs: list[str] = []
+    files: list[str] = []
+    for entry in sorted(target.iterdir(), key=lambda p: p.name.lower()):
+        if entry.name in DEFAULT_IGNORES or entry.name == "coverage.json":
+            continue
+        if entry.is_dir():
+            dirs.append(entry.name)
+        elif entry.is_file():
+            files.append(entry.name)
+    return dirs, files
+
+
+def _expand_inline_at_refs(text: str, sandbox_root: Path) -> str:
+    """Expand inline @path[:start-end] tokens into <file_slice> blocks for this turn only."""
+    pattern = re.compile(r"(?<!\S)@([A-Za-z0-9_./\\-]+(?::\d+(?:-\d+)?)?)")
+    attachments: list[str] = []
+    for match in pattern.finditer(text):
+        spec = match.group(1)
+        raw_path = spec.split(":", 1)[0]
+        candidate = (sandbox_root / raw_path) if not Path(raw_path).is_absolute() else Path(raw_path)
+        if candidate.is_file():
+            norm_spec = f"{candidate}:{spec.split(':', 1)[1]}" if ":" in spec else str(candidate)
+            try:
+                attachments.append(_format_file_attachment(norm_spec))
+            except ValueError:
+                continue
+    if not attachments:
+        return text
+    return "\n\n".join(attachments) + f"\n\n{text}"
+
+
+def _has_embeddings_configured(cfg: Any, models_ini: Path, preset_name: str) -> bool:
+    """Return True if [search] embeddings_preset or preset-level embeddings_preset is configured."""
+    if getattr(cfg, "embeddings_preset", ""):
+        return True
+    if models_ini.is_file():
+        from llama_mcp_bridge.config import get_models_ini_snapshot
+
+        spec = get_models_ini_snapshot(models_ini).presets.get(preset_name)
+        if spec and spec.embeddings_preset:
+            return True
+    return False
 
 
 def _list_workspace_files(sandbox_root: Path, subpath: str = "") -> list[str]:
@@ -489,6 +561,30 @@ def _format_file_attachment(spec: str) -> str:
     return ctx
 
 
+_BARE_COMMANDS = frozenset(
+    {
+        "sessions",
+        "list",
+        "switch",
+        "new",
+        "preset",
+        "workspace",
+        "inspect",
+        "embeddings",
+        "ls",
+        "find",
+        "file",
+        "history",
+        "reset",
+        "delete",
+        "compress",
+        "help",
+        "quit",
+        "exit",
+    }
+)
+
+
 def _print_tui_help() -> None:
     print(
         "Commands:\n"
@@ -498,15 +594,17 @@ def _print_tui_help() -> None:
         "  /preset [name]         Show/select or switch active preset\n"
         "  /workspace <path>      Switch session storage workspace directory\n"
         "  /inspect [on|off]      Toggle bounded read-only workspace inspection\n"
-        "  /ls [subpath]          List workspace files under sandbox_root\n"
+        "  /embeddings [on|off]   Toggle hybrid embeddings search in inspect mode\n"
+        "  /ls [subpath]          List one directory level under sandbox_root\n"
         "  /find <query>          Search workspace file paths\n"
-        "  /file <path[:s-e]>     Attach a file slice (suggests matches if omitted/missing)\n"
-        "  /files clear           Clear queued file attachments\n"
+        "  /file [query]          Fuzzy-match grid to pick @path[:start-end] for next prompt\n"
+        "  /compress              Shrink session history to fit context budget\n"
         "  /history               Show current session messages\n"
         "  /reset                 Clear messages in current session\n"
         "  /delete <session_id>   Delete a saved session\n"
         "  /help                  Show this help\n"
-        "  /quit, /exit           Exit the TUI"
+        "  /quit, /exit           Exit the TUI\n"
+        "Tip: Type @path or @path:start-end inline in any prompt for one-turn attachment."
     )
 
 
@@ -518,27 +616,27 @@ def run_interactive_tui(
     max_inspect_steps: int = 4,
     available_presets: list[str] | None = None,
     workspace_nudge: str = "",
-    show_presets_on_start: bool = False,
+    use_embeddings: bool = False,
+    models_ini: Path | None = None,
 ) -> int:
     """Run an interactive REPL/TUI loop for llama-mcp-chat."""
     active_inspect = inspect_mode
+    active_embeddings = use_embeddings
     active_sandbox = sandbox_root if sandbox_root is not None else Path.cwd()
-    pending_attachments: list[str] = []
+    pending_inline_refs: list[str] = []
     presets_list = available_presets or []
 
-    print(_style_banner(f"llama-mcp-chat TUI | session={session.session_id} | preset={session.preset} | inspect={'on' if active_inspect else 'off'}"))
+    print(_style_banner(f"llama-mcp-chat TUI | session={session.session_id} | preset={session.preset} | inspect={'on' if active_inspect else 'off'} | embed={'on' if active_embeddings else 'off'}"))
     print(_style_banner(f"workspace={session.workspace} | sandbox_root={active_sandbox}"))
     if workspace_nudge:
         print(_style_warn(workspace_nudge))
-    if show_presets_on_start and len(presets_list) > 1:
-        formatted = ", ".join(f"*{p}" if p == session.preset else p for p in presets_list)
-        print(f"Available presets: {formatted}")
     print("Type /help for commands.")
 
     while True:
         inspect_tag = "inspect:on" if active_inspect else "inspect:off"
-        pill = f" {_style_pill(f'[+{len(pending_attachments)} file(s)]')}" if pending_attachments else ""
-        prompt_str = _style_prompt(f"[{session.session_id} | {session.preset} | {inspect_tag}]") + pill + "> "
+        embed_tag = "embed:on" if active_embeddings else "embed:off"
+        pill = f" {_style_pill(' '.join(pending_inline_refs))}" if pending_inline_refs else ""
+        prompt_str = _style_prompt(f"[{session.session_id} | {session.preset} | {inspect_tag} | {embed_tag}]") + pill + "> "
         try:
             line = input(prompt_str).strip()
         except (EOFError, KeyboardInterrupt):
@@ -547,6 +645,15 @@ def run_interactive_tui(
 
         if not line:
             continue
+
+        if not line.startswith("/") and line.split()[0].lower() in _BARE_COMMANDS:
+            try:
+                ans = input(_style_warn(f"Did you mean /{line}? [y/N] ")).strip().lower()
+            except (EOFError, KeyboardInterrupt):
+                print()
+                return 0
+            if ans in ("y", "yes"):
+                line = f"/{line}"
 
         if line.startswith("/"):
             parts = line.split(maxsplit=1)
@@ -627,16 +734,27 @@ def run_interactive_tui(
                     print("Usage: /inspect [on|off]")
                     continue
                 print(f"inspect_mode={'on' if active_inspect else 'off'} (sandbox_root={active_sandbox})")
+            elif cmd == "/embeddings":
+                if not arg:
+                    active_embeddings = not active_embeddings
+                elif arg.lower() == "on":
+                    active_embeddings = True
+                elif arg.lower() == "off":
+                    active_embeddings = False
+                else:
+                    print("Usage: /embeddings [on|off]")
+                    continue
+                print(f"embeddings={'on' if active_embeddings else 'off'}")
             elif cmd == "/ls":
                 try:
-                    files = _list_workspace_files(active_sandbox, arg)
-                    if not files:
-                        print("(no matching files)")
+                    dirs, files = _list_single_level(active_sandbox, arg)
+                    if not dirs and not files:
+                        print("(empty directory)")
                     else:
-                        for f in files[:50]:
+                        for d in dirs:
+                            print(f"  {d}/")
+                        for f in files:
                             print(f"  {f}")
-                        if len(files) > 50:
-                            print(f"  ... ({len(files) - 50} more)")
                 except ValueError as exc:
                     print(_style_error(f"Error: {exc}"))
             elif cmd == "/find":
@@ -650,28 +768,44 @@ def run_interactive_tui(
                 else:
                     for f in matches[:25]:
                         print(f"  {f}")
-            elif cmd == "/files":
-                if arg.lower() == "clear":
-                    pending_attachments.clear()
-                    print("Cleared queued file attachments.")
-                else:
-                    print(f"Queued attachments: {len(pending_attachments)}. Use '/files clear' to clear.")
             elif cmd == "/file":
-                if not arg:
-                    candidates = _list_workspace_files(active_sandbox)[:10]
-                    print("Usage: /file <path[:start-end]>")
-                    if candidates:
-                        print("Workspace files:\n  " + "\n  ".join(candidates))
+                all_files = _list_workspace_files(active_sandbox)
+                q = arg.split(":")[0].lower() if arg else ""
+                matches = [f for f in all_files if q in f.lower()][:12] if q else all_files[:12]
+                if not matches:
+                    print(_style_error(f"No workspace files matching '{arg}'."))
                     continue
+                for idx, rel in enumerate(matches, start=1):
+                    try:
+                        line_cnt = len((active_sandbox / rel).read_text(encoding="utf-8", errors="replace").splitlines())
+                    except OSError:
+                        line_cnt = 0
+                    print(f"  [{idx:2d}] {rel:<40} ({line_cnt} lines)")
                 try:
-                    pending_attachments.append(_format_file_attachment(arg))
-                    print(_style_pill(f"Attached '{arg}' to next message."))
-                except ValueError as exc:
-                    print(_style_error(f"Error: {exc}"))
-                    q = Path(arg.split(":")[0]).name.lower()
-                    suggestions = [f for f in _list_workspace_files(active_sandbox) if q in f.lower()][:10]
-                    if suggestions:
-                        print("Did you mean:\n  " + "\n  ".join(suggestions))
+                    pick = input("Select number (e.g. 1 or 1:1-60, Enter to cancel): ").strip()
+                except (EOFError, KeyboardInterrupt):
+                    print()
+                    return 0
+                if pick:
+                    num_part, _, range_part = pick.partition(":")
+                    if num_part.isdigit() and 1 <= int(num_part) <= len(matches):
+                        chosen = matches[int(num_part) - 1]
+                        ref = f"@{chosen}:{range_part}" if range_part else f"@{chosen}"
+                        pending_inline_refs.append(ref)
+                        print(_style_pill(f"Queued {ref} for next message."))
+                    else:
+                        print(_style_error("Invalid selection."))
+            elif cmd == "/compress":
+                before_msgs = len(session.messages)
+                before_toks = sum(estimate_message_tokens(m) for m in session.messages)
+                session.messages = shrink_messages_to_budget(
+                    session.messages,
+                    max_tokens=max(256, session.ctx_size - session.reserve_tokens),
+                )
+                after_msgs = len(session.messages)
+                after_toks = sum(estimate_message_tokens(m) for m in session.messages)
+                session.save()
+                print(f"Compressed: {before_msgs} -> {after_msgs} messages, ~{before_toks} -> ~{after_toks} tokens.")
             elif cmd == "/history":
                 if not session.messages:
                     print("(empty session)")
@@ -696,9 +830,10 @@ def run_interactive_tui(
             continue
 
         prompt_to_send = line
-        if pending_attachments:
-            prompt_to_send = "\n\n".join(pending_attachments) + f"\n\n{line}"
-            pending_attachments.clear()
+        if pending_inline_refs:
+            prompt_to_send = " ".join(pending_inline_refs) + f"\n\n{line}"
+            pending_inline_refs.clear()
+        prompt_to_send = _expand_inline_at_refs(prompt_to_send, active_sandbox)
 
         reply = session.send(
             prompt_to_send,
@@ -706,6 +841,8 @@ def run_interactive_tui(
             inspect_mode=active_inspect,
             sandbox_root=active_sandbox if active_inspect else None,
             max_inspect_steps=max_inspect_steps,
+            use_embeddings=active_embeddings,
+            models_ini=models_ini,
         )
         print(reply)
 
@@ -767,6 +904,18 @@ def main(argv: list[str] | None = None) -> int:
 
     if not prompt_text:
         if sys.stdin.isatty():
+            if args.preset is None and len(runnable_presets) > 1 and not getattr(cfg, "default_preset", ""):
+                print(_style_banner("Select a preset:"))
+                for idx, p in enumerate(runnable_presets, start=1):
+                    print(f"  [{idx}] {p}")
+                try:
+                    choice = input(f"Preset [1-{len(runnable_presets)}] (default 1: {runnable_presets[0]}): ").strip()
+                except (EOFError, KeyboardInterrupt):
+                    print()
+                    return 0
+                if choice:
+                    sess.preset = runnable_presets[int(choice) - 1] if choice.isdigit() and 1 <= int(choice) <= len(runnable_presets) else choice
+
             sandbox = Path(args.sandbox_root).expanduser() if args.sandbox_root else Path.cwd()
             nudge = ""
             if not args.workspace and Path.cwd().resolve() != ws.resolve():
@@ -778,7 +927,8 @@ def main(argv: list[str] | None = None) -> int:
                 max_inspect_steps=args.max_inspect_steps,
                 available_presets=runnable_presets,
                 workspace_nudge=nudge,
-                show_presets_on_start=args.preset is None,
+                use_embeddings=_has_embeddings_configured(cfg, models_ini, sess.preset),
+                models_ini=models_ini,
             )
         parser.error("No prompt provided.")
 

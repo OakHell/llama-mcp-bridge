@@ -85,16 +85,16 @@ def test_wf_chat_cli_and_interactive_tui(tmp_path: Path, monkeypatch: pytest.Mon
                 "/preset coder",
                 "/inspect on",
                 "/inspect off",
+                "/embeddings on",
+                "/embeddings off",
                 "/ls",
                 "/find sample",
-                "/file",
-                "/file missing_sam",
-                f"/file {tmp_path / 'sample.py'}:1-2",
-                "/files clear",
-                f"/file {tmp_path / 'sample.py'}:1-2",
+                "/file sample",
+                "1",
+                "/compress",
                 "/new tui-2",
                 "/switch ../bad",
-                "Hello TUI",
+                "Hello TUI @sample.py:1-2",
                 "/history",
                 "/list",
                 "1",
@@ -111,7 +111,7 @@ def test_wf_chat_cli_and_interactive_tui(tmp_path: Path, monkeypatch: pytest.Mon
         assert "Switched to session 'tui-2'" in tui_out
         assert "Invalid session_id" in tui_out
         assert "sample.py" in tui_out
-        assert "Cleared queued file attachments" in tui_out
+        assert "Compressed:" in tui_out
 
     # CLI --list, --reset, --delete
     assert chat_main(["--workspace", str(tmp_path), "--list", "--json"]) == 0

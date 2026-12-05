@@ -27,10 +27,11 @@ llama-mcp-chat --session work --file src/app.py:1-80 "Summarise this module"
 | `/preset [name]` | Show/select or switch the active preset |
 | `/workspace <path>` | Switch session storage workspace directory |
 | `/inspect [on\|off]` | Toggle bounded read-only workspace inspection (`sandbox_root` defaults to `cwd`) |
-| `/ls [subpath]` | List workspace files under `sandbox_root` (respecting `.gitignore`) |
+| `/embeddings [on\|off]` | Toggle hybrid semantic search in `/inspect` mode |
+| `/ls [subpath]` | List one directory level under `sandbox_root` (subdirs `dir/` then files) |
 | `/find <query>` | Search workspace file paths |
-| `/file <path[:start-end]>` | Attach a workspace file slice (suggests matching files if omitted or not found) |
-| `/files clear` | Clear queued file attachments |
+| `/file [query]` | Fuzzy-match grid with line counts to pick `@path[:start-end]` for next prompt |
+| `/compress` | Manually shrink session history to fit context budget (prints token/message counts) |
 | `/history` | Show current session messages |
 | `/reset` | Clear messages in the current session |
 | `/delete <session_id>` | Delete a saved session |
