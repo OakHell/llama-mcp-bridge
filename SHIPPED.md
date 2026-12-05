@@ -2,6 +2,9 @@
 
 For upcoming milestones, see [ROADMAP.md](ROADMAP.md). For the full issue and feature checklist, see [TRACKER.md](TRACKER.md).
 
+### `v1.6.1` — Legacy `0.8.0` Layout Migration in `--migrate-config` (Shipped)
+Restored `migrate_models_layout()` invocation inside `llama-mcp-install --migrate-config` (`installer.py`) to automatically upgrade legacy `0.8.0` flat `models/*.gguf` layouts into `models/canonical/` and per-preset symlinks.
+
 ### `v1.6.0` — Data-Oriented Consolidation & `ask_batch` Removal (Shipped)
 Removed the deprecated `ask_batch` MCP tool (consolidated into `ask_preset(prompt=[...])`), introduced immutable `mtime_ns`-keyed `IniSnapshot` / `PresetSpec` caching (`config.py`), `HardwareSnapshot` (`hardware.py`), shared atomic writes/symlinks (`paths.py`), shared auth-header/error-classification helpers (`http_resilience.py`), and added AST regression tests for acyclic module-level imports and duplicate-function detection.
 

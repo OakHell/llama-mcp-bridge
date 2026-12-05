@@ -1,5 +1,9 @@
 # Changelog
 
+## [1.6.1] - 2026-12-05
+
+- **Fixed:** Wired `migrate_models_layout()` into `llama-mcp-install --migrate-config` (`installer.py`) so legacy `0.8.0` flat `models/*.gguf` layouts are automatically upgraded into `models/canonical/` and per-preset symlinks without re-downloading.
+
 ## [1.6.0] - 2026-12-04
 
 - **Removed:** Removed the deprecated `ask_batch` MCP tool (use `ask_preset(prompt=[...])` instead), restoring the strict 5-tool MCP surface (`get_bridge_status`, `ask_preset`, `search_files`, `warmup_model`, `unload_model`).
