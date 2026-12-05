@@ -1134,3 +1134,44 @@ def test_v120_migrate_v111_layout_with_sibling_symlink(tmp_path: Path) -> None:
     assert (models_dir / "coder" / "shared.gguf").resolve() == canon.resolve()
     assert (models_dir / "coder-long" / "shared.gguf").resolve() == canon.resolve()
 
+
+
+def test_model_lease_tracker_eviction_and_release() -> None:
+    """Exercise ModelLeaseTracker acquire_or_extend, eviction when full, and release."""
+    from llama_mcp_bridge.supervisor import ModelLeaseTracker
+
+    tracker = ModelLeaseTracker()
+    ok1, _ = tracker.acquire_or_extend("digest", models_max=1, idle_timeout_s=60, loaded_models=set(), unload_fn=lambda _: True)
+    assert ok1 is True
+
+    # Extending existing lease succeeds
+    ok2, _ = tracker.acquire_or_extend("digest", models_max=1, idle_timeout_s=120, loaded_models={"digest"}, unload_fn=lambda _: True)
+    assert ok2 is True
+
+    # Full with active lease -> fails
+    ok3, msg3 = tracker.acquire_or_extend("coder", models_max=1, idle_timeout_s=60, loaded_models={"digest"}, unload_fn=lambda _: True)
+    assert ok3 is False
+    assert "lease" in msg3.lower() or "slot" in msg3.lower() or "full" in msg3.lower()
+
+    tracker.release("digest")
+    # Now unleased loaded model can be evicted
+    ok4, _ = tracker.acquire_or_extend("coder", models_max=1, idle_timeout_s=60, loaded_models={"digest"}, unload_fn=lambda _: True)
+    assert ok4 is True
+
+
+def test_supervisor_status_when_stopped_and_missing_binary(tmp_path: Path) -> None:
+    """Exercise LlamaSupervisor.get_status() and ensure_running() when binary is missing."""
+    from unittest.mock import patch
+
+    from llama_mcp_bridge.supervisor import LlamaServerConfig, LlamaSupervisor
+
+    cfg = LlamaServerConfig(
+        models_ini=tmp_path / "models.ini",
+        host="127.0.0.1",
+        port=18080,
+    )
+    sup = LlamaSupervisor(cfg)
+    status = sup.get_status()
+    assert isinstance(status, dict)
+    with patch("shutil.which", return_value=None):
+        assert sup.ensure_running() is False

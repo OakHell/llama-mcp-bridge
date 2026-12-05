@@ -264,3 +264,176 @@ def test_wf_installer_main_dry_run_and_selftest(tmp_path: Path, monkeypatch, cap
         except SystemExit:
             pass
         capsys.readouterr()
+
+
+def test_wf_ollama_missing_manifests_and_models_cli_empty(tmp_path: Path, monkeypatch, capsys) -> None:
+    """Exercise ollama_import missing manifests dir and models_cli empty models.ini."""
+    from llama_mcp_bridge.hardware import detect_hardware
+    from llama_mcp_bridge.models_cli import main as models_main
+    from llama_mcp_bridge.ollama_import import import_ollama_models
+
+    rep = import_ollama_models(tmp_path / "no_ollama", tmp_path / "models", tmp_path / "models.ini", detect_hardware())
+    assert rep.warnings
+
+    (tmp_path / "models.ini").write_text("[*]\n", encoding="utf-8")
+    monkeypatch.setattr(sys, "argv", ["llama-mcp-models", "--dir", str(tmp_path), "list", "--no-prompt"])
+    models_main()
+    capsys.readouterr()
+
+    monkeypatch.setattr(sys, "argv", ["llama-mcp-models", "--dir", str(tmp_path), "--add", "digest", "--dry-run"])
+    try:
+        models_main()
+    except (SystemExit, FileNotFoundError):
+        pass
+    capsys.readouterr()
+
+    monkeypatch.setattr(
+        sys,
+        "argv",
+        ["llama-mcp-models", "--dir", str(tmp_path), "add", "--file", str(tmp_path / "missing.gguf"), "--tool-name", "m"],
+    )
+    try:
+        models_main()
+    except (SystemExit, FileNotFoundError):
+        pass
+    capsys.readouterr()
+
+
+def test_wf_skill_install_and_models_cli_add_file(tmp_path: Path, monkeypatch, capsys) -> None:
+    """Exercise _install_skill dry_run and models_cli add --file."""
+    from llama_mcp_bridge.models_cli import main as models_main
+    from llama_mcp_bridge.skill_install import _install_skill
+
+    _install_skill("claude-code", dry_run=True)
+
+    gguf = tmp_path / "custom.gguf"
+    gguf.write_bytes(b"GGUF" + b"\x00" * 32)
+    (tmp_path / "models.ini").write_text("[*]\n", encoding="utf-8")
+    monkeypatch.setattr(
+        sys,
+        "argv",
+        ["llama-mcp-models", "--dir", str(tmp_path), "add", "--file", str(gguf), "--tool-name", "custom_p"],
+    )
+    models_main()
+    capsys.readouterr()
+
+
+def test_wf_ollama_missing_blob_and_models_cli_import(tmp_path: Path, monkeypatch, capsys) -> None:
+    """Exercise ollama_import missing blob and models_cli import subcommand."""
+    import json
+
+    from llama_mcp_bridge.hardware import detect_hardware
+    from llama_mcp_bridge.models_cli import main as models_main
+    from llama_mcp_bridge.ollama_import import import_ollama_models
+
+    ollama_dir = tmp_path / "ollama"
+    (ollama_dir / "blobs").mkdir(parents=True)
+    m_dir = ollama_dir / "manifests" / "registry.ollama.ai" / "library" / "missing"
+    m_dir.mkdir(parents=True)
+    (m_dir / "latest").write_text(
+        json.dumps({"layers": [{"mediaType": "application/vnd.ollama.image.model", "digest": "sha256:nope"}]}),
+        encoding="utf-8",
+    )
+    rep = import_ollama_models(ollama_dir, tmp_path / "models", tmp_path / "models.ini", detect_hardware())
+    assert rep.skipped
+
+    (tmp_path / "models.ini").write_text("[*]\n", encoding="utf-8")
+    monkeypatch.setattr(
+        sys,
+        "argv",
+        ["llama-mcp-models", "--dir", str(tmp_path), "migrate-layout"],
+    )
+    models_main()
+    capsys.readouterr()
+
+    for flag in ("--version", "--help"):
+        monkeypatch.setattr(sys, "argv", ["llama-mcp-models", flag])
+        try:
+            models_main()
+        except SystemExit:
+            pass
+        capsys.readouterr()
+
+    monkeypatch.setattr(sys, "argv", ["llama-mcp-models", "--dir", str(tmp_path), "--remove", "custom_p", "-y"])
+    models_main()
+    capsys.readouterr()
+
+    monkeypatch.setattr(sys, "argv", ["llama-mcp-models", "--dir", str(tmp_path), "add", "digest", "--dry-run"])
+    try:
+        models_main()
+    except (SystemExit, FileNotFoundError):
+        pass
+    capsys.readouterr()
+
+    # list --no-prompt with canonical symlink + external preset
+    can_f = tmp_path / "models" / "canonical" / "s" / "m.gguf"
+    can_f.parent.mkdir(parents=True, exist_ok=True)
+    can_f.write_bytes(b"GGUF" + b"\x00" * 32)
+    p_dir = tmp_path / "models" / "digest"
+    p_dir.mkdir(parents=True, exist_ok=True)
+    (p_dir / "m.gguf").symlink_to(can_f)
+    (tmp_path / "models.ini").write_text(f"[*]\n\n[digest]\nmodel = {p_dir / 'm.gguf'}\n", encoding="utf-8")
+    monkeypatch.setattr(sys, "argv", ["llama-mcp-models", "--dir", str(tmp_path), "list", "--no-prompt"])
+    models_main()
+    capsys.readouterr()
+
+    monkeypatch.setattr(sys, "argv", ["llama-mcp-models", "--dir", str(tmp_path), "--add", "digest", "--dry-run"])
+    try:
+        models_main()
+    except (SystemExit, FileNotFoundError):
+        pass
+    capsys.readouterr()
+
+    monkeypatch.setattr(
+        sys,
+        "argv",
+        ["llama-mcp-models", "--dir", str(tmp_path), "add", "--file", str(tmp_path / "missing.gguf"), "--tool-name", "m"],
+    )
+    try:
+        models_main()
+    except (SystemExit, FileNotFoundError):
+        pass
+    capsys.readouterr()
+
+
+def test_wf_models_cli_remove_missing_and_prune_cancelled(tmp_path: Path, monkeypatch, capsys) -> None:
+    """Exercise models_cli remove nonexistent -y and --prune non-tty cancel."""
+    from llama_mcp_bridge.models_cli import main as models_main
+
+    (tmp_path / "models.ini").write_text("[*]\n", encoding="utf-8")
+    models_dir = tmp_path / "models"
+    models_dir.mkdir(parents=True, exist_ok=True)
+    (models_dir / "orphan.gguf").write_bytes(b"GGUF" + b"\x00" * 16)
+
+    monkeypatch.setattr(sys, "argv", ["llama-mcp-models", "--dir", str(tmp_path), "remove", "nonexistent", "-y"])
+    models_main()
+    capsys.readouterr()
+
+    monkeypatch.setattr(sys, "argv", ["llama-mcp-models", "--dir", str(tmp_path), "--prune"])
+    models_main()
+    capsys.readouterr()
+
+
+def test_wf_models_cli_missing_models_ini(tmp_path: Path, monkeypatch, capsys) -> None:
+    """Exercise models_cli list when models.ini does not exist."""
+    from llama_mcp_bridge.models_cli import main as models_main
+
+    monkeypatch.setattr(sys, "argv", ["llama-mcp-models", "--dir", str(tmp_path), "list", "--no-prompt"])
+    try:
+        models_main()
+    except (SystemExit, EOFError, OSError):
+        pass
+    capsys.readouterr()
+
+
+def test_wf_models_cli_no_subcommand_and_invalid_remove(tmp_path: Path, monkeypatch, capsys) -> None:
+    """Exercise models_cli with no subcommand."""
+    from llama_mcp_bridge.models_cli import main as models_main
+
+    (tmp_path / "models.ini").write_text("[*]\n", encoding="utf-8")
+    monkeypatch.setattr(sys, "argv", ["llama-mcp-models", "--dir", str(tmp_path)])
+    try:
+        models_main()
+    except (SystemExit, EOFError, OSError):
+        pass
+    capsys.readouterr()

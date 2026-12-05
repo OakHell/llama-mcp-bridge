@@ -1,7 +1,8 @@
 .PHONY: test lint typecheck doctor verify-all check
 
 test:
-	uv run pytest -v
+	uv run pytest -v --cov=llama_mcp_bridge --cov-branch --cov-report=json --cov-report=term-missing
+	uv run python scripts/check_per_file_coverage.py --min-file 75 --min-total 80
 
 lint:
 	uv run ruff check .
