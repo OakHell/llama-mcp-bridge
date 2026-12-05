@@ -1,7 +1,66 @@
+"""Consolidated domain unit tests."""
+
+from __future__ import annotations
+
+# --- Merged from test_installer.py ---
+import json
+from pathlib import Path
+from unittest.mock import patch
+
+import pytest
+
+from llama_mcp_bridge.installer import _run_doctor
+
+
+def test_b24_doctor_warns_when_models_ini_missing(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    """B24: _run_doctor must emit WARN (not PASS) for GGUF files when models.ini is missing."""
+    (tmp_path / "bridge.ini").write_text("[bridge]\nschema_version = 1\n", encoding="utf-8")
+    (tmp_path / "models").mkdir()
+
+    with patch.dict("os.environ", {"LLAMA_MCP_HOME": str(tmp_path)}):
+        _run_doctor(json_output=True)
+
+    report = json.loads(capsys.readouterr().out)
+    checks = {c["check"]: c for c in report["checks"]}
+    assert checks["GGUF files"]["status"] == "WARN"
+    assert "Skipped" in checks["GGUF files"]["details"]
+
+def test_t35_doctor_lists_raw_preset_names(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]) -> None:
+    """T35: Verify _run_doctor() lists raw preset names without the deprecated ask_ prefix (B25)."""
+    from unittest.mock import patch
+
+    from llama_mcp_bridge.installer import _run_doctor
+    from llama_mcp_bridge.supervisor import LlamaSupervisor
+
+    ws = tmp_path / "ws"
+    ws.mkdir()
+    gguf = ws / "model.gguf"
+    gguf.write_bytes(b"GGUF")
+    (ws / "models.ini").write_text(f"[*]\nmodels-max = 1\n\n[digest]\nmodel = {gguf}\n\n[coder-fast]\nmodel = {gguf}\n", encoding="utf-8")
+    (ws / "bridge.ini").write_text(f"[bridge]\nworkspace = {ws}\nmodels_ini = {ws / 'models.ini'}\n", encoding="utf-8")
+    monkeypatch.setenv("LLAMA_MCP_HOME", str(ws))
+
+    with (
+        patch("llama_mcp_bridge.installer._find_llama_server", return_value="/usr/bin/llama-server"),
+        patch("llama_mcp_bridge.installer.subprocess.run", return_value=type("R", (), {"returncode": 0, "stdout": "version: 1\n", "stderr": ""})()),
+        patch.object(LlamaSupervisor, "get_status", return_value={"healthy": False, "tier": "8gb", "residency": "moderate", "models": {}}),
+    ):
+        _run_doctor(json_output=True)
+    payload = json.loads(capsys.readouterr().out)
+    checks = {c["check"]: c for c in payload["checks"]}
+    details = checks["Preset tools"]["details"]
+    assert "digest" in details
+    assert "coder-fast" in details
+    assert "ask_digest" not in details
+    assert "ask_coder_fast" not in details
+
+
+# --- Merged from test_cross_platform.py ---
 import plistlib
 import zipfile
-from pathlib import Path
-from unittest.mock import MagicMock, patch
+from unittest.mock import MagicMock
 
 from llama_mcp_bridge.hardware import _probe_windows_wmi, detect_hardware
 from llama_mcp_bridge.installer import (
@@ -17,7 +76,6 @@ def test_windows_wmi_gpu_probe():
         res = _probe_windows_wmi()
     assert res == ("amd", "AMD Radeon RX 7600", 8.0)
 
-
 def test_windows_zip_extraction(tmp_path: Path):
     archive = tmp_path / "llama.zip"
     with zipfile.ZipFile(archive, "w") as zf:
@@ -27,11 +85,9 @@ def test_windows_zip_extraction(tmp_path: Path):
     _extract_archive(archive, dest)
     assert (dest / "llama-server.exe").read_text() == "binary"
 
-
 def test_macos_release_asset_mapping():
     assert _macos_release_asset("arm64") == "macos-arm64"
     assert _macos_release_asset("x86_64") == "macos-x64"
-
 
 def test_macos_launchd_plist_valid_xml(tmp_path: Path, monkeypatch):
     monkeypatch.setenv("LLAMA_MCP_HOME", str(tmp_path))
@@ -46,7 +102,6 @@ def test_macos_launchd_plist_valid_xml(tmp_path: Path, monkeypatch):
     assert "--models-preset" in data["ProgramArguments"]
     assert data["RunAtLoad"] is True
 
-
 def test_macos_apple_silicon_sysctl():
     with (
         patch("platform.system", return_value="Darwin"),
@@ -58,7 +113,6 @@ def test_macos_apple_silicon_sysctl():
     assert profile.gpu_vendor == "apple"
     assert profile.vram_gb == 24.0
     assert profile.tier == "24gb+"
-
 
 def test_supervisor_windows_popen_and_stop(tmp_path: Path):
     import subprocess
@@ -89,7 +143,6 @@ def test_supervisor_windows_popen_and_stop(tmp_path: Path):
         assert sup.stop() is True
         mock_proc.terminate.assert_called_once()
 
-
 def test_supervisor_posix_popen(tmp_path: Path):
     import subprocess
 
@@ -113,7 +166,6 @@ def test_supervisor_posix_popen(tmp_path: Path):
         assert kwargs["stdin"] == subprocess.DEVNULL
         assert (tmp_path / "llama-server.log").exists()
 
-
 def test_config_home_posix_default_never_mnt_ai(monkeypatch, tmp_path: Path):
     from llama_mcp_bridge.config import get_config_home
 
@@ -128,7 +180,6 @@ def test_config_home_posix_default_never_mnt_ai(monkeypatch, tmp_path: Path):
     assert home == tmp_path / ".llama-mcp-bridge"
     assert "/mnt/ai" not in str(home)
 
-
 def test_config_home_windows_localappdata(monkeypatch, tmp_path: Path):
     from llama_mcp_bridge.config import get_config_home
 
@@ -137,7 +188,6 @@ def test_config_home_windows_localappdata(monkeypatch, tmp_path: Path):
     with patch("llama_mcp_bridge.config.sys.platform", "win32"):
         home = get_config_home()
     assert home == tmp_path / "LocalAppData" / "llama-mcp-bridge"
-
 
 def test_load_config_custom_workspace_and_relative_paths(monkeypatch, tmp_path: Path):
     from llama_mcp_bridge.config import load_config
@@ -159,7 +209,6 @@ def test_load_config_custom_workspace_and_relative_paths(monkeypatch, tmp_path: 
     assert cfg.models_ini == str(ws / "models.ini")
     assert cfg.llama_server_bin == str(ws / "bin" / "llama-server.exe")
 
-
 def test_bridge_example_ini_parity(monkeypatch, tmp_path: Path):
     import shutil
 
@@ -180,7 +229,6 @@ def test_bridge_example_ini_parity(monkeypatch, tmp_path: Path):
     assert cfg.health_timeout_s == 30
     assert cfg.request_timeout_s == 90
 
-
 def test_windows_service_bat_and_schtasks(monkeypatch, tmp_path: Path):
     from llama_mcp_bridge.installer import _generate_service_file
 
@@ -198,7 +246,6 @@ def test_windows_service_bat_and_schtasks(monkeypatch, tmp_path: Path):
     assert mock_run.call_count == 2
     assert mock_run.call_args_list[0].args[0][:2] == ["schtasks", "/Create"]
     assert mock_run.call_args_list[1].args[0][:2] == ["schtasks", "/Run"]
-
 
 def test_non_systemd_linux_and_bsd_crontab_dedup(monkeypatch, tmp_path: Path):
     from llama_mcp_bridge.installer import _generate_service_file
@@ -226,7 +273,6 @@ def test_non_systemd_linux_and_bsd_crontab_dedup(monkeypatch, tmp_path: Path):
         assert written_cron.count("# llama-mcp-bridge") == 1
         assert "/usr/bin/backup" in written_cron
 
-
 def test_hardware_prerequisite_warning_when_missing(capsys):
     from llama_mcp_bridge.hardware import SystemProfile
     from llama_mcp_bridge.installer import _check_hardware_prerequisites
@@ -237,7 +283,6 @@ def test_hardware_prerequisite_warning_when_missing(capsys):
     out = capsys.readouterr().out
     assert "nvidia-smi" in out
     assert len(missing) >= 1
-
 
 def test_auto_install_declined_skips_download(tmp_path: Path):
     from llama_mcp_bridge.hardware import SystemProfile
@@ -252,7 +297,6 @@ def test_auto_install_declined_skips_download(tmp_path: Path):
         _auto_install_llama_server(profile, "prebuilt", tmp_path, dry_run=False, yes=False)
     mock_url.assert_not_called()
     assert not (tmp_path / "bridge.ini").exists()
-
 
 def test_auto_install_prebuilt_yes_extracts_and_updates_ini(tmp_path: Path):
     import io
@@ -285,7 +329,6 @@ def test_auto_install_prebuilt_yes_extracts_and_updates_ini(tmp_path: Path):
     assert (tmp_path / "bin" / "llama-server").exists()
     assert "llama_server_bin = bin/llama-server" in (tmp_path / "bridge.ini").read_text(encoding="utf-8")
 
-
 def test_tui_wizard_generates_configs(monkeypatch, tmp_path: Path):
     import os
 
@@ -313,7 +356,6 @@ def test_tui_wizard_generates_configs(monkeypatch, tmp_path: Path):
     assert (custom_ws / "bridge.ini").exists()
     assert "models_ini =" in (custom_ws / "bridge.ini").read_text(encoding="utf-8")
 
-
 def test_download_tier_models_skips_existing(tmp_path: Path):
     from llama_mcp_bridge.hardware import SystemProfile
     from llama_mcp_bridge.installer import _download_tier_models
@@ -326,7 +368,6 @@ def test_download_tier_models_skips_existing(tmp_path: Path):
     with patch("llama_mcp_bridge.installer.urllib.request.urlopen") as mock_url:
         _download_tier_models(profile, tmp_path, dry_run=False)
     mock_url.assert_not_called()
-
 
 def test_download_tier_models_resumes_part_with_range(tmp_path: Path):
     from llama_mcp_bridge.hardware import SystemProfile
@@ -357,7 +398,6 @@ def test_download_tier_models_resumes_part_with_range(tmp_path: Path):
     assert (tmp_path / first).read_bytes() == b"abcdef"
     assert not (tmp_path / f"{first}.part").exists()
 
-
 def test_download_tier_models_dry_run_no_network(tmp_path: Path):
     from llama_mcp_bridge.hardware import SystemProfile
     from llama_mcp_bridge.installer import _download_tier_models
@@ -366,7 +406,6 @@ def test_download_tier_models_dry_run_no_network(tmp_path: Path):
     with patch("llama_mcp_bridge.installer.urllib.request.urlopen") as mock_url:
         _download_tier_models(profile, tmp_path, dry_run=True)
     mock_url.assert_not_called()
-
 
 def test_tier_model_registry_matches_generated_models_ini():
     import configparser
@@ -391,7 +430,6 @@ def test_tier_model_registry_matches_generated_models_ini():
                     assert registry_files[basename]["url"].startswith("https://huggingface.co/")
                     assert "/resolve/main/" in registry_files[basename]["url"]
                     assert registry_files[basename]["size_gb"] > 0
-
 
 def test_verify_tier_models_reports_ok_and_suggestions_on_404():
     import json
@@ -425,7 +463,6 @@ def test_verify_tier_models_reports_ok_and_suggestions_on_404():
     assert len(missing_items) == 1
     assert missing_items[0]["suggestions"][0]["id"] == "Qwen/Alt-GGUF"
 
-
 def test_6gb_vision_deep_uses_vlm_model():
     import configparser
 
@@ -437,7 +474,6 @@ def test_6gb_vision_deep_uses_vlm_model():
     parser.read_string(generate_models_ini(profile, models_dir="/models"))
     assert parser.get("vision-deep", "model") == "/models/Qwen2.5-VL-3B-Instruct-Q4_K_M.gguf"
     assert parser.get("vision-deep", "mmproj") == "/models/mmproj-F16.gguf"
-
 
 def test_select_llama_release_asset_scoring():
     from llama_mcp_bridge.hardware import SystemProfile
@@ -457,7 +493,6 @@ def test_select_llama_release_asset_scoring():
 
     linux_amd = SystemProfile("linux", "x86_64", "amd", "RX 7600", 8.0, "", "ubuntu", "8gb")
     assert _select_llama_release_asset(assets, linux_amd)["name"] == "llama-b4000-bin-ubuntu-vulkan-x64.tar.gz"
-
 
 def test_download_tier_models_resumed_progress_totals(tmp_path: Path):
     from llama_mcp_bridge.hardware import SystemProfile
@@ -488,7 +523,6 @@ def test_download_tier_models_resumed_progress_totals(tmp_path: Path):
     mock_progress.add_task.assert_called_once_with(
         f"Downloading {first}", total=7, completed=3
     )
-
 
 def test_download_sha256_valid_etag_renames(tmp_path: Path, capsys):
     import hashlib
@@ -524,7 +558,6 @@ def test_download_sha256_valid_etag_renames(tmp_path: Path, capsys):
     assert not (tmp_path / f"{first}.part").exists()
     assert "Verified SHA-256:" in capsys.readouterr().out
 
-
 def test_download_sha256_mismatch_deletes_part_and_raises(tmp_path: Path):
     import pytest
 
@@ -555,7 +588,6 @@ def test_download_sha256_mismatch_deletes_part_and_raises(tmp_path: Path):
     assert not (tmp_path / first).exists()
     assert not (tmp_path / f"{first}.part").exists()
 
-
 def test_download_missing_or_non_sha256_etag_completes_gracefully():
     from llama_mcp_bridge.presets import probe_model_metadata
 
@@ -570,7 +602,6 @@ def test_download_missing_or_non_sha256_etag_completes_gracefully():
     assert ok is True
     assert size == 123
     assert sha is None
-
 
 def test_bridge_config_residency_validation(monkeypatch, tmp_path: Path):
     import pytest
@@ -588,7 +619,6 @@ def test_bridge_config_residency_validation(monkeypatch, tmp_path: Path):
     with pytest.raises(ValueError, match="Invalid residency profile"):
         load_config()
 
-
 def test_supervisor_get_status_reports_residency():
     from llama_mcp_bridge.config import BridgeConfig
     from llama_mcp_bridge.supervisor import LlamaSupervisor
@@ -597,7 +627,6 @@ def test_supervisor_get_status_reports_residency():
     with patch.object(sup, "_check_health", return_value=False):
         status = sup.get_status()
     assert status["residency"] == "stingy"
-
 
 def test_ps_main_renders_status_table(capsys, monkeypatch, tmp_path: Path):
     from llama_mcp_bridge.installer import ps_main
@@ -619,7 +648,6 @@ def test_ps_main_renders_status_table(capsys, monkeypatch, tmp_path: Path):
     assert "ONLINE" in out
     assert "snappy" in out
     assert "LOADED" in out
-
 
 def test_run_doctor_passes_and_fails_on_missing_gguf(monkeypatch, tmp_path: Path):
     from llama_mcp_bridge.hardware import SystemProfile
@@ -679,7 +707,6 @@ def test_run_doctor_passes_and_fails_on_missing_gguf(monkeypatch, tmp_path: Path
     ):
         assert _run_doctor() == 0
 
-
 def test_configure_client_prints_json_and_url_without_mutating(capsys, monkeypatch, tmp_path: Path):
     import json
 
@@ -691,7 +718,6 @@ def test_configure_client_prints_json_and_url_without_mutating(capsys, monkeypat
     assert "https://docs.cursor.com/context/model-context-protocol" in out
     assert json.dumps(str(tmp_path)) in out
     assert "mcpServers" in out
-
 
 def test_auto_install_prebuilt_falls_back_to_recent_releases(tmp_path: Path):
     import io
@@ -743,7 +769,6 @@ def test_auto_install_prebuilt_falls_back_to_recent_releases(tmp_path: Path):
 
     assert (tmp_path / "bin" / "llama-server").read_bytes() == b"binary"
 
-
 def test_uninstall_yes_removes_bins_and_service_preserves_models_and_ini(monkeypatch, tmp_path: Path):
     from llama_mcp_bridge.installer import _uninstall_bridge
 
@@ -776,7 +801,6 @@ def test_uninstall_yes_removes_bins_and_service_preserves_models_and_ini(monkeyp
     assert "llama-mcp-bridge" not in written_cron
     assert "/usr/bin/keep" in written_cron
 
-
 def test_uninstall_dry_run_leaves_everything_untouched(monkeypatch, tmp_path: Path):
     from llama_mcp_bridge.installer import _uninstall_bridge
 
@@ -791,7 +815,6 @@ def test_uninstall_dry_run_leaves_everything_untouched(monkeypatch, tmp_path: Pa
     mock_run.assert_not_called()
     assert (tmp_path / "bin" / "llama-server").exists()
     assert (tmp_path / "bridge.ini").exists()
-
 
 def test_download_tier_models_selective_digest_only(tmp_path: Path):
     from llama_mcp_bridge.hardware import SystemProfile
@@ -815,7 +838,6 @@ def test_download_tier_models_selective_digest_only(tmp_path: Path):
     assert (tmp_path / "LFM3-1.7B-Q8_0.gguf").read_bytes() == payload
     assert not (tmp_path / "qwen2.5-coder-1.5b-instruct-q4_k_m.gguf").exists()
 
-
 def test_download_tier_models_invalid_preset_raises(tmp_path: Path):
     import pytest
 
@@ -825,7 +847,6 @@ def test_download_tier_models_invalid_preset_raises(tmp_path: Path):
     profile = SystemProfile("linux", "x86_64", "cpu", "CPU", 0.0, "", "linux", "6gb")
     with pytest.raises(ValueError, match="Unknown preset"):
         _download_tier_models(profile, tmp_path, dry_run=False, presets=["nonexistent"])
-
 
 def test_supervisor_unmocked_check_health_with_bridge_config():
     import requests
@@ -841,7 +862,6 @@ def test_supervisor_unmocked_check_health_with_bridge_config():
     assert status["healthy"] is False
     mock_get.assert_called_once()
     assert mock_get.call_args.kwargs["timeout"] == 2.0
-
 
 def test_auto_install_flattens_nested_dir_and_preserves_symlinks(tmp_path: Path):
     import io
@@ -899,7 +919,6 @@ def test_auto_install_flattens_nested_dir_and_preserves_symlinks(tmp_path: Path)
     assert not (tmp_path / "bin" / "llama-b12728").exists()
     assert (tmp_path / "bin" / "libllama.so").is_symlink()
 
-
 def test_merge_models_ini_no_duplicate_sections(tmp_path: Path):
     import configparser
 
@@ -920,7 +939,6 @@ def test_merge_models_ini_no_duplicate_sections(tmp_path: Path):
     cp = configparser.ConfigParser()
     cp.read_string(merged)
     assert cp.sections() == ["*", "digest", "coder"]
-
 
 def test_remove_models_from_ini_protects_shared_gguf(tmp_path: Path):
     import configparser
@@ -951,7 +969,6 @@ def test_remove_models_from_ini_protects_shared_gguf(tmp_path: Path):
     cp = configparser.ConfigParser()
     cp.read(models_ini, encoding="utf-8")
     assert cp.sections() == ["*", "analyst"]
-
 
 def test_run_doctor_passes_with_only_selected_presets_on_disk(tmp_path: Path, monkeypatch, capsys):
     from llama_mcp_bridge.hardware import SystemProfile
@@ -1000,7 +1017,6 @@ def test_run_doctor_passes_with_only_selected_presets_on_disk(tmp_path: Path, mo
     assert "FAIL" not in out
     assert "All referenced files present in" in out
 
-
 def test_select_presets_interactive_inline_live_cursor_and_size(capsys):
     from llama_mcp_bridge.hardware import SystemProfile
     from llama_mcp_bridge.models_cli import select_presets_interactive
@@ -1018,7 +1034,6 @@ def test_select_presets_interactive_inline_live_cursor_and_size(capsys):
     assert "> [x]" in out
     assert "  [x]" in out
     assert "  [ ]" in out
-
 
 def test_linux_systemd_service_auto_activates(monkeypatch, tmp_path: Path):
     from llama_mcp_bridge.installer import _generate_service_file
@@ -1045,7 +1060,6 @@ def test_linux_systemd_service_auto_activates(monkeypatch, tmp_path: Path):
     assert ["systemctl", "--user", "daemon-reload"] in calls
     assert ["systemctl", "--user", "enable", "--now", "llama-server.service"] in calls
 
-
 def test_ps_main_filters_configured_presets(capsys, monkeypatch, tmp_path: Path):
     from llama_mcp_bridge.installer import ps_main
 
@@ -1059,7 +1073,6 @@ def test_ps_main_filters_configured_presets(capsys, monkeypatch, tmp_path: Path)
     out = capsys.readouterr().out
     assert "digest" in out
     assert "vision-deep" not in out
-
 
 def test_models_list_includes_mmproj_size_and_filename_and_distinct_6gb_coder(capsys, monkeypatch, tmp_path: Path):
     from llama_mcp_bridge.hardware import SystemProfile
@@ -1079,7 +1092,6 @@ def test_models_list_includes_mmproj_size_and_filename_and_distinct_6gb_coder(ca
     assert "(+ mmproj-F16.gguf)" in out
     assert "1.1 GB" in out
     assert "2.0 GB" in out
-
 
 def test_uninstall_silences_systemctl_stderr(monkeypatch, tmp_path: Path):
     import subprocess
@@ -1109,7 +1121,6 @@ def test_uninstall_silences_systemctl_stderr(monkeypatch, tmp_path: Path):
     assert disable_calls[0].kwargs["stdout"] == subprocess.DEVNULL
     assert disable_calls[0].kwargs["stderr"] == subprocess.DEVNULL
 
-
 def test_select_llama_release_asset_excludes_cudart():
     from llama_mcp_bridge.hardware import SystemProfile
     from llama_mcp_bridge.installer import _select_llama_release_asset
@@ -1125,7 +1136,6 @@ def test_select_llama_release_asset_excludes_cudart():
 
     only_cudart = [{"name": "cudart-llama-bin-win-cuda-12.4-x64.zip", "browser_download_url": "https://example.com/cudart.zip"}]
     assert _select_llama_release_asset(only_cudart, profile) is None
-
 
 def test_auto_install_windows_nvidia_colocates_cudart_dlls(tmp_path: Path):
     import io
@@ -1171,7 +1181,6 @@ def test_auto_install_windows_nvidia_colocates_cudart_dlls(tmp_path: Path):
     assert (tmp_path / "bin" / "llama-server.exe").is_file()
     assert (tmp_path / "bin" / "cudart64_12.dll").is_file()
     assert (tmp_path / "bin" / "cublas64_12.dll").is_file()
-
 
 def test_auto_install_macos_preserves_dylib_metallib_and_codesigns(tmp_path: Path):
     import io
@@ -1221,7 +1230,6 @@ def test_auto_install_macos_preserves_dylib_metallib_and_codesigns(tmp_path: Pat
     codesign_calls = [c.args[0] for c in mock_run.call_args_list if c.args[0][0] == "codesign"]
     assert any(c[:5] == ["codesign", "--force", "--deep", "-s", "-"] for c in codesign_calls)
 
-
 def test_windows_schtasks_force_quoted_spaces_and_headless(monkeypatch, tmp_path: Path):
     from llama_mcp_bridge.installer import _generate_service_file
 
@@ -1239,7 +1247,6 @@ def test_windows_schtasks_force_quoted_spaces_and_headless(monkeypatch, tmp_path
     tr_val = create_cmd[create_cmd.index("/TR") + 1]
     assert "conhost.exe --headless" in tr_val
     assert f'"{spaced_ws / "start-llama-server.bat"}"' in tr_val
-
 
 def test_macos_launchd_plist_env_and_bootstrap_bootout(monkeypatch, tmp_path: Path):
     from llama_mcp_bridge.installer import _generate_service_file, _uninstall_bridge
@@ -1273,7 +1280,6 @@ def test_macos_launchd_plist_env_and_bootstrap_bootout(monkeypatch, tmp_path: Pa
     assert any(c[:2] == ["launchctl", "bootout"] for c in un_cmds)
     assert not plist_path.exists()
 
-
 def test_windows_msvcrt_two_byte_arrow_keys():
     import types
 
@@ -1292,7 +1298,6 @@ def test_windows_msvcrt_two_byte_arrow_keys():
         chosen = select_presets_interactive(profile, initial_selected=["digest"])
 
     assert chosen == ["digest", "coder-fast"]
-
 
 def test_resolve_bridge_command_and_mcp_snippet(capsys, monkeypatch, tmp_path: Path):
     import sys as _sys  # noqa: F401
@@ -1325,7 +1330,6 @@ def test_resolve_bridge_command_and_mcp_snippet(capsys, monkeypatch, tmp_path: P
     out = capsys.readouterr().out
     assert "llama-mcp-bridge.exe" in out
     assert "~/.gemini/config/mcp_config.json" in out
-
 
 def test_auto_install_source_hermetic_scrubs_env_and_static_flags(monkeypatch, tmp_path: Path):
     from llama_mcp_bridge.hardware import SystemProfile
@@ -1361,7 +1365,6 @@ def test_auto_install_source_hermetic_scrubs_env_and_static_flags(monkeypatch, t
     for var in ("CFLAGS", "CXXFLAGS", "LDFLAGS", "CMAKE_PREFIX_PATH"):
         assert var not in passed_env
 
-
 def test_auto_install_source_system_dynamic_flags_and_copies_shared_libs(monkeypatch, tmp_path: Path):
     from llama_mcp_bridge.hardware import SystemProfile
     from llama_mcp_bridge.installer import _auto_install_llama_server
@@ -1389,7 +1392,6 @@ def test_auto_install_source_system_dynamic_flags_and_copies_shared_libs(monkeyp
     assert cfg_call.kwargs["env"] is None
     assert (tmp_path / "bin" / "llama-server").is_file()
     assert (tmp_path / "bin" / "libllama.so").is_file()
-
 
 def test_workspace_resolution_precedence_and_registration(monkeypatch, tmp_path: Path):
     import json
@@ -1425,7 +1427,6 @@ def test_workspace_resolution_precedence_and_registration(monkeypatch, tmp_path:
         assert unregister_global_workspace(only_if_matches=cli_ws) is False
         assert unregister_global_workspace(only_if_matches=reg_ws) is True
         assert not ptr.exists()
-
 
 def test_resolve_hf_gguf_repo_and_custom_add(capsys, monkeypatch, tmp_path: Path):
     import configparser
@@ -1474,7 +1475,6 @@ def test_resolve_hf_gguf_repo_and_custom_add(capsys, monkeypatch, tmp_path: Path
     assert cp.has_section("my_custom")
     assert cp.get("my_custom", "model") == str(models_dir / "custom-model.gguf")
 
-
 def test_configure_client_apply_merges_without_clobbering(monkeypatch, tmp_path: Path):
     import json
 
@@ -1495,7 +1495,6 @@ def test_configure_client_apply_merges_without_clobbering(monkeypatch, tmp_path:
     merged = json.loads(antigravity_cfg.read_text(encoding="utf-8"))
     assert merged["mcpServers"]["other-tool"] == {"command": "other"}
     assert merged["mcpServers"]["local-ai"]["command"] == "/abs/bin/llama-mcp-bridge"
-
 
 def test_standby_status_in_ps_and_doctor(capsys, monkeypatch, tmp_path: Path):
     from llama_mcp_bridge.installer import _run_doctor, ps_main
@@ -1529,7 +1528,6 @@ def test_standby_status_in_ps_and_doctor(capsys, monkeypatch, tmp_path: Path):
         assert rc == 0
         assert "Standby" in doc_out
 
-
 def test_install_service_preserves_existing_models_ini(monkeypatch, tmp_path: Path):
     from llama_mcp_bridge.installer import main as installer_main
 
@@ -1546,7 +1544,6 @@ def test_install_service_preserves_existing_models_ini(monkeypatch, tmp_path: Pa
         installer_main()
 
     assert models_ini.read_text(encoding="utf-8") == original
-
 
 def test_uninstall_removes_local_ai_from_harness_configs(monkeypatch, tmp_path: Path):
     import json
@@ -1570,3 +1567,931 @@ def test_uninstall_removes_local_ai_from_harness_configs(monkeypatch, tmp_path: 
     data = json.loads(antigravity_cfg.read_text(encoding="utf-8"))
     assert "local-ai" not in data["mcpServers"]
     assert data["mcpServers"]["other"] == {"command": "x"}
+
+
+# --- Merged from test_skill_install.py ---
+
+
+from llama_mcp_bridge.installer import _install_skill, _resolve_bundled_skill_path
+
+
+def test_skill_md_exists_with_valid_frontmatter_and_commands():
+    repo_skill = Path(__file__).resolve().parents[2] / "skills" / "llama-mcp-setup" / "SKILL.md"
+    assert repo_skill.is_file()
+    text = repo_skill.read_text(encoding="utf-8")
+    assert text.startswith("---\n")
+    assert "name: llama-mcp-setup" in text
+    assert "description:" in text
+    for required in ("--yes", "--doctor", "llama-mcp-ps", "llama-mcp-models add"):
+        assert required in text
+
+def test_bundled_skill_resource_lookup():
+    path = _resolve_bundled_skill_path()
+    assert path.is_file()
+    assert path.name == "SKILL.md"
+
+def test_install_skill_targets_and_auto_detection(tmp_path: Path):
+    home = tmp_path / "home"
+    work = tmp_path / "work"
+    home.mkdir()
+    work.mkdir()
+
+    # Specific targets
+    assert _install_skill("claude", home_dir=home, cwd=work)[0].is_file()
+    assert (home / ".claude" / "skills" / "llama-mcp-setup" / "SKILL.md").is_file()
+
+    assert _install_skill("cursor", home_dir=home, cwd=work)[0].is_file()
+    assert (home / ".cursor" / "skills" / "llama-mcp-setup" / "SKILL.md").is_file()
+
+    assert _install_skill("gemini", home_dir=home, cwd=work)[0].is_file()
+    assert (home / ".gemini" / "skills" / "llama-mcp-setup" / "SKILL.md").is_file()
+
+    assert _install_skill("antigravity", home_dir=home, cwd=work)[0].is_file()
+    assert (home / ".gemini" / "config" / "skills" / "llama-mcp-setup" / "SKILL.md").is_file()
+
+    assert _install_skill("workspace", home_dir=home, cwd=work)[0].is_file()
+    assert (work / ".agents" / "skills" / "llama-mcp-setup" / "SKILL.md").is_file()
+
+    # Auto-detection with mocked home containing .claude and .cursor only
+    home2 = tmp_path / "home2"
+    (home2 / ".claude").mkdir(parents=True)
+    (home2 / ".cursor").mkdir(parents=True)
+    installed = _install_skill("auto", home_dir=home2, cwd=work)
+    assert len(installed) == 2
+    assert (home2 / ".claude" / "skills" / "llama-mcp-setup" / "SKILL.md").is_file()
+    assert (home2 / ".cursor" / "skills" / "llama-mcp-setup" / "SKILL.md").is_file()
+
+    # Auto fallback to workspace when no harness dirs exist
+    home3 = tmp_path / "home3"
+    home3.mkdir()
+    work3 = tmp_path / "work3"
+    work3.mkdir()
+    fallback = _install_skill("auto", home_dir=home3, cwd=work3)
+    assert fallback == [work3 / ".agents" / "skills" / "llama-mcp-setup" / "SKILL.md"]
+    assert fallback[0].is_file()
+
+def test_install_skill_cli_flag(tmp_path: Path):
+    work = tmp_path / "cli_work"
+    work.mkdir()
+    with (
+        patch("llama_mcp_bridge.installer.Path.cwd", return_value=work),
+        patch("sys.argv", ["llama-mcp-install", "--install-skill", "workspace"]),
+    ):
+        from llama_mcp_bridge.installer import main as installer_main
+
+        installer_main()
+
+    assert (work / ".agents" / "skills" / "llama-mcp-setup" / "SKILL.md").is_file()
+
+
+# --- Merged from test_v010_features.py ---
+import asyncio
+import configparser
+import io
+import os
+import sys
+
+from llama_mcp_bridge.bridge import _register_configured_tools, mcp
+from llama_mcp_bridge.config import BridgeConfig, load_config
+from llama_mcp_bridge.discovery import (
+    _build_prompt_with_files,
+    _discover_ancestor_gitignores,
+    _expand_target_files,
+    _walk_dir_pruned,
+)
+from llama_mcp_bridge.hardware import SystemProfile
+from llama_mcp_bridge.hygiene import clean_mcp_output
+from llama_mcp_bridge.installer import (
+    _cleanup_harness_mcp_configs,
+    _persist_server_bin,
+    _resolve_harness_config_paths,
+    _uninstall_bridge,
+    ps_main,
+)
+from llama_mcp_bridge.installer import (
+    main as installer_main,
+)
+from llama_mcp_bridge.presets import (
+    _with_urls,
+    merge_custom_preset_ini,
+    resolve_hf_gguf_repo,
+)
+from llama_mcp_bridge.supervisor import LlamaSupervisor
+
+
+def test_t12_load_config_relative_workspace(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    ws_home = tmp_path / "home"
+    ws_home.mkdir()
+    (ws_home / "bridge.ini").write_text("[bridge]\nworkspace = ./local\n", encoding="utf-8")
+    monkeypatch.setenv("LLAMA_MCP_HOME", str(ws_home))
+
+    cfg = load_config()
+    expected_ws = ws_home / "local"
+    assert Path(cfg.workspace) == expected_ws
+    assert Path(cfg.models_dir) == expected_ws / "models"
+    assert Path(cfg.models_ini) == expected_ws / "models.ini"
+
+def test_t13_discover_ancestor_gitignores_symlink_loop(tmp_path: Path) -> None:
+    a = tmp_path / "a"
+    b = a / "b"
+    b.mkdir(parents=True)
+    (a / ".gitignore").write_text("*.log\n", encoding="utf-8")
+    loop = b / "loop_to_a"
+    try:
+        os.symlink(a, loop, target_is_directory=True)
+    except OSError:
+        pytest.skip("Symlink creation not permitted on this platform")
+
+    specs = _discover_ancestor_gitignores(loop)
+    assert any(base == a.resolve() for base, _ in specs)
+
+def test_t14_walk_dir_pruned_symlink_loop(tmp_path: Path) -> None:
+    root = tmp_path / "root"
+    sub = root / "sub"
+    sub.mkdir(parents=True)
+    (sub / "ok.py").write_text("x = 1\n", encoding="utf-8")
+    try:
+        os.symlink(root, sub / "back_to_root", target_is_directory=True)
+    except OSError:
+        pytest.skip("Symlink creation not permitted on this platform")
+
+    seen: set[Path] = set()
+    candidates: list[tuple[Path, str, bool]] = []
+    _walk_dir_pruned(root, set(), set(), True, [], seen, candidates)
+    rels = [rel for _, rel, _ in candidates]
+    assert any("ok.py" in r for r in rels)
+
+def test_t16_persist_server_bin_preserves_sections_and_case(tmp_path: Path) -> None:
+    ini = tmp_path / "bridge.ini"
+    ini.write_text(
+        "[bridge]\nhost = 127.0.0.1\n\n[CustomSection]\nMixedCaseKey = PreserveMe\n",
+        encoding="utf-8",
+    )
+    _persist_server_bin(tmp_path, "bin/llama-server")
+    text = ini.read_text(encoding="utf-8")
+    assert "[CustomSection]" in text
+    assert "MixedCaseKey = PreserveMe" in text
+    assert "llama_server_bin = bin/llama-server" in text
+
+@pytest.mark.parametrize(
+    ("ignore", "include", "use_gitignore", "expected_names"),
+    [
+        (None, None, True, {"keep.py"}),
+        (["keep.py"], None, True, set()),
+        (["keep.py"], ["keep.py"], True, {"keep.py"}),
+        (None, ["ignored.log", "node_modules/pkg.js"], True, {"keep.py", "ignored.log"}),
+        (None, None, False, {"keep.py", "ignored.log"}),
+    ],
+)
+def test_t17_expand_target_files_precedence(
+    tmp_path: Path,
+    ignore: list[str] | None,
+    include: list[str] | None,
+    use_gitignore: bool,
+    expected_names: set[str],
+) -> None:
+    (tmp_path / ".gitignore").write_text("*.log\n", encoding="utf-8")
+    (tmp_path / "keep.py").write_text("print(1)\n", encoding="utf-8")
+    (tmp_path / "ignored.log").write_text("log\n", encoding="utf-8")
+    nm = tmp_path / "node_modules"
+    nm.mkdir()
+    (nm / "pkg.js").write_text("js\n", encoding="utf-8")
+
+    files, err = _expand_target_files(
+        [str(tmp_path)],
+        ignore=ignore,
+        include=include,
+        use_gitignore=use_gitignore,
+    )
+    assert err is None
+    assert {f.name for f in files if f.name != ".gitignore"} == expected_names
+
+@pytest.mark.parametrize(
+    ("max_chars", "expect_omitted"),
+    [
+        (500, False),
+        (10, True),
+    ],
+)
+def test_t18_build_prompt_with_files_budget_and_order(
+    tmp_path: Path, max_chars: int, expect_omitted: bool
+) -> None:
+    small = tmp_path / "a_small.txt"
+    large = tmp_path / "b_large.txt"
+    small.write_text("hi", encoding="utf-8")
+    large.write_text("x" * 100, encoding="utf-8")
+
+    combined, err = _build_prompt_with_files("do task", [str(large), str(small)], max_total_chars=max_chars)
+    assert err is None
+    assert combined.index("a_small.txt") < combined.index("b_large.txt")
+    if expect_omitted:
+        assert "TRUNCATED" in combined or "omitted_budget_exhausted" in combined
+
+@pytest.mark.parametrize(
+    ("raw", "must_contain", "must_not_contain"),
+    [
+        ("<think>secret thought</think>\n```python\n<think>keep</think>\n```", "<think>keep</think>", "secret thought"),
+        ("Thinking Process:\n1. Step\n---\n$$\nE = mc^2\n$$\n\nResult: E = mc^2.", "$$", "Thinking Process:"),
+        ("<think>unclosed reasoning\nstill thinking", "unclosed thought block", ""),
+        ("Answer is `42`.", "`42`", ""),
+    ],
+)
+def test_t19_clean_mcp_output_chaos(raw: str, must_contain: str, must_not_contain: str) -> None:
+    out = clean_mcp_output(raw)
+    if must_contain:
+        assert must_contain in out
+    if must_not_contain:
+        assert must_not_contain not in out
+
+@pytest.mark.parametrize("plat", ["darwin", "win32", "linux", "freebsd14"])
+def test_t21_uninstall_bridge_cross_platform(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, plat: str
+) -> None:
+    ws = tmp_path / "ws"
+    (ws / "bin").mkdir(parents=True)
+    (ws / "build").mkdir(parents=True)
+    (ws / "models").mkdir(parents=True)
+    (ws / "bridge.ini").write_text(f"[bridge]\nworkspace = {ws}\n", encoding="utf-8")
+    (ws / "models.ini").write_text("[digest]\nmodel = m.gguf\n", encoding="utf-8")
+    monkeypatch.setenv("LLAMA_MCP_HOME", str(ws))
+
+    if plat == "darwin":
+        plist = ws / "com.llama-server.plist"
+        plist.write_text("<plist/>", encoding="utf-8")
+
+    with (
+        patch("llama_mcp_bridge.service_install.sys.platform", plat),
+        patch("llama_mcp_bridge.service_install.Path.home", return_value=tmp_path),
+        patch("llama_mcp_bridge.service_install.LlamaSupervisor.stop"),
+        patch("llama_mcp_bridge.service_install.shutil.which", return_value="/usr/bin/systemctl" if plat == "linux" else None),
+        patch("llama_mcp_bridge.service_install.subprocess.run") as mock_run,
+    ):
+        if plat == "linux":
+            with patch.object(Path, "exists", return_value=True):
+                _uninstall_bridge(dry_run=False, yes=True)
+        else:
+            _uninstall_bridge(dry_run=False, yes=True)
+
+    assert not (ws / "bin").exists()
+    assert not (ws / "build").exists()
+    assert (ws / "bridge.ini").exists()
+    assert (ws / "models.ini").exists()
+    assert mock_run.called
+
+def test_t22_configure_client_apply_and_mcp_tools_list(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    ws = tmp_path / "ws"
+    ws.mkdir()
+    (ws / "bridge.ini").write_text(f"[bridge]\nworkspace = {ws}\n", encoding="utf-8")
+    (ws / "models.ini").write_text("[digest]\nmodel = m.gguf\n\n[my_custom]\nmodel = c.gguf\n", encoding="utf-8")
+    monkeypatch.setenv("LLAMA_MCP_HOME", str(ws))
+
+    with (
+        patch("llama_mcp_bridge.client_config.Path.home", return_value=tmp_path),
+        patch("sys.argv", ["llama-mcp-install", "--configure-client", "claude-code", "--apply"]),
+    ):
+        installer_main()
+
+    claude_cfg = json.loads((tmp_path / ".claude.json").read_text(encoding="utf-8"))
+    assert "local-ai" in claude_cfg["mcpServers"]
+
+    registered = _register_configured_tools(mcp)
+    assert "digest" in registered
+    assert "my_custom" in registered
+
+    tools = asyncio.run(mcp.list_tools())
+    tool_names = {t.name for t in tools}
+    assert tool_names == {"get_bridge_status", "ask_preset", "search_files", "warmup_model", "unload_model"}
+
+def test_m1_m2_m8_cleanup_all_harnesses_and_cline_variants(tmp_path: Path) -> None:
+    with patch("llama_mcp_bridge.client_config.sys.platform", "linux"):
+        (tmp_path / ".config" / "Code - Insiders").mkdir(parents=True)
+        (tmp_path / ".config" / "VSCodium").mkdir(parents=True)
+        cline_paths = _resolve_harness_config_paths("cline", home_dir=tmp_path)
+        assert len(cline_paths) == 3
+
+        windsurf_cfg = tmp_path / ".codeium" / "windsurf" / "mcp_config.json"
+        windsurf_cfg.parent.mkdir(parents=True)
+        windsurf_cfg.write_text(json.dumps({"mcpServers": {"local-ai": {"command": "x"}}}), encoding="utf-8")
+
+        zed_cfg = tmp_path / ".config" / "zed" / "settings.json"
+        zed_cfg.parent.mkdir(parents=True)
+        zed_cfg.write_text(
+            json.dumps({"mcpServers": {"local-ai": {"command": "x"}, "other": {"command": "y"}}}),
+            encoding="utf-8",
+        )
+
+        with patch("llama_mcp_bridge.client_config.Path.home", return_value=tmp_path):
+            updated = _cleanup_harness_mcp_configs(dry_run=False)
+
+    assert windsurf_cfg in updated
+    assert zed_cfg in updated
+    # M2: empty mcpServers key removed
+    assert "mcpServers" not in json.loads(windsurf_cfg.read_text(encoding="utf-8"))
+    # Other entries preserved
+    zed_data = json.loads(zed_cfg.read_text(encoding="utf-8"))
+    assert "local-ai" not in zed_data["mcpServers"]
+    assert "other" in zed_data["mcpServers"]
+
+def test_m4_m5_m15_presets_tier_and_url_encoding(tmp_path: Path) -> None:
+    prof_16gb = SystemProfile("linux", "x86_64", "nvidia", "RTX 4080", 16.0, "sm_89", "ubuntu", "16gb")
+    ini_path = tmp_path / "models.ini"
+    merge_custom_preset_ini(ini_path, prof_16gb, "moderate", tmp_path, "custom_one", tmp_path / "m.gguf")
+    cp = configparser.ConfigParser()
+    cp.read(ini_path, encoding="utf-8")
+    assert cp.get("custom_one", "ctx-size") == "16384"
+    assert cp.get("custom_one", "n-gpu-layers") == "-1"
+
+    payload = json.dumps({"siblings": [{"rfilename": "model-Q4_K_M.gguf"}, {"rfilename": "model-Q6_K.gguf"}]}).encode()
+    resp = MagicMock()
+    resp.__enter__.return_value = resp
+    resp.read.return_value = payload
+    with patch("llama_mcp_bridge.presets.urllib.request.urlopen", return_value=resp):
+        _, chosen, _ = resolve_hf_gguf_repo("org/model", tier="16gb")
+    assert chosen == "model-Q6_K.gguf"
+
+    urls = _with_urls([{"repo": "org/repo", "filename": "my model+v1.gguf"}])
+    assert urls[0]["url"] == "https://huggingface.co/org/repo/resolve/main/my%20model%2Bv1.gguf"
+
+def test_m17_n4_load_config_mtime_cache(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    ws = tmp_path / "ws"
+    ws.mkdir()
+    ini = ws / "bridge.ini"
+    ini.write_text("[bridge]\nport = 8081\nauto_spawn = false\n", encoding="utf-8")
+    monkeypatch.setenv("LLAMA_MCP_HOME", str(ws))
+
+    cfg1 = load_config()
+    assert cfg1.port == 8081
+    assert cfg1.auto_spawn is False
+
+    # Mutate returned copy; cache should not be corrupted
+    cfg1.port = 9999
+    assert load_config().port == 8081
+
+    # Modify file with distinct mtime_ns
+    ini.write_text("[bridge]\nport = 8082\nauto_spawn = true\n", encoding="utf-8")
+    st = ini.stat()
+    os.utime(ini, ns=(st.st_atime_ns, st.st_mtime_ns + 1_000_000))
+    cfg2 = load_config()
+    assert cfg2.port == 8082
+    assert cfg2.auto_spawn is True
+
+def test_n7_n8_n9_m11_m12_doctor_and_ps_json(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    ws = tmp_path / "ws"
+    models = ws / "models"
+    models.mkdir(parents=True)
+    gguf = models / "m.gguf"
+    gguf.write_bytes(b"GGUF")
+    srv = ws / ("llama-server.exe" if sys.platform == "win32" else "llama-server")
+    srv.write_text("#!/bin/sh\n", encoding="utf-8")
+    srv.chmod(0o755)
+    (ws / "bridge.ini").write_text(f"[bridge]\nworkspace = {ws}\nllama_server_bin = {srv}\n", encoding="utf-8")
+    (ws / "models.ini").write_text(f"[digest]\nmodel = {gguf}\n", encoding="utf-8")
+    monkeypatch.setenv("LLAMA_MCP_HOME", str(ws))
+
+    with (
+        patch("llama_mcp_bridge.installer.subprocess.run", return_value=MagicMock(returncode=0)),
+        patch(
+            "llama_mcp_bridge.installer.LlamaSupervisor.get_status",
+            return_value={"healthy": True, "server_url": "http://127.0.0.1:8080", "tier": "8gb", "residency": "moderate", "models": {"digest": "loaded"}, "configured_presets": ["digest"]},
+        ),
+    ):
+        rc = _run_doctor(json_output=True)
+        assert rc == 0
+        doc_json = json.loads(capsys.readouterr().out)
+        assert doc_json["passed"] is True
+        assert doc_json["llama_mcp_home_active"] is True
+        assert any(c["check"] == "Preset tools" and c["status"] == "PASS" for c in doc_json["checks"])
+
+        ps_main(json_output=True)
+        ps_json = json.loads(capsys.readouterr().out)
+        assert ps_json["workspace"] == str(ws)
+        assert ps_json["llama_mcp_home_active"] is True
+        assert ps_json["presets"]["digest"] == "loaded"
+
+def test_c4_c6_c7_version_server_log_and_verify_dry_run(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    custom_log = tmp_path / "logs" / "custom.log"
+    cfg = BridgeConfig(workspace=str(tmp_path), server_log=str(custom_log))
+    sup = LlamaSupervisor(cfg)
+    mock_proc = MagicMock(pid=1234, stderr=io.BytesIO(b""))
+    with patch("llama_mcp_bridge.supervisor.subprocess.Popen", return_value=mock_proc):
+        assert sup._start_server() is True
+    assert custom_log.exists()
+
+    with (
+        patch("llama_mcp_bridge.installer.verify_tier_models") as mock_verify,
+        patch("sys.argv", ["llama-mcp-install", "--verify-models", "--dry-run"]),
+    ):
+        installer_main()
+        mock_verify.assert_not_called()
+    assert "[DRY-RUN]" in capsys.readouterr().out
+
+    with patch("sys.argv", ["llama-mcp-install", "--version"]):
+        with pytest.raises(SystemExit) as exc:
+            installer_main()
+        assert exc.value.code == 0
+    assert "llama-mcp-install" in capsys.readouterr().out
+
+
+# --- Merged from test_v011_features.py ---
+
+
+
+import struct
+
+import pytest
+
+from llama_mcp_bridge.config_cli import check_ini_file
+from llama_mcp_bridge.config_cli import main as config_cli_main
+from llama_mcp_bridge.diagnostics import (
+    check_for_update,
+    diff_config_against_defaults,
+    export_merged_config,
+    get_model_info,
+    run_profile_benchmark,
+    run_selftest,
+)
+from llama_mcp_bridge.models_cli import main as models_cli_main
+from llama_mcp_bridge.ollama_import import import_ollama_models
+from llama_mcp_bridge.presets import prune_unreferenced_models, verify_tier_models
+
+
+def _build_synthetic_gguf(path: Path, arch: str = "llama", n_layers: int = 8) -> None:
+    """Write a minimal valid GGUF v3 binary header for offline header-parser tests."""
+    def _str(s: str) -> bytes:
+        b = s.encode("utf-8")
+        return struct.pack("<Q", len(b)) + b
+
+    kv_pairs = [
+        (_str("general.architecture"), struct.pack("<I", 8) + _str(arch)),
+        (_str(f"{arch}.block_count"), struct.pack("<II", 4, n_layers)),
+        (_str(f"{arch}.context_length"), struct.pack("<II", 4, 8192)),
+        (_str(f"{arch}.attention.head_count_kv"), struct.pack("<II", 4, 8)),
+        (_str(f"{arch}.attention.key_length"), struct.pack("<II", 4, 128)),
+        (_str(f"{arch}.attention.value_length"), struct.pack("<II", 4, 128)),
+    ]
+    header = struct.pack("<4sIQQ", b"GGUF", 3, 0, len(kv_pairs))
+    path.write_bytes(header + b"".join(k + v for k, v in kv_pairs))
+
+def test_f5_import_ollama_symlinks_tunes_and_handles_edge_cases(tmp_path: Path) -> None:
+    ollama_dir = tmp_path / "ollama"
+    manifests = ollama_dir / "manifests" / "registry.ollama.ai" / "library"
+    blobs = ollama_dir / "blobs"
+    blobs.mkdir(parents=True)
+
+    # 1. Valid GGUF + mmproj projector
+    gguf_blob = blobs / "sha256-aaa111"
+    _build_synthetic_gguf(gguf_blob)
+    proj_blob = blobs / "sha256-bbb222"
+    proj_blob.write_bytes(b"GGUFproj")
+    m_valid = manifests / "qwen2.5-coder" / "7b"
+    m_valid.parent.mkdir(parents=True)
+    m_valid.write_text(
+        json.dumps({
+            "layers": [
+                {"mediaType": "application/vnd.ollama.image.model", "digest": "sha256:aaa111"},
+                {"mediaType": "application/vnd.ollama.image.projector", "digest": "sha256:bbb222"},
+            ]
+        }),
+        encoding="utf-8",
+    )
+
+    # 2. Split multi-blob model (must be rejected)
+    m_split = manifests / "split-model" / "latest"
+    m_split.parent.mkdir(parents=True)
+    m_split.write_text(
+        json.dumps({
+            "layers": [
+                {"mediaType": "application/vnd.ollama.image.model", "digest": "sha256:aaa111"},
+                {"mediaType": "application/vnd.ollama.image.model", "digest": "sha256:ccc333"},
+            ]
+        }),
+        encoding="utf-8",
+    )
+
+    # 3. Safetensors-backed Ollama model (Invalid GGUF magic -> warning, no crash)
+    st_blob = blobs / "sha256-ddd444"
+    st_blob.write_bytes(b"SAFETENSORS_HEADER_BYTES")
+    m_safe = manifests / "safe-model" / "v1"
+    m_safe.parent.mkdir(parents=True)
+    m_safe.write_text(
+        json.dumps({"layers": [{"mediaType": "application/vnd.ollama.image.model", "digest": "sha256:ddd444"}]}),
+        encoding="utf-8",
+    )
+
+    models_dir = tmp_path / "ws" / "models"
+    models_ini = tmp_path / "ws" / "models.ini"
+    profile = SystemProfile("linux", "x86_64", "nvidia", "RTX 3070", 8.0, "sm_86", "ubuntu", "8gb")
+
+    # Dry-run creates nothing
+    dry_report = import_ollama_models(ollama_dir, models_dir, models_ini, profile, dry_run=True)
+    assert len(dry_report.imported) == 1
+    assert not models_dir.exists()
+    assert not models_ini.exists()
+
+    try:
+        report = import_ollama_models(ollama_dir, models_dir, models_ini, profile, dry_run=False)
+    except RuntimeError as exc:
+        if "symlink" in str(exc).lower():
+            pytest.skip("Symlink creation not permitted on this platform")
+        raise
+
+    assert len(report.imported) == 1
+    entry = report.imported[0]
+    assert entry.symlink_path.is_symlink()
+    assert entry.symlink_path.resolve() == gguf_blob.resolve()
+    assert entry.mmproj_symlink is not None and entry.mmproj_symlink.is_symlink()
+    assert any("split" in w.lower() for w in report.warnings)
+    assert any("safe-model-v1" in w for w in report.warnings)
+
+    cp = configparser.ConfigParser()
+    cp.read(models_ini, encoding="utf-8")
+    assert cp.has_section(entry.preset_name)
+    assert cp.getint(entry.preset_name, "ctx-size") >= 2048
+
+def test_f4_verify_tier_models_ttl_cache(tmp_path: Path) -> None:
+    cache_path = tmp_path / ".cache" / "verify_models.json"
+    with patch("llama_mcp_bridge.presets.verify_model_url", return_value=(True, 1024)) as mock_verify:
+        res1 = verify_tier_models("6gb", cache_path=cache_path, use_cache=True, ttl_seconds=3600)
+        assert mock_verify.call_count > 0
+        first_calls = mock_verify.call_count
+
+        # Second call within TTL must hit cache (zero additional verify_model_url calls)
+        res2 = verify_tier_models("6gb", cache_path=cache_path, use_cache=True, ttl_seconds=3600)
+        assert mock_verify.call_count == first_calls
+        assert res2 == res1
+
+        # use_cache=False bypasses cache
+        verify_tier_models("6gb", cache_path=cache_path, use_cache=False, ttl_seconds=3600)
+        assert mock_verify.call_count > first_calls
+
+def test_f3_installer_verify_all(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setenv("LLAMA_MCP_HOME", str(tmp_path))
+    with (
+        patch("llama_mcp_bridge.installer.verify_tier_models", return_value=[{"tier": "8gb", "filename": "m.gguf", "ok": True, "size_bytes": 100, "suggestions": []}]) as mock_v,
+        patch("llama_mcp_bridge.installer._run_doctor", return_value=0) as mock_d,
+        patch("sys.argv", ["llama-mcp-install", "--verify-all", "--tier", "8gb"]),
+    ):
+        with pytest.raises(SystemExit) as exc:
+            installer_main()
+        assert exc.value.code == 0
+        mock_v.assert_called_once()
+        mock_d.assert_called_once()
+
+def test_f9_doctor_verify_sha_detects_mismatch(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]) -> None:
+    ws = tmp_path / "ws"
+    models = ws / "models"
+    models.mkdir(parents=True)
+    # Use a known curated filename from TIER_MODEL_REGISTRY
+    curated_gguf = models / "LFM3-1.7B-Q8_0.gguf"
+    curated_gguf.write_bytes(b"corrupted-content")
+    srv = ws / ("llama-server.exe" if sys.platform == "win32" else "llama-server")
+    srv.write_text("#!/bin/sh\n", encoding="utf-8")
+    srv.chmod(0o755)
+    (ws / "bridge.ini").write_text(f"[bridge]\nworkspace = {ws}\nllama_server_bin = {srv}\n", encoding="utf-8")
+    (ws / "models.ini").write_text(f"[digest]\nmodel = {curated_gguf}\n", encoding="utf-8")
+    monkeypatch.setenv("LLAMA_MCP_HOME", str(ws))
+
+    with (
+        patch("llama_mcp_bridge.installer.subprocess.run", return_value=MagicMock(returncode=0)),
+        patch("llama_mcp_bridge.installer.probe_model_metadata", return_value=(True, 17, "0" * 64)),
+        patch(
+            "llama_mcp_bridge.installer.LlamaSupervisor.get_status",
+            return_value={"healthy": True, "server_url": "http://127.0.0.1:8080", "tier": "8gb", "residency": "moderate", "models": {}},
+        ),
+    ):
+        rc = _run_doctor(json_output=True, verify_sha=True)
+    assert rc == 1
+    out = json.loads(capsys.readouterr().out)
+    sha_checks = [c for c in out["checks"] if c["check"] == "GGUF SHA-256"]
+    assert sha_checks and sha_checks[0]["status"] == "FAIL"
+
+def test_f10_prune_unreferenced_models(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    ws = tmp_path / "ws"
+    models = ws / "models"
+    models.mkdir(parents=True)
+    kept = models / "kept.gguf"
+    orphan = models / "orphan.gguf"
+    kept.write_bytes(b"keep")
+    orphan.write_bytes(b"drop")
+    ini = ws / "models.ini"
+    ini.write_text(f"[digest]\nmodel = {kept}\n", encoding="utf-8")
+    (ws / "bridge.ini").write_text(f"[bridge]\nworkspace = {ws}\nmodels_dir = {models}\nmodels_ini = {ini}\n", encoding="utf-8")
+    monkeypatch.setenv("LLAMA_MCP_HOME", str(ws))
+
+    assert prune_unreferenced_models(ini, models, dry_run=True) == ["orphan.gguf"]
+    assert orphan.exists()
+
+    with patch("sys.argv", ["llama-mcp-models", "--prune", "--yes"]):
+        models_cli_main()
+    assert kept.exists()
+    assert not orphan.exists()
+
+def test_f8_f11_f16_f19_f21_diagnostics_and_config_introspection(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    models = tmp_path / "models"
+    models.mkdir()
+    gguf = models / "custom.gguf"
+    _build_synthetic_gguf(gguf)
+    ini = tmp_path / "models.ini"
+    ini.write_text(f"[*]\nparallel = 1\n\n[digest]\nmodel = {gguf}\nctx-size = 4096\n", encoding="utf-8")
+
+    # F8: export & diff
+    exported = export_merged_config(ini)
+    assert "parallel = 1" in exported
+    assert "ctx-size = 4096" in exported
+    prof = SystemProfile("linux", "x86_64", "cpu", "CPU", 0.0, "", "linux", "6gb")
+    diff_out = diff_config_against_defaults(ini, prof, str(models), "moderate")
+    assert "--- defaults/models.ini" in diff_out
+
+    # F19: get_model_info
+    info = get_model_info(ini, "digest")
+    assert info["flags"]["parallel"] == "1"
+    assert info["gguf"]["architecture"] == "llama"
+
+    # F21: check_for_update
+    git_out = "abc123\trefs/tags/v0.10.0\ndef456\trefs/tags/v99.0.0\n"
+    with patch("llama_mcp_bridge.diagnostics.subprocess.run", return_value=MagicMock(returncode=0, stdout=git_out, stderr="")):
+        cur, latest, has_update = check_for_update()
+    assert cur
+    assert latest == "v99.0.0"
+    assert has_update is True
+
+    # F16: run_selftest
+    (tmp_path / "bridge.ini").write_text("[bridge]\nschema_version = 3\n\n[search]\n", encoding="utf-8")
+    ini.write_text(
+        f"[*]\nparallel = 1\n\n[digest]\nmodel = {gguf}\nctx-size = 4096\nmodalities_in = text\nmodalities_out = text\n",
+        encoding="utf-8",
+    )
+    with (
+        patch.dict(os.environ, {"LLAMA_MCP_HOME": str(tmp_path)}),
+        patch("llama_mcp_bridge.bridge.ask_preset", return_value="PONG"),
+    ):
+        assert run_selftest(json_output=True) == 0
+    assert json.loads(capsys.readouterr().out)["passed"] is True
+
+    with patch("llama_mcp_bridge.bridge.ask_preset", return_value="Error: offline"):
+        assert run_selftest(json_output=True) == 1
+    assert json.loads(capsys.readouterr().out)["passed"] is False
+
+    # F11: run_profile_benchmark
+    cfg = BridgeConfig(workspace=str(tmp_path), models_ini=str(ini), models_dir=str(models))
+    mock_resp = MagicMock(status_code=200)
+    mock_resp.json.return_value = {"usage": {"completion_tokens": 12}, "choices": [{"message": {"content": "local benchmark ready."}}]}
+    with (
+        patch("llama_mcp_bridge.diagnostics.detect_hardware", return_value=prof),
+        patch("llama_mcp_bridge.diagnostics.LlamaSupervisor.ensure_running", return_value=True),
+        patch("llama_mcp_bridge.diagnostics.requests.post", return_value=mock_resp),
+    ):
+        assert run_profile_benchmark(cfg, json_output=True) == 0
+    bench_json = json.loads(capsys.readouterr().out)
+    assert bench_json["results"][0]["ok"] is True
+    assert bench_json["results"][0]["tokens_per_s"] > 0
+
+def test_f18_config_cli_check(tmp_path: Path) -> None:
+    good_bridge = tmp_path / "bridge.ini"
+    models_ini = tmp_path / "models.ini"
+    gguf = tmp_path / "m.gguf"
+    gguf.write_bytes(b"GGUF")
+    models_ini.write_text(f"[digest]\nmodel = {gguf}\n", encoding="utf-8")
+    good_bridge.write_text(f"[bridge]\nresidency = moderate\nport = 8080\nmodels_ini = {models_ini}\n", encoding="utf-8")
+
+    assert check_ini_file(good_bridge) == []
+    assert check_ini_file(models_ini) == []
+
+    bad_bridge = tmp_path / "bad_bridge.ini"
+    bad_bridge.write_text("[bridge]\nresidency = invalid\nport = 99999\n", encoding="utf-8")
+    errs = check_ini_file(bad_bridge, kind="bridge")
+    assert len(errs) == 2
+
+    with patch("sys.argv", ["llama-mcp-config", "check", str(good_bridge)]):
+        config_cli_main()
+
+@pytest.mark.live_server
+def test_t23_live_llama_server_version_smoke(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    import subprocess
+
+    server_bin = os.environ.get("LLAMA_SERVER_BIN")
+    if server_bin:
+        res = subprocess.run([server_bin, "--version"], capture_output=True, text=True, timeout=10, check=False)
+        assert res.returncode == 0
+        return
+
+    ws = tmp_path / "live_sim"
+    ws.mkdir()
+    dummy_gguf = ws / "m.gguf"
+    dummy_gguf.write_bytes(b"GGUF")
+    (ws / "models.ini").write_text(
+        f"[*]\n\n[digest]\nmodel = {dummy_gguf}\nmodalities_in = text\nmodalities_out = text\n",
+        encoding="utf-8",
+    )
+    (ws / "bridge.ini").write_text(f"[bridge]\nworkspace = {ws}\nschema_version = 3\n\n[search]\n", encoding="utf-8")
+    monkeypatch.setenv("LLAMA_MCP_HOME", str(ws))
+
+    mock_resp = MagicMock(status_code=200)
+    mock_resp.json.return_value = {"choices": [{"message": {"content": "pong"}}]}
+    with (
+        patch("llama_mcp_bridge.bridge.LlamaSupervisor.ensure_running", return_value=True),
+        patch("llama_mcp_bridge.bridge.requests.post", return_value=mock_resp),
+    ):
+        assert run_selftest(json_output=False) == 0
+
+def test_load_config_invalidates_cache_when_mtime_ns_unchanged(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Ensure sub-tick Windows NTFS overwrites with identical st_mtime_ns still re-parse."""
+    from llama_mcp_bridge.config import load_config
+
+    cfg_home = tmp_path / "ntfs_cfg"
+    cfg_home.mkdir()
+    ini_path = cfg_home / "bridge.ini"
+    monkeypatch.setenv("LLAMA_MCP_HOME", str(cfg_home))
+
+    fixed_mtime_ns = 1_700_000_000_000_000_000
+    ini_path.write_text("[bridge]\nresidency = snappy\n", encoding="utf-8")
+    os.utime(ini_path, ns=(fixed_mtime_ns, fixed_mtime_ns))
+    assert load_config().residency == "snappy"
+
+    ini_path.write_text("[bridge]\nresidency = invalid_mode\n", encoding="utf-8")
+    os.utime(ini_path, ns=(fixed_mtime_ns, fixed_mtime_ns))
+    with pytest.raises(ValueError, match="Invalid residency profile"):
+        load_config()
+
+
+# --- Merged from test_v013_core_hardening.py ---
+import errno
+import logging
+import urllib.error
+
+import pytest
+import yaml
+
+from llama_mcp_bridge.config import CURRENT_SCHEMA_VERSION, migrate_bridge_ini
+from llama_mcp_bridge.http_resilience import (
+    CircuitBreakerOpenError,
+    ResilientHttpClient,
+    classify_resource_error,
+    ensure_disk_space,
+)
+from llama_mcp_bridge.logging_utils import JsonLogFormatter, configure_logging
+from llama_mcp_bridge.model_download import _download_spec_list
+
+
+def test_e1_json_log_formatter_and_configure_logging() -> None:
+    fmt = JsonLogFormatter()
+    rec = logging.LogRecord("llama_mcp_bridge.test", logging.WARNING, "test.py", 1, "hello %s", ("world",), None)
+    rec.event = "test_event"
+    rec.preset = "digest"
+    parsed = json.loads(fmt.format(rec))
+    assert parsed["level"] == "WARNING"
+    assert parsed["event"] == "test_event"
+    assert parsed["preset"] == "digest"
+    assert parsed["message"] == "hello world"
+
+    configure_logging("INFO", "json")
+    try:
+        root = logging.getLogger()
+        assert len(root.handlers) == 1
+        assert isinstance(root.handlers[0].formatter, JsonLogFormatter)
+    finally:
+        configure_logging("WARNING", "text")
+
+def test_e2_bridge_metrics_cli_alias_defaults_to_9090(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from llama_mcp_bridge.bridge import main as bridge_main
+
+    ws = tmp_path / "ws"
+    ws.mkdir()
+    (ws / "models.ini").write_text("[digest]\nmodel = m.gguf\n", encoding="utf-8")
+    (ws / "bridge.ini").write_text(f"[bridge]\nworkspace = {ws}\n", encoding="utf-8")
+    monkeypatch.setenv("LLAMA_MCP_HOME", str(ws))
+
+    with (
+        patch("llama_mcp_bridge.bridge.start_metrics_server") as mock_srv,
+        patch("llama_mcp_bridge.bridge.mcp.run"),
+        patch("sys.argv", ["llama-mcp-bridge", "--metrics"]),
+    ):
+        bridge_main()
+    mock_srv.assert_called_once()
+    assert mock_srv.call_args.args[0] == 9090
+
+def test_e4_config_schema_version_and_migrate_config(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    ws = tmp_path / "ws"
+    ws.mkdir()
+    ini = ws / "bridge.ini"
+    ini.write_text("[bridge]\nhost = 127.0.0.1\nCustomKey = Keep\n", encoding="utf-8")
+    (ws / "models.ini").write_text("[digest]\nmodel = m.gguf\n", encoding="utf-8")
+    monkeypatch.setenv("LLAMA_MCP_HOME", str(ws))
+
+    # Dry-run does not modify
+    changed, msg = migrate_bridge_ini(ini, dry_run=True)
+    assert changed is True and "[DRY-RUN]" in msg
+    assert not (ws / "bridge.ini.bak").exists()
+
+    # Real migration writes .bak and sets schema_version
+    with patch("sys.argv", ["llama-mcp-install", "--migrate-config"]):
+        installer_main()
+    assert (ws / "bridge.ini.bak").is_file()
+    assert f"schema_version = {CURRENT_SCHEMA_VERSION}" in ini.read_text(encoding="utf-8")
+    assert "CustomKey = Keep" in ini.read_text(encoding="utf-8")
+    assert load_config().schema_version == CURRENT_SCHEMA_VERSION
+
+    # Doctor warns when unversioned
+    capsys.readouterr()
+    ini.write_text("[bridge]\nhost = 127.0.0.1\n", encoding="utf-8")
+    with (
+        patch("llama_mcp_bridge.installer._find_llama_server", return_value=None),
+        patch("llama_mcp_bridge.installer.LlamaSupervisor.get_status", return_value={"healthy": False, "server_url": "http://127.0.0.1:8080"}),
+    ):
+        _run_doctor(json_output=True)
+    doc = json.loads(capsys.readouterr().out)
+    assert any(c["check"] == "Config schema" and c["status"] == "WARN" for c in doc["checks"])
+
+def test_e5_e6_e8_release_workflow_and_stability_policy() -> None:
+    repo_root = Path(__file__).resolve().parents[2]
+    rel = yaml.safe_load((repo_root / ".github" / "workflows" / "release.yml").read_text(encoding="utf-8"))
+    on_block = rel.get("on") or rel.get(True)
+    assert "tags" in on_block["push"]
+    steps_text = json.dumps(rel["jobs"]["release"]["steps"])
+    assert "cyclonedx1.5" in steps_text
+    assert "sigstore" in steps_text
+    assert (repo_root / "STABILITY.md").is_file()
+
+def test_e9_http_resilience_retry_and_circuit_breaker() -> None:
+    client = ResilientHttpClient(failure_threshold=3, recovery_timeout_s=30.0, max_retries=2, base_delay_s=0.0)
+    http_503 = urllib.error.HTTPError("https://example.com", 503, "Service Unavailable", {}, io.BytesIO(b""))  # type: ignore[arg-type]
+    ok_resp = MagicMock(status=200)
+
+    # Recovers after transient 503s
+    with patch("llama_mcp_bridge.http_resilience.urllib.request.urlopen", side_effect=[http_503, http_503, ok_resp]):
+        assert client.urlopen("https://example.com") is ok_resp
+
+    # Trips circuit breaker after failure_threshold consecutive failures
+    with (
+        patch("llama_mcp_bridge.http_resilience.urllib.request.urlopen", side_effect=http_503),
+        pytest.raises(urllib.error.HTTPError),
+    ):
+        client.urlopen("https://example.com")
+
+    with pytest.raises(CircuitBreakerOpenError):
+        client.urlopen("https://example.com")
+
+def test_e10_resource_exhaustion_guards(tmp_path: Path) -> None:
+    with patch("llama_mcp_bridge.http_resilience.shutil.disk_usage", return_value=MagicMock(free=1024)):
+        with pytest.raises(OSError) as exc:
+            ensure_disk_space(tmp_path, 1024 * 1024 * 1024, "big.gguf")
+        assert exc.value.errno == errno.ENOSPC
+
+    enospc_err = classify_resource_error(OSError(errno.ENOSPC, "No space left"), "download")
+    assert enospc_err is not None and "ENOSPC" in str(enospc_err)
+
+    emfile_err = classify_resource_error(OSError(errno.EMFILE, "Too many open files"), "download")
+    assert emfile_err is not None and "EMFILE" in str(emfile_err)
+
+    thread_err = classify_resource_error(RuntimeError("can't start new thread"), "verify")
+    assert thread_err is not None and "Thread limit" in str(thread_err)
+
+def test_e12_chaos_mid_part_drop_and_server_kill_recovery(tmp_path: Path) -> None:
+    # 1. Mid-.part stream drop followed by Range resume
+    models_dir = tmp_path / "models"
+    spec = [{"filename": "chaos.gguf", "url": "https://example.com/chaos.gguf", "size_gb": 0}]
+
+    r_drop = MagicMock(status=200, headers={"Content-Length": "6"})
+    r_drop.__enter__.return_value = r_drop
+    r_drop.read.side_effect = [b"abc", ConnectionError("network drop")]
+
+    r_resume = MagicMock(status=206, headers={"Content-Length": "3"})
+    r_resume.__enter__.return_value = r_resume
+    r_resume.read.side_effect = [b"def", b""]
+
+    with (
+        patch("llama_mcp_bridge.installer.probe_model_metadata", return_value=(True, 6, None)),
+        patch("llama_mcp_bridge.model_download.DEFAULT_HTTP_CLIENT.max_retries", 0),
+        patch("llama_mcp_bridge.http_resilience.urllib.request.urlopen", side_effect=[r_drop]),
+        pytest.raises(ConnectionError),
+    ):
+        _download_spec_list(spec, models_dir)
+    assert (models_dir / "chaos.gguf.part").read_bytes() == b"abc"
+
+    with (
+        patch("llama_mcp_bridge.installer.probe_model_metadata", return_value=(True, 6, None)),
+        patch("llama_mcp_bridge.http_resilience.urllib.request.urlopen", side_effect=[r_resume]),
+    ):
+        _download_spec_list(spec, models_dir)
+    assert (models_dir / "chaos.gguf").read_bytes() == b"abcdef"
+
+    # 2. LlamaSupervisor recovers when process dies (poll() != None)
+    sup = LlamaSupervisor()
+    dead_proc = MagicMock(poll=MagicMock(return_value=1))
+    sup._process = dead_proc
+    assert sup._is_process_running() is False
+

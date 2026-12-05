@@ -1,3 +1,8 @@
+"""Consolidated domain unit tests."""
+
+from __future__ import annotations
+
+# --- Merged from test_bridge_tools.py ---
 from pathlib import Path
 from unittest.mock import MagicMock, patch
 
@@ -33,7 +38,6 @@ def test_ask_digest_with_json_schema(mock_post, mock_supervisor, tmp_path: Path)
     call_kwargs = mock_post.call_args.kwargs
     assert call_kwargs["json"]["response_format"]["json_schema"]["schema"] == schema
 
-
 @patch("llama_mcp_bridge.bridge.LlamaSupervisor.ensure_running")
 @patch("llama_mcp_bridge.bridge.requests.post")
 def test_ask_vision_multi_image(mock_post, mock_supervisor, tmp_path: Path):
@@ -62,7 +66,6 @@ def test_ask_vision_multi_image(mock_post, mock_supervisor, tmp_path: Path):
     user_content = mock_post.call_args.kwargs["json"]["messages"][-1]["content"]
     image_parts = [p for p in user_content if p.get("type") == "image_url"]
     assert len(image_parts) == 2
-
 
 @patch("llama_mcp_bridge.bridge.LlamaSupervisor.get_status")
 def test_get_bridge_status_online_and_offline(mock_status):
@@ -94,7 +97,6 @@ def test_get_bridge_status_online_and_offline(mock_status):
     assert offline["healthy"] is False
     assert offline["models"] == {}
 
-
 @patch("llama_mcp_bridge.bridge.LlamaSupervisor.ensure_running")
 @patch("llama_mcp_bridge.bridge.requests.post")
 def test_oom_http_500_classification_without_fallback(mock_post, mock_ensure, monkeypatch, tmp_path: Path):
@@ -110,7 +112,6 @@ def test_oom_http_500_classification_without_fallback(mock_post, mock_ensure, mo
     assert "residency = stingy" in out
     mock_post.assert_called_once()
 
-
 @patch("llama_mcp_bridge.bridge.LlamaSupervisor.ensure_running")
 @patch("llama_mcp_bridge.bridge.requests.post")
 def test_cold_swap_timeout_classification(mock_post, mock_ensure):
@@ -120,7 +121,6 @@ def test_cold_swap_timeout_classification(mock_post, mock_ensure):
     out = ask_preset(preset="coder", prompt="Write hello")
     assert "timed out during inference or cold-swap" in out
     assert "request_timeout_s" in out
-
 
 @patch("llama_mcp_bridge.bridge.LlamaSupervisor.ensure_running")
 @patch("llama_mcp_bridge.bridge.requests.post")
@@ -148,7 +148,6 @@ def test_oom_fallback_on_oom_retries_digest(mock_post, mock_ensure, monkeypatch,
     assert mock_post.call_count == 2
     assert mock_post.call_args_list[1].kwargs["json"]["model"] == "digest"
 
-
 @patch("llama_mcp_bridge.bridge.LlamaSupervisor.ensure_running")
 @patch("llama_mcp_bridge.bridge.requests.post")
 def test_unconfigured_preset_returns_add_guidance(mock_post, mock_ensure, monkeypatch, tmp_path: Path):
@@ -164,7 +163,6 @@ def test_unconfigured_preset_returns_add_guidance(mock_post, mock_ensure, monkey
     assert "Preset 'vision' is not configured" in out
     mock_ensure.assert_not_called()
     mock_post.assert_not_called()
-
 
 @patch("llama_mcp_bridge.bridge.LlamaSupervisor.ensure_running")
 @patch("llama_mcp_bridge.bridge.requests.post")
@@ -190,7 +188,6 @@ def test_ask_preset_and_dynamic_custom_tool_registration(mock_post, mock_ensure,
     assert out == "Custom OK"
     assert mock_post.call_args.kwargs["json"]["model"] == "custom-qwen"
 
-
 def test_configured_tools_filtering_omits_unconfigured_builtins(monkeypatch, tmp_path: Path):
     import asyncio
 
@@ -215,3 +212,353 @@ def test_configured_tools_filtering_omits_unconfigured_builtins(monkeypatch, tmp
     assert tool_names == {"get_bridge_status", "ask_preset"}
     assert "ask_vision" not in tool_names
     assert "ask_coder_long" not in tool_names
+
+
+# --- Merged from test_tools.py ---
+import asyncio
+
+from llama_mcp_bridge import bridge
+
+
+def test_f23_mcp_tools_have_readonly_annotations_and_field_descriptions() -> None:
+    """F23: Registered MCP tools carry ToolAnnotations and Field parameter descriptions."""
+    tools = asyncio.run(bridge.mcp.list_tools())
+    by_name = {t.name: t for t in tools}
+    assert "get_bridge_status" in by_name
+    assert "ask_preset" in by_name
+    assert "ask_preset" in by_name
+
+    assert by_name["get_bridge_status"].annotations is not None
+    assert by_name["get_bridge_status"].annotations.read_only_hint is True
+    for name in ("ask_preset",):
+        ann = by_name[name].annotations
+        assert ann is not None
+        assert ann.read_only_hint is False
+
+    for name in ("get_bridge_status", "ask_preset", "warmup_model", "unload_model"):
+        props = by_name[name].parameters.get("properties", {})
+        for param_name, schema in props.items():
+            assert schema.get("description"), f"Missing description on {name}.{param_name}"
+        assert ann.open_world_hint is False
+
+    props = by_name["ask_preset"].parameters.get("properties", {})
+    assert "description" in props.get("preset", {})
+    assert "description" in props.get("json_schema", {})
+
+def test_tdqs_static_tool_docstrings_have_usage_and_behavior() -> None:
+    """All 5 static MCP tools must document When to use / Behavior without unexposed ask_<preset> refs."""
+    tools = asyncio.run(bridge.mcp.list_tools())
+    by_name = {t.name: t for t in tools}
+    for name in ("get_bridge_status", "ask_preset", "warmup_model", "unload_model"):
+        desc = by_name[name].description or ""
+        assert "When to use:" in desc
+        assert "Behavior:" in desc
+        assert "ask_<" not in desc
+
+
+# --- Merged from test_v110_f28.py ---
+
+from unittest.mock import patch
+
+import pytest
+
+from llama_mcp_bridge import hygiene, presets
+from llama_mcp_bridge.supervisor import (
+    LlamaServerConfig,
+    LlamaSupervisor,
+    reclassify_bridge_key_log_line,
+)
+
+
+def test_f28_resolve_preset_metadata_precedence(tmp_path: Path) -> None:
+    ini = tmp_path / "models.ini"
+    ini.write_text(
+        "[*]\nsystem_prompt = Global prompt\nshow_thinking = true\n\n"
+        "[coder]\nmodel = c.gguf\nsystem_prompt = Coder prompt\nshow_thinking = false\n\n"
+        "[custom]\nmodel = u.gguf\nmodalities_in = text,image\nmodalities_out = text\n",
+        encoding="utf-8",
+    )
+
+    m_coder = presets.resolve_preset_metadata(ini, "coder")
+    assert m_coder["system_prompt"] == "Coder prompt"
+    assert m_coder["show_thinking"] is False
+
+    m_override = presets.resolve_preset_metadata(ini, "coder", system_prompt="Call prompt", show_thinking=True)
+    assert m_override["system_prompt"] == "Call prompt"
+    assert m_override["show_thinking"] is True
+
+    m_custom = presets.resolve_preset_metadata(ini, "custom")
+    assert m_custom["system_prompt"] == "Global prompt"
+    assert m_custom["show_thinking"] is True
+    assert m_custom["modalities_in"] == ["text", "image"]
+    assert m_custom["modalities_out"] == ["text"]
+
+def test_f28_reclassify_bridge_key_log_line() -> None:
+    bridge_warn = "WARNING: unrecognized key 'show_thinking' in models.ini"
+    other_warn = "WARNING: unrecognized key 'ctx_sze' in models.ini"
+    assert reclassify_bridge_key_log_line(bridge_warn).startswith("INFO:")
+    assert reclassify_bridge_key_log_line(other_warn) == other_warn
+
+def test_f28_clean_mcp_output_show_thinking_and_json_schema_override(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    raw = "<think>step 1</think>\n{\"ok\": true}"
+    assert "<think>" in hygiene.clean_mcp_output(raw, show_thinking=True)
+    assert "<think>" not in hygiene.clean_mcp_output(raw, show_thinking=False)
+
+    (tmp_path / "models.ini").write_text("[*]\nshow_thinking = true\n\n[digest]\nmodel = d.gguf\n", encoding="utf-8")
+    (tmp_path / "bridge.ini").write_text(f"[bridge]\nmodels_ini = {tmp_path / 'models.ini'}\n", encoding="utf-8")
+    monkeypatch.setenv("LLAMA_MCP_HOME", str(tmp_path))
+
+    with patch.object(bridge, "query_llama", return_value=raw):
+        out = bridge.ask_preset(
+            preset="digest",
+            prompt="test",
+            show_thinking=True,
+            json_schema={"type": "object"},
+        )
+    assert out == '{"ok": true}'
+
+def test_f28_get_status_exposes_preset_metadata(tmp_path: Path) -> None:
+    ini = tmp_path / "models.ini"
+    ini.write_text("[*]\nmodels-max = 1\n\n[digest]\nmodel = d.gguf\nshow_thinking = true\n", encoding="utf-8")
+    cfg = LlamaServerConfig(models_ini=str(ini))
+    sup = LlamaSupervisor(cfg)
+    with patch.object(sup, "_check_health", return_value=False):
+        status = sup.get_status()
+    assert "preset_metadata" in status
+    assert status["preset_metadata"]["digest"]["show_thinking"] is True
+    assert status["preset_metadata"]["digest"]["modalities_in"] == ["text"]
+    assert MagicMock is not None
+
+def test_f28_empty_system_prompt_overrides_wildcard(tmp_path: Path) -> None:
+    ini = tmp_path / "models.ini"
+    ini.write_text("[*]\nsystem_prompt = Global\n\n[digest]\nmodel = d.gguf\nsystem_prompt =\n", encoding="utf-8")
+    meta = presets.resolve_preset_metadata(ini, "digest")
+    assert meta["system_prompt"] == ""
+
+def test_f28_query_llama_prepends_reasoning_content_when_show_thinking(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    (tmp_path / "models.ini").write_text("[digest]\nmodel = d.gguf\n", encoding="utf-8")
+    (tmp_path / "bridge.ini").write_text(f"[bridge]\nmodels_ini = {tmp_path / 'models.ini'}\n", encoding="utf-8")
+    monkeypatch.setenv("LLAMA_MCP_HOME", str(tmp_path))
+
+    mock_resp = MagicMock(status_code=200)
+    mock_resp.json.return_value = {
+        "choices": [{"message": {"content": "42", "reasoning_content": "6 * 7"}}]
+    }
+    with (
+        patch.object(LlamaSupervisor, "ensure_running", return_value=True),
+        patch("llama_mcp_bridge.bridge.requests.post", return_value=mock_resp),
+    ):
+        out = bridge.query_llama("digest", "", "6*7?", show_thinking=True)
+    assert out == "<think>\n6 * 7\n</think>\n42"
+
+
+# --- Merged from test_v110_wave2.py ---
+import configparser
+import json
+import struct
+from unittest.mock import patch
+
+from llama_mcp_bridge import gguf_header, installer, models_cli
+
+
+def _pack_gguf_kv_str(key: str, val: str) -> bytes:
+    kb = key.encode("utf-8")
+    vb = val.encode("utf-8")
+    return struct.pack("<Q", len(kb)) + kb + struct.pack("<I", 8) + struct.pack("<Q", len(vb)) + vb
+
+def _pack_gguf_kv_u32(key: str, val: int) -> bytes:
+    kb = key.encode("utf-8")
+    return struct.pack("<Q", len(kb)) + kb + struct.pack("<II", 4, val)
+
+def _pack_gguf_kv_bool(key: str, val: bool) -> bytes:
+    kb = key.encode("utf-8")
+    return struct.pack("<Q", len(kb)) + kb + struct.pack("<I?", 7, val)
+
+def test_f29_prune_unreferenced_models_recursive_and_empty_dirs(tmp_path: Path) -> None:
+    models_dir = tmp_path / "models"
+    (models_dir / "digest").mkdir(parents=True)
+    (models_dir / "a" / "b").mkdir(parents=True)
+    kept = models_dir / "digest" / "kept.gguf"
+    kept.write_bytes(b"GGUF")
+    stale = models_dir / "a" / "b" / "stale.gguf"
+    stale.write_bytes(b"GGUF")
+    ini = tmp_path / "models.ini"
+    ini.write_text(f"[digest]\nmodel = {kept}\n", encoding="utf-8")
+
+    pruned = presets.prune_unreferenced_models(ini, models_dir, dry_run=False)
+    assert pruned == ["a/b/stale.gguf"]
+    assert kept.is_file()
+    assert not (models_dir / "a").exists()
+
+    cp = configparser.ConfigParser(interpolation=None)
+    cp.read(ini, encoding="utf-8")
+    assert cp.get("digest", "model") == str(kept)
+
+def test_f30_migrate_layout_dry_run_and_online_refusal(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    models_dir = tmp_path / "models"
+    models_dir.mkdir()
+    flat_gguf = models_dir / "digest.gguf"
+    flat_gguf.write_bytes(b"GGUF")
+    ini = tmp_path / "models.ini"
+    ini.write_text(f"[digest]\nmodel = {flat_gguf}\n", encoding="utf-8")
+    (tmp_path / "bridge.ini").write_text(
+        f"[bridge]\nworkspace = {tmp_path}\nmodels_dir = {models_dir}\nmodels_ini = {ini}\n",
+        encoding="utf-8",
+    )
+    monkeypatch.setenv("LLAMA_MCP_HOME", str(tmp_path))
+
+    dry_moves = presets.migrate_models_layout(ini, models_dir, dry_run=True)
+    assert len(dry_moves) == 2
+    assert flat_gguf.is_file()
+    assert str(flat_gguf) in ini.read_text(encoding="utf-8")
+
+    with (
+        patch.object(LlamaSupervisor, "_check_health", return_value=True),
+        patch("sys.argv", ["llama-mcp-models", "migrate-layout"]),
+        pytest.raises(SystemExit) as exc_info,
+    ):
+        models_cli.main()
+    assert exc_info.value.code == 1
+    assert "ONLINE" in capsys.readouterr().out
+
+    # Shared flat file across two presets migrates into canonical/shared/ + symlinks in p1/ and p2/
+    shared_gguf = models_dir / "shared.gguf"
+    shared_gguf.write_bytes(b"GGUF")
+    shared_ini = tmp_path / "shared.ini"
+    shared_ini.write_text(f"[p1]\nmodel = {shared_gguf}\n\n[p2]\nmodel = {shared_gguf}\n", encoding="utf-8")
+    shared_moves = presets.migrate_models_layout(shared_ini, models_dir, dry_run=False)
+    assert len(shared_moves) == 3
+    assert (models_dir / "canonical" / "shared" / "shared.gguf").is_file()
+    assert (models_dir / "p1" / "shared.gguf").is_symlink()
+    assert (models_dir / "p2" / "shared.gguf").is_symlink()
+
+    moves = presets.migrate_models_layout(ini, models_dir, dry_run=False)
+    assert len(moves) == 2
+    assert not flat_gguf.exists()
+    migrated = models_dir / "digest" / "digest.gguf"
+    assert migrated.is_symlink()
+    assert (models_dir / "canonical" / "digest" / "digest.gguf").is_file()
+    cp = configparser.ConfigParser(interpolation=None)
+    cp.read(ini, encoding="utf-8")
+    assert cp.get("digest", "model") == str(migrated)
+
+def test_f31_gguf_binary_header_multimodal_detection(tmp_path: Path) -> None:
+    gguf_path = tmp_path / "mm.gguf"
+    kvs = (
+        _pack_gguf_kv_str("general.architecture", "qwen2vl_tts")
+        + _pack_gguf_kv_u32("qwen2vl_tts.block_count", 24)
+        + _pack_gguf_kv_bool("clip.has_vision_encoder", True)
+        + _pack_gguf_kv_bool("clip.has_audio_encoder", True)
+    )
+    header = b"GGUF" + struct.pack("<IQQ", 3, 0, 4) + kvs
+    gguf_path.write_bytes(header)
+
+    meta = gguf_header.parse_gguf_header(gguf_path)
+    assert meta.has_vision_encoder is True
+    assert meta.has_audio_encoder is True
+    assert meta.is_tts is True
+
+def test_b26_doctor_warns_on_case_folded_mmproj_collision(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    ws = tmp_path / "ws"
+    ws.mkdir()
+    gguf = ws / "m.gguf"
+    gguf.write_bytes(b"GGUF")
+    mm1 = ws / "mmproj-BF16.gguf"
+    mm1.write_bytes(b"GGUF")
+    (ws / "models.ini").write_text(
+        f"[vision]\nmodel = {gguf}\nmmproj = {mm1}\n\n"
+        f"[vision-deep]\nmodel = {gguf}\nmmproj = {ws / 'mmproj-bf16.gguf'}\n",
+        encoding="utf-8",
+    )
+    (ws / "bridge.ini").write_text(f"[bridge]\nworkspace = {ws}\nmodels_ini = {ws / 'models.ini'}\n", encoding="utf-8")
+    monkeypatch.setenv("LLAMA_MCP_HOME", str(ws))
+
+    with (
+        patch("llama_mcp_bridge.installer._find_llama_server", return_value="/usr/bin/llama-server"),
+        patch("llama_mcp_bridge.installer.subprocess.run", return_value=type("R", (), {"returncode": 0, "stdout": "version: 1\n", "stderr": ""})()),
+        patch.object(LlamaSupervisor, "get_status", return_value={"healthy": False, "tier": "8gb", "residency": "moderate", "models": {}}),
+    ):
+        installer._run_doctor(json_output=True)
+    payload = json.loads(capsys.readouterr().out)
+    checks = {c["check"]: c for c in payload["checks"]}
+    assert "Model path collisions" in checks
+    assert checks["Model path collisions"]["status"] == "WARN"
+    details = checks["Model path collisions"]["details"]
+    assert "vision" in details
+    assert "vision-deep" in details
+    assert "migrate-layout" in details
+
+
+# --- Merged from test_v150_wave4_multi_prompt.py ---
+
+
+from types import SimpleNamespace
+from unittest.mock import patch
+
+from llama_mcp_bridge.config import BridgeConfig
+
+
+def test_ask_preset_single_prompt_unchanged(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    ini = tmp_path / "models.ini"
+    ini.write_text("[coder]\nmodel = c.gguf\n", encoding="utf-8")
+    monkeypatch.setattr("llama_mcp_bridge.bridge.load_config", lambda *a, **kw: BridgeConfig(models_ini=str(ini)))
+    monkeypatch.setattr("llama_mcp_bridge.bridge.LlamaSupervisor.ensure_running", lambda self: None)
+    monkeypatch.setattr(
+        "llama_mcp_bridge.bridge.requests.post",
+        lambda *a, **kw: SimpleNamespace(
+            status_code=200,
+            json=lambda: {"choices": [{"message": {"content": "single-ok"}}]},
+            text="single-ok",
+        ),
+    )
+    assert ask_preset(preset="coder", prompt="hi") == "single-ok"
+
+def test_ask_preset_multi_prompt_parallel_and_shared_media(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    ini = tmp_path / "models.ini"
+    ini.write_text("[vision]\nmodel = v.gguf\nmmproj = mm.gguf\nmodalities_in = text,image\nparallel = 2\n", encoding="utf-8")
+    (tmp_path / "mm.gguf").write_bytes(b"GGUF")
+    img = tmp_path / "a.png"
+    img.write_bytes(b"\x89PNG\r\n\x1a\n")
+
+    monkeypatch.setattr(
+        "llama_mcp_bridge.bridge.load_config",
+        lambda *a, **kw: BridgeConfig(models_ini=str(ini), sandbox_root=str(tmp_path)),
+    )
+    monkeypatch.setattr("llama_mcp_bridge.bridge.LlamaSupervisor.ensure_running", lambda self: None)
+    monkeypatch.setattr(
+        "llama_mcp_bridge.bridge.requests.post",
+        lambda url, json, **kw: SimpleNamespace(
+            status_code=200,
+            json=lambda: {"choices": [{"message": {"content": f"ans:{json['messages'][-1]['content'][-1]['text']}"}}]},
+            text="ok",
+        ),
+    )
+
+    with patch("llama_mcp_bridge.bridge._collect_image_uris", return_value=(["data:image/png;base64,AA=="], None)) as mock_img:
+        raw = ask_preset(preset="vision", prompt=["q1", "q2", "q3"], image_paths=[str(img)], parallel=4)
+
+    mock_img.assert_called_once()
+    data = json.loads(raw)
+    assert data["preset"] == "vision"
+    assert data["parallel"] == 2  # capped by slot_parallel=2
+    assert [r["index"] for r in data["results"]] == [0, 1, 2]
+    assert [r["prompt"] for r in data["results"]] == ["q1", "q2", "q3"]
+    assert all(r["ok"] is True for r in data["results"])
+
+def test_ask_preset_empty_prompt_list_error(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    ini = tmp_path / "models.ini"
+    ini.write_text("[coder]\nmodel = c.gguf\n", encoding="utf-8")
+    monkeypatch.setattr("llama_mcp_bridge.bridge.load_config", lambda *a, **kw: BridgeConfig(models_ini=str(ini)))
+    err = json.loads(ask_preset(preset="coder", prompt=[]))
+    assert "error" in err
+

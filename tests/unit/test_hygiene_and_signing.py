@@ -1,3 +1,8 @@
+"""Consolidated domain unit tests."""
+
+from __future__ import annotations
+
+# --- Merged from test_hygiene.py ---
 from llama_mcp_bridge.hygiene import (
     BlockProtector,
     BoundaryDetector,
@@ -30,7 +35,6 @@ def test_input_safety_guard_passthrough():
         "This is a valid response",
     )
 
-
 def test_block_protector_mask_and_unmask():
     protector = BlockProtector()
     assert protector.mask("This is a test") == "This is a test"
@@ -43,7 +47,6 @@ def test_block_protector_mask_and_unmask():
     masked_math = protector.mask(math_block)
     assert protector.unmask(masked_math) == math_block
 
-
 def test_structural_content_detector_analyze():
     res_empty = StructuralContentDetector.analyze("")
     assert res_empty["is_structured"] is False
@@ -55,7 +58,6 @@ def test_structural_content_detector_analyze():
     res_header = StructuralContentDetector.analyze("# Header\nThis is a header")
     assert res_header["is_structured"] is True
     assert res_header["header_count"] == 1
-
 
 def test_boundary_detector_explicit_tags():
     cleaned, removed = BoundaryDetector.strip_explicit_tags(
@@ -74,14 +76,12 @@ def test_boundary_detector_explicit_tags():
     assert cleaned3 == "Just text"
     assert removed3 == 0
 
-
 def test_boundary_detector_unclosed_tags():
     cleaned, removed = BoundaryDetector.handle_unclosed_tags(
         "<think>\nLet me reason step by step.\nThis is a thought"
     )
     assert removed >= 0
     assert isinstance(cleaned, str)
-
 
 def test_boundary_detector_keyword_markers():
     extracted, removed = BoundaryDetector.extract_from_keyword_markers(
@@ -96,7 +96,6 @@ def test_boundary_detector_keyword_markers():
     assert extracted_none is None
     assert removed_none == 0
 
-
 def test_sanitization_audit_record():
     audit = SanitizationAuditRecord(1000, 500, 500, True)
     assert audit.removal_ratio == 0.5
@@ -104,7 +103,6 @@ def test_sanitization_audit_record():
 
     audit_small = SanitizationAuditRecord(1000, 950, 50, True)
     assert audit_small.should_append_notice is False
-
 
 def test_clean_mcp_output():
     assert clean_mcp_output(None) == ""
@@ -118,3 +116,4 @@ def test_clean_mcp_output():
         == "```python\n<think>keep me</think>\n```"
     )
     assert clean_mcp_output("$$x^2 + y^2 = z^2$$") == "$$x^2 + y^2 = z^2$$"
+
