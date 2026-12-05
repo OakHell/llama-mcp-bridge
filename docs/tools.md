@@ -59,3 +59,8 @@ All presets use `reasoning-format = deepseek` with a shared `reasoning-budget-me
 - **`search_query`:** Pass a keyword query to `ask_preset` to search `file_paths` (or the active workspace) using `search_backend` (`rg` -> `findstr`/`grep` -> `python`) with structural `adaptive_window` expansion.
 - **`use_embeddings` & 3-Tier `/tokenize` Budgeting:** Set `use_embeddings = True` on `ask_preset` to fuse `/v1/embeddings` cosine ranks with BM25 via Reciprocal Rank Fusion (RRF), falling back to pure BM25 if `/v1/embeddings` is unavailable. Context is packed in 3 priority tiers: Tier 1 (`file_slices`), Tier 2 (`search_query`), and Tier 3 (hybrid-ranked `file_paths` sections).
 - **Embedding Presets (`--enable-embeddings` / `--enable-embeddings=lite`):** `[embed]` (`Qwen3-Embedding-0.6B-Q8_0`) and `[embed-lite]` (`nomic-embed-text-v1.5.Q8_0`) are internal to `POST /v1/embeddings` when `use_embeddings = True` and cannot be called directly via `ask_preset`.
+
+
+## Stateful Sessions (`chat_session` & `llama-mcp-chat`)
+- **`chat_session(action="send" | "list" | "inspect" | "reset" | "delete", session_id="default", prompt="", preset="digest", inspect_mode=False, sandbox_root="", max_inspect_steps=4)`**: Persists multi-turn sessions atomically under `<workspace>/sessions/<session_id>.json` with `session_id` path-traversal/symlink guards, `hygiene.py` output cleaning, 4-stage context shrinking, and optional bounded read-only `inspector.py` exploration.
+- **CLI (`llama-mcp-chat`):** Supports `--session`, `--preset`, `--workspace`, `--sandbox-root`, `--inspect`, `--list`, `--reset`, `--delete`, `--json`, and positional/stdin prompts.

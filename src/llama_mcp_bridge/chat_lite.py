@@ -17,10 +17,14 @@ from llama_mcp_bridge.supervisor import LlamaSupervisor
 __all__ = [
     "ChatMessage",
     "ChatSession",
+    "delete_session",
     "drop_oldest_turns",
     "estimate_message_tokens",
     "hard_truncate_latest",
+    "list_sessions",
+    "main",
     "prune_old_tool_outputs",
+    "reset_session",
     "resolve_session_path",
     "shrink_messages_to_budget",
     "summarize_middle_turns",
@@ -239,6 +243,39 @@ class ChatSession:
         atomic_write_text(path, json.dumps(payload, indent=2, ensure_ascii=False))
         return path
 
+    def _complete(
+        self,
+        messages: list[ChatMessage],
+        *,
+        active_preset: str,
+        server_url: str,
+        api_key: str,
+        timeout_s: float,
+    ) -> str:
+        payload = {
+            "model": active_preset,
+            "messages": [{"role": m.role, "content": m.content} for m in messages],
+            "stream": False,
+        }
+        resp, err = post_json_with_error_classification(
+            f"{server_url.rstrip('/')}/v1/chat/completions",
+            payload,
+            headers=build_auth_headers(api_key),
+            timeout=timeout_s,
+        )
+        if err is not None:
+            return f"Error: {err[1]}"
+        if resp is None or getattr(resp, "status_code", 500) >= 400:
+            code = getattr(resp, "status_code", "unknown")
+            text = getattr(resp, "text", "")
+            return f"Error: HTTP {code}: {text}"
+        try:
+            body = resp.json()
+            raw_reply = body["choices"][0]["message"]["content"]
+        except (ValueError, KeyError, IndexError, TypeError) as exc:
+            return f"Error: malformed upstream JSON: {exc}"
+        return clean_mcp_output(str(raw_reply), include_audit_notice=False)
+
     def send(
         self,
         user_prompt: str,
@@ -247,8 +284,11 @@ class ChatSession:
         server_url: str | None = None,
         api_key: str = "",
         timeout_s: float = 120.0,
+        inspect_mode: bool = False,
+        sandbox_root: Path | str | None = None,
+        max_inspect_steps: int = 4,
     ) -> str:
-        """Append user turn, shrink context to budget, query llama-server, and persist."""
+        """Append user turn, shrink context to budget, optionally run bounded inspection, query llama-server, and persist."""
         active_preset = preset or self.preset
         if not self.messages and user_prompt:
             self.messages.append(ChatMessage(role="user", content=user_prompt, pinned=True))
@@ -266,31 +306,121 @@ class ChatSession:
             server_url = f"http://{cfg.host}:{cfg.port}"
             api_key = api_key or cfg.api_key
 
-        payload = {
-            "model": active_preset,
-            "messages": [{"role": m.role, "content": m.content} for m in self.messages],
-            "stream": False,
-        }
-        resp, err = post_json_with_error_classification(
-            f"{server_url.rstrip('/')}/v1/chat/completions",
-            payload,
-            headers=build_auth_headers(api_key),
-            timeout=timeout_s,
-        )
-        if err is not None:
-            return f"Error: {err[1]}"
-        if resp is None or getattr(resp, "status_code", 500) >= 400:
-            code = getattr(resp, "status_code", "unknown")
-            text = getattr(resp, "text", "")
-            return f"Error: HTTP {code}: {text}"
+        if inspect_mode:
+            from llama_mcp_bridge.inspector import run_bounded_inspection
 
-        try:
-            body = resp.json()
-            raw_reply = body["choices"][0]["message"]["content"]
-        except (ValueError, KeyError, IndexError, TypeError) as exc:
-            return f"Error: malformed upstream JSON: {exc}"
+            sb = Path(sandbox_root).expanduser().resolve() if sandbox_root else self.workspace.resolve()
 
-        clean_reply = clean_mcp_output(str(raw_reply), include_audit_notice=False)
+            def _step_query(step_prompt: str) -> str:
+                step_msgs = self.messages[:-1] + [ChatMessage(role="user", content=step_prompt)]
+                return self._complete(
+                    step_msgs,
+                    active_preset=active_preset,
+                    server_url=server_url or "",
+                    api_key=api_key,
+                    timeout_s=timeout_s,
+                )
+
+            clean_reply = run_bounded_inspection(
+                user_prompt,
+                query_fn=_step_query,
+                final_query_fn=_step_query,
+                sandbox_root=sb,
+                max_steps=max_inspect_steps,
+            )
+            self.messages.append(ChatMessage(role="tool", content=f"[inspect_mode] {clean_reply[:240]}"))
+        else:
+            clean_reply = self._complete(
+                self.messages,
+                active_preset=active_preset,
+                server_url=server_url,
+                api_key=api_key,
+                timeout_s=timeout_s,
+            )
+
+        if clean_reply.startswith("Error:"):
+            return clean_reply
+
         self.messages.append(ChatMessage(role="assistant", content=clean_reply))
         self.save()
         return clean_reply
+
+
+def list_sessions(workspace: Path) -> list[str]:
+    """Return sorted session_ids stored under <workspace>/sessions/."""
+    sessions_dir = workspace / "sessions"
+    if not sessions_dir.is_dir() or sessions_dir.is_symlink():
+        return []
+    return sorted(p.stem for p in sessions_dir.glob("*.json") if p.is_file() and not p.is_symlink())
+
+
+def reset_session(workspace: Path, session_id: str) -> bool:
+    """Clear messages in an existing session while keeping its file."""
+    path = resolve_session_path(workspace, session_id)
+    if not path.is_file():
+        return False
+    sess = ChatSession.load(workspace, session_id)
+    sess.messages = [m for m in sess.messages if m.pinned and m.role == "system"]
+    sess.save()
+    return True
+
+
+def delete_session(workspace: Path, session_id: str) -> bool:
+    """Delete a persisted session file if it exists."""
+    path = resolve_session_path(workspace, session_id)
+    if not path.is_file():
+        return False
+    path.unlink()
+    return True
+
+
+def main(argv: list[str] | None = None) -> int:
+    """CLI entrypoint for llama-mcp-chat."""
+    import argparse
+    import sys
+
+    parser = argparse.ArgumentParser(prog="llama-mcp-chat", description="Stateful local chat-lite CLI.")
+    parser.add_argument("prompt", nargs="?", default="", help="Prompt text (or read from stdin).")
+    parser.add_argument("--session", default="default", help="Session ID (default: default).")
+    parser.add_argument("--preset", default="digest", help="Preset name from models.ini.")
+    parser.add_argument("--workspace", default="", help="Workspace directory override.")
+    parser.add_argument("--sandbox-root", default="", help="Sandbox root for --inspect.")
+    parser.add_argument("--inspect", action="store_true", help="Enable bounded read-only workspace inspection.")
+    parser.add_argument("--max-inspect-steps", type=int, default=4, help="Max inspection steps.")
+    parser.add_argument("--list", action="store_true", help="List saved sessions.")
+    parser.add_argument("--reset", action="store_true", help="Reset the target session.")
+    parser.add_argument("--delete", action="store_true", help="Delete the target session.")
+    parser.add_argument("--json", action="store_true", help="Emit JSON output.")
+    args = parser.parse_args(argv)
+
+    ws = Path(args.workspace).expanduser() if args.workspace else Path(load_config().workspace or ".")
+    if args.list:
+        sessions = list_sessions(ws)
+        print(json.dumps({"sessions": sessions}) if args.json else "\n".join(sessions))
+        return 0
+    if args.reset:
+        ok = reset_session(ws, args.session)
+        print(json.dumps({"reset": ok, "session": args.session}) if args.json else f"Reset {args.session}: {ok}")
+        return 0 if ok else 1
+    if args.delete:
+        ok = delete_session(ws, args.session)
+        print(json.dumps({"deleted": ok, "session": args.session}) if args.json else f"Deleted {args.session}: {ok}")
+        return 0 if ok else 1
+
+    prompt_text = args.prompt or (sys.stdin.read().strip() if not sys.stdin.isatty() else "")
+    if not prompt_text:
+        parser.error("No prompt provided.")
+
+    sess = ChatSession.load(ws, args.session, preset=args.preset)
+    reply = sess.send(
+        prompt_text,
+        preset=args.preset,
+        inspect_mode=args.inspect,
+        sandbox_root=args.sandbox_root or None,
+        max_inspect_steps=args.max_inspect_steps,
+    )
+    if args.json:
+        print(json.dumps({"session": args.session, "preset": args.preset, "reply": reply}))
+    else:
+        print(reply)
+    return 1 if reply.startswith("Error:") else 0

@@ -15,10 +15,10 @@
 ### `v1.7.0` — Stateful `chat-lite` & Bounded Session Loop
 - [x] **F39 — Core stateful session engine & 4-stage context shrinking (`chat_lite.py`):** Implement pure-Python session state persistence and the 4-stage context shrinking pipeline (`prune_old_tool_outputs` -> `summarize_middle_turns` -> `drop_oldest_turns` -> `hard_truncate_latest`).
 - [x] **S12 — Session ID path-traversal validation & persistence redaction (`chat_lite.py`, `hygiene.py`):** Validate `session_id` against path traversal / symlink escapes and redact secrets/PII via `hygiene.py` before persisting session transcripts.
-- [ ] **F40 — Bounded read-only `inspector.py` multi-turn integration (`chat_lite.py`, `inspector.py`):** Wire `inspector.py` read-only workspace actions into `chat-lite` turns with step and byte caps.
-- [ ] **F41 — `llama-mcp-chat` CLI & `chat_session` MCP tool (`chat_lite.py`, `bridge.py`, `pyproject.toml`):** Expose the `llama-mcp-chat` CLI entrypoint and `chat_session` MCP tool.
-- [ ] **T42 — Unit & workflow tests for `chat-lite` (`tests/`):** Cover 4-stage context shrinking, `session_id` traversal guards, `hygiene.py` redaction, and multi-turn `inspector.py` sessions.
-- [ ] **D66 — Document `chat-lite` & `llama-mcp-chat` (`README.md`, `SKILL.md`, `docs/tools.md`, `docs/cli.md`):** Add usage examples, session lifecycle, and security bounds.
+- [x] **F40 — Bounded read-only `inspector.py` multi-turn integration (`chat_lite.py`, `inspector.py`):** Wire `inspector.py` read-only workspace actions into `chat-lite` turns with step and byte caps.
+- [x] **F41 — `llama-mcp-chat` CLI & `chat_session` MCP tool (`chat_lite.py`, `bridge.py`, `pyproject.toml`):** Expose the `llama-mcp-chat` CLI entrypoint and `chat_session` MCP tool.
+- [x] **T42 — Unit & workflow tests for `chat-lite` (`tests/`):** Cover 4-stage context shrinking, `session_id` traversal guards, `hygiene.py` redaction, and multi-turn `inspector.py` sessions.
+- [x] **D66 — Document `chat-lite` & `llama-mcp-chat` (`README.md`, `SKILL.md`, `docs/tools.md`, `docs/cli.md`):** Add usage examples, session lifecycle, and security bounds.
 
 ### `v1.8.0` — Runtime Preset Profiling & Memory Spillover Watchdog
 - [ ] **F42 — Runtime offload/spillover & `timings` telemetry parser (`profiler.py`):** Parse `llama-server` GPU layer offload / `CPU_Mapped` host RAM spillover and `/v1/chat/completions` `timings` telemetry into rolling `telemetry.json` stats.
