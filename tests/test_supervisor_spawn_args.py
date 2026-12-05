@@ -201,6 +201,7 @@ def test_b18_ensure_running_releases_lock_during_poll_and_b19_metal_oom(tmp_path
         return True
 
     with (
+        patch.object(sup, "_check_health", return_value=False),
         patch.object(sup, "_ensure_process_exists", return_value=True),
         patch.object(sup, "_poll_until_healthy", side_effect=_fake_poll),
     ):

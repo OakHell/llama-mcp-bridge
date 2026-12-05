@@ -98,6 +98,10 @@ def test_get_bridge_status_online_and_offline(mock_status):
 @patch("llama_mcp_bridge.bridge.LlamaSupervisor.ensure_running")
 @patch("llama_mcp_bridge.bridge.requests.post")
 def test_oom_http_500_classification_without_fallback(mock_post, mock_ensure, monkeypatch, tmp_path: Path):
+    (tmp_path / "models.ini").write_text("[coder]\nmodel = c.gguf\n", encoding="utf-8")
+    (tmp_path / "bridge.ini").write_text(f"[bridge]\nworkspace = {tmp_path}\nfallback_on_oom = false\n", encoding="utf-8")
+    monkeypatch.setenv("LLAMA_MCP_HOME", str(tmp_path))
+
     err_resp = MagicMock(status_code=500, text="cudaMalloc failed: out of memory")
     mock_post.return_value = err_resp
 
