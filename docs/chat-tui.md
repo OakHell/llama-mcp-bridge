@@ -38,6 +38,7 @@ llama-mcp-chat --session work --file src/app.py:1-80 "Summarise this module"
 | `/help` | Show available commands |
 | `/quit`, `/exit` | Exit the TUI (also `Ctrl+D` / `Ctrl+C`) |
 
-## Preset Resolution & `NO_COLOR`
-- When `--preset` is omitted, `llama-mcp-chat` resolves the saved session's preset, `cfg.default_preset`, or the first runnable non-embedding preset in `models.ini` (exiting non-zero with guidance if none are configured).
-- ANSI colours are enabled automatically on interactive TTYs and disabled when `NO_COLOR` is set, `TERM=dumb`, or stdout is not a TTY.
+## Preset Resolution, `rich` UI & Chained Commands
+- When `--preset` is omitted, `llama-mcp-chat` resolves the saved session's preset, `cfg.default_preset`, or prompts with a `rich` preset table when multiple text-chat presets exist in `models.ini` (exiting non-zero with guidance if none are configured).
+- The TUI renders startup headers, `/help`, `/ls`, `/history`, `/sessions`, `/preset`, and `/file` grids with `rich` (`Panel`, `Table`, and `Markdown` assistant replies), naturally respecting `NO_COLOR`, `TERM=dumb`, and TTY detection while keeping `--json` and non-TTY piped output plain.
+- Slash commands can be chained on one line (e.g., `/embeddings off /inspect off` or `/switch test /preset coder /inspect on`), and accidental leading slashes (`//ls`) are normalized automatically.

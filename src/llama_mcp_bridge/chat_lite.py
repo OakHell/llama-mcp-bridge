@@ -387,33 +387,11 @@ def delete_session(workspace: Path, session_id: str) -> bool:
     return True
 
 
-def _ansi_enabled() -> bool:
-    """Return True when ANSI colour output is appropriate (TTY, not NO_COLOR, not TERM=dumb)."""
-    return not os.environ.get("NO_COLOR") and os.environ.get("TERM") != "dumb" and sys.stdout.isatty()
+def _get_console() -> Any:
+    """Return a rich.console.Console respecting NO_COLOR, TERM=dumb, and TTY."""
+    from rich.console import Console
 
-
-def _style(text: str, code: str) -> str:
-    return f"\033[{code}m{text}\033[0m" if _ansi_enabled() else text
-
-
-def _style_banner(text: str) -> str:
-    return _style(text, "1;36")
-
-
-def _style_prompt(text: str) -> str:
-    return _style(text, "1;34")
-
-
-def _style_pill(text: str) -> str:
-    return _style(text, "35")
-
-
-def _style_warn(text: str) -> str:
-    return _style(text, "33")
-
-
-def _style_error(text: str) -> str:
-    return _style(text, "1;31")
+    return Console()
 
 
 def list_runnable_presets(models_ini: Path) -> list[str]:
@@ -468,7 +446,7 @@ def _list_single_level(sandbox_root: Path, subpath: str = "") -> tuple[list[str]
     dirs: list[str] = []
     files: list[str] = []
     for entry in sorted(target.iterdir(), key=lambda p: p.name.lower()):
-        if entry.name in DEFAULT_IGNORES or entry.name == "coverage.json":
+        if entry.name in DEFAULT_IGNORES or entry.name in ("coverage.json", ".coverage"):
             continue
         if entry.is_dir():
             dirs.append(entry.name)
@@ -585,27 +563,43 @@ _BARE_COMMANDS = frozenset(
 )
 
 
-def _print_tui_help() -> None:
-    print(
-        "Commands:\n"
-        "  /sessions, /list [id]  List saved sessions (or select by number/ID)\n"
-        "  /switch <session_id>   Switch to an existing or new session\n"
-        "  /new <session_id>      Create/switch to a new session\n"
-        "  /preset [name]         Show/select or switch active preset\n"
-        "  /workspace <path>      Switch session storage workspace directory\n"
-        "  /inspect [on|off]      Toggle bounded read-only workspace inspection\n"
-        "  /embeddings [on|off]   Toggle hybrid embeddings search in inspect mode\n"
-        "  /ls [subpath]          List one directory level under sandbox_root\n"
-        "  /find <query>          Search workspace file paths\n"
-        "  /file [query]          Fuzzy-match grid to pick @path[:start-end] for next prompt\n"
-        "  /compress              Shrink session history to fit context budget\n"
-        "  /history               Show current session messages\n"
-        "  /reset                 Clear messages in current session\n"
-        "  /delete <session_id>   Delete a saved session\n"
-        "  /help                  Show this help\n"
-        "  /quit, /exit           Exit the TUI\n"
-        "Tip: Type @path or @path:start-end inline in any prompt for one-turn attachment."
-    )
+def parse_slash_chain(line: str, known_commands: frozenset[str] = _BARE_COMMANDS) -> list[str]:
+    """Normalize leading repeated slashes (//ls -> /ls) and split chained /<known_command>."""
+    norm = "/" + line.lstrip("/")
+    alts = "|".join(sorted(known_commands, key=len, reverse=True))
+    parts = re.split(rf"(?<=\s)(?=/(?:{alts})(?:\s|$))", norm)
+    return [p.strip() for p in parts if p.strip()]
+
+
+def _print_tui_help(console: Any | None = None) -> None:
+    from rich.table import Table
+
+    c = console or _get_console()
+    tbl = Table(title="llama-mcp-chat Commands")
+    tbl.add_column("Command", style="bold cyan")
+    tbl.add_column("Description")
+    rows = [
+        ("/sessions, /list [id]", "List saved sessions (or select by number/ID)"),
+        ("/switch <session_id>", "Switch to an existing or new session"),
+        ("/new <session_id>", "Create/switch to a new session"),
+        ("/preset [name]", "Show/select or switch active preset"),
+        ("/workspace <path>", "Switch session storage workspace directory"),
+        ("/inspect [on|off]", "Toggle bounded read-only workspace inspection"),
+        ("/embeddings [on|off]", "Toggle hybrid embeddings search in inspect mode"),
+        ("/ls [subpath]", "List one directory level under sandbox_root"),
+        ("/find <query>", "Search workspace file paths"),
+        ("/file [query]", "Fuzzy-match grid to pick @path[:start-end] for next prompt"),
+        ("/compress", "Shrink session history to fit context budget"),
+        ("/history", "Show current session messages"),
+        ("/reset", "Clear messages in current session"),
+        ("/delete <session_id>", "Delete a saved session"),
+        ("/help", "Show this help"),
+        ("/quit, /exit", "Exit the TUI"),
+    ]
+    for cmd_name, desc in rows:
+        tbl.add_row(cmd_name, desc)
+    c.print(tbl)
+    c.print("[dim]Tip: Type @path or @path:start-end inline in any prompt for one-turn attachment.[/dim]")
 
 
 def run_interactive_tui(
@@ -620,23 +614,32 @@ def run_interactive_tui(
     models_ini: Path | None = None,
 ) -> int:
     """Run an interactive REPL/TUI loop for llama-mcp-chat."""
+    from rich.markdown import Markdown
+    from rich.panel import Panel
+    from rich.table import Table
+
+    console = _get_console()
     active_inspect = inspect_mode
     active_embeddings = use_embeddings
     active_sandbox = sandbox_root if sandbox_root is not None else Path.cwd()
     pending_inline_refs: list[str] = []
     presets_list = available_presets or []
 
-    print(_style_banner(f"llama-mcp-chat TUI | session={session.session_id} | preset={session.preset} | inspect={'on' if active_inspect else 'off'} | embed={'on' if active_embeddings else 'off'}"))
-    print(_style_banner(f"workspace={session.workspace} | sandbox_root={active_sandbox}"))
+    header = (
+        f"[bold]session[/bold]={session.session_id} | [bold]preset[/bold]={session.preset} | "
+        f"[bold]inspect[/bold]={'on' if active_inspect else 'off'} | [bold]embed[/bold]={'on' if active_embeddings else 'off'}\n"
+        f"[bold]workspace[/bold]={session.workspace} | [bold]sandbox_root[/bold]={active_sandbox}"
+    )
+    console.print(Panel.fit(header, title="[bold cyan]llama-mcp-chat TUI[/bold cyan]", border_style="cyan"))
     if workspace_nudge:
-        print(_style_warn(workspace_nudge))
-    print("Type /help for commands.")
+        console.print(f"[yellow]{workspace_nudge}[/yellow]")
+    console.print("[dim]Type /help for commands (supports chained commands like /preset coder /inspect on).[/dim]")
 
     while True:
         inspect_tag = "inspect:on" if active_inspect else "inspect:off"
         embed_tag = "embed:on" if active_embeddings else "embed:off"
-        pill = f" {_style_pill(' '.join(pending_inline_refs))}" if pending_inline_refs else ""
-        prompt_str = _style_prompt(f"[{session.session_id} | {session.preset} | {inspect_tag} | {embed_tag}]") + pill + "> "
+        pill = f" [{' '.join(pending_inline_refs)}]" if pending_inline_refs else ""
+        prompt_str = f"[{session.session_id} | {session.preset} | {inspect_tag} | {embed_tag}]{pill}> "
         try:
             line = input(prompt_str).strip()
         except (EOFError, KeyboardInterrupt):
@@ -648,7 +651,7 @@ def run_interactive_tui(
 
         if not line.startswith("/") and line.split()[0].lower() in _BARE_COMMANDS:
             try:
-                ans = input(_style_warn(f"Did you mean /{line}? [y/N] ")).strip().lower()
+                ans = input(f"Did you mean /{line}? [y/N] ").strip().lower()
             except (EOFError, KeyboardInterrupt):
                 print()
                 return 0
@@ -656,177 +659,207 @@ def run_interactive_tui(
                 line = f"/{line}"
 
         if line.startswith("/"):
-            parts = line.split(maxsplit=1)
-            cmd = parts[0].lower()
-            arg = parts[1].strip() if len(parts) > 1 else ""
+            for subcmd in parse_slash_chain(line):
+                parts = subcmd.split(maxsplit=1)
+                cmd = parts[0].lower()
+                arg = parts[1].strip() if len(parts) > 1 else ""
 
-            if cmd in ("/quit", "/exit"):
-                return 0
-            if cmd == "/help":
-                _print_tui_help()
-            elif cmd in ("/sessions", "/list"):
-                summaries = list_session_summaries(session.workspace)
-                if not summaries:
-                    print("No saved sessions.")
-                    continue
-                if arg:
-                    choice = arg
-                else:
-                    for idx, item in enumerate(summaries, start=1):
-                        marker = "*" if item["session_id"] == session.session_id else " "
-                        ts = f" ({item['updated_at']})" if item["updated_at"] else ""
-                        print(f"  {marker} [{idx}] {item['session_id']} | preset={item['preset']} | turns={item['message_count']}{ts}")
-                    try:
-                        choice = input("Select session number or ID (Enter to cancel): ").strip()
-                    except (EOFError, KeyboardInterrupt):
-                        print()
-                        return 0
-                if choice:
-                    target_id = summaries[int(choice) - 1]["session_id"] if choice.isdigit() and 1 <= int(choice) <= len(summaries) else choice
-                    try:
-                        session = ChatSession.load(session.workspace, target_id, preset=session.preset)
-                        print(f"Switched to session '{session.session_id}' (preset={session.preset}).")
-                    except ValueError as exc:
-                        print(_style_error(f"Error: {exc}"))
-            elif cmd in ("/switch", "/new"):
-                if not arg:
-                    print(f"Usage: {cmd} <session_id>")
-                    continue
-                try:
-                    session = ChatSession.load(session.workspace, arg, preset=session.preset)
-                    print(f"Switched to session '{session.session_id}' (preset={session.preset}).")
-                except ValueError as exc:
-                    print(_style_error(f"Error: {exc}"))
-            elif cmd == "/preset":
-                if not arg:
-                    if len(presets_list) > 1:
-                        for idx, p in enumerate(presets_list, start=1):
-                            marker = "*" if p == session.preset else " "
-                            print(f"  {marker} [{idx}] {p}")
+                if cmd in ("/quit", "/exit"):
+                    return 0
+                if cmd == "/help":
+                    _print_tui_help(console)
+                elif cmd in ("/sessions", "/list"):
+                    summaries = list_session_summaries(session.workspace)
+                    if not summaries:
+                        console.print("No saved sessions.")
+                        continue
+                    if arg:
+                        choice = arg
+                    else:
+                        tbl = Table(title="Saved Sessions")
+                        tbl.add_column("#", justify="right", style="cyan")
+                        tbl.add_column("Session ID", style="bold")
+                        tbl.add_column("Preset")
+                        tbl.add_column("Turns", justify="right")
+                        tbl.add_column("Updated")
+                        for idx, item in enumerate(summaries, start=1):
+                            marker = "* " if item["session_id"] == session.session_id else ""
+                            tbl.add_row(str(idx), f"{marker}{item['session_id']}", item["preset"], str(item["message_count"]), item["updated_at"])
+                        console.print(tbl)
                         try:
-                            choice = input("Select preset number or name (Enter to keep current): ").strip()
+                            choice = input("Select session number or ID (Enter to cancel): ").strip()
                         except (EOFError, KeyboardInterrupt):
                             print()
                             return 0
-                        if choice:
-                            session.preset = presets_list[int(choice) - 1] if choice.isdigit() and 1 <= int(choice) <= len(presets_list) else choice
-                            print(f"Switched preset to '{session.preset}'.")
-                    else:
-                        print(f"Active preset: {session.preset}")
-                else:
-                    session.preset = arg
-                    print(f"Switched preset to '{session.preset}'.")
-            elif cmd == "/workspace":
-                if not arg:
-                    print(f"Active workspace: {session.workspace}")
-                else:
-                    new_ws = Path(arg).expanduser()
-                    session = ChatSession.load(new_ws, session.session_id, preset=session.preset)
-                    print(f"Switched workspace to '{session.workspace}'.")
-            elif cmd == "/inspect":
-                if not arg:
-                    active_inspect = not active_inspect
-                elif arg.lower() == "on":
-                    active_inspect = True
-                elif arg.lower() == "off":
-                    active_inspect = False
-                else:
-                    print("Usage: /inspect [on|off]")
-                    continue
-                print(f"inspect_mode={'on' if active_inspect else 'off'} (sandbox_root={active_sandbox})")
-            elif cmd == "/embeddings":
-                if not arg:
-                    active_embeddings = not active_embeddings
-                elif arg.lower() == "on":
-                    active_embeddings = True
-                elif arg.lower() == "off":
-                    active_embeddings = False
-                else:
-                    print("Usage: /embeddings [on|off]")
-                    continue
-                print(f"embeddings={'on' if active_embeddings else 'off'}")
-            elif cmd == "/ls":
-                try:
-                    dirs, files = _list_single_level(active_sandbox, arg)
-                    if not dirs and not files:
-                        print("(empty directory)")
-                    else:
-                        for d in dirs:
-                            print(f"  {d}/")
-                        for f in files:
-                            print(f"  {f}")
-                except ValueError as exc:
-                    print(_style_error(f"Error: {exc}"))
-            elif cmd == "/find":
-                if not arg:
-                    print("Usage: /find <pattern_or_query>")
-                    continue
-                q = arg.lower()
-                matches = [f for f in _list_workspace_files(active_sandbox) if q in f.lower()]
-                if not matches:
-                    print(f"No workspace files matching '{arg}'.")
-                else:
-                    for f in matches[:25]:
-                        print(f"  {f}")
-            elif cmd == "/file":
-                all_files = _list_workspace_files(active_sandbox)
-                q = arg.split(":")[0].lower() if arg else ""
-                matches = [f for f in all_files if q in f.lower()][:12] if q else all_files[:12]
-                if not matches:
-                    print(_style_error(f"No workspace files matching '{arg}'."))
-                    continue
-                for idx, rel in enumerate(matches, start=1):
+                    if choice:
+                        target_id = summaries[int(choice) - 1]["session_id"] if choice.isdigit() and 1 <= int(choice) <= len(summaries) else choice
+                        try:
+                            session = ChatSession.load(session.workspace, target_id, preset=session.preset)
+                            console.print(f"[green]Switched to session '{session.session_id}' (preset={session.preset}).[/green]")
+                        except ValueError as exc:
+                            console.print(f"[red]Error: {exc}[/red]")
+                            break
+                elif cmd in ("/switch", "/new"):
+                    if not arg:
+                        console.print(f"[yellow]Usage: {cmd} <session_id>[/yellow]")
+                        break
                     try:
-                        line_cnt = len((active_sandbox / rel).read_text(encoding="utf-8", errors="replace").splitlines())
-                    except OSError:
-                        line_cnt = 0
-                    print(f"  [{idx:2d}] {rel:<40} ({line_cnt} lines)")
-                try:
-                    pick = input("Select number (e.g. 1 or 1:1-60, Enter to cancel): ").strip()
-                except (EOFError, KeyboardInterrupt):
-                    print()
-                    return 0
-                if pick:
-                    num_part, _, range_part = pick.partition(":")
-                    if num_part.isdigit() and 1 <= int(num_part) <= len(matches):
-                        chosen = matches[int(num_part) - 1]
-                        ref = f"@{chosen}:{range_part}" if range_part else f"@{chosen}"
-                        pending_inline_refs.append(ref)
-                        print(_style_pill(f"Queued {ref} for next message."))
+                        session = ChatSession.load(session.workspace, arg, preset=session.preset)
+                        console.print(f"[green]Switched to session '{session.session_id}' (preset={session.preset}).[/green]")
+                    except ValueError as exc:
+                        console.print(f"[red]Error: {exc}[/red]")
+                        break
+                elif cmd == "/preset":
+                    if not arg:
+                        if len(presets_list) > 1:
+                            tbl = Table(title="Available Presets")
+                            tbl.add_column("#", justify="right", style="cyan")
+                            tbl.add_column("Preset", style="bold")
+                            for idx, p in enumerate(presets_list, start=1):
+                                marker = "* " if p == session.preset else ""
+                                tbl.add_row(str(idx), f"{marker}{p}")
+                            console.print(tbl)
+                            try:
+                                choice = input("Select preset number or name (Enter to keep current): ").strip()
+                            except (EOFError, KeyboardInterrupt):
+                                print()
+                                return 0
+                            if choice:
+                                session.preset = presets_list[int(choice) - 1] if choice.isdigit() and 1 <= int(choice) <= len(presets_list) else choice
+                                console.print(f"[green]Switched preset to '{session.preset}'.[/green]")
+                        else:
+                            console.print(f"Active preset: [bold]{session.preset}[/bold]")
                     else:
-                        print(_style_error("Invalid selection."))
-            elif cmd == "/compress":
-                before_msgs = len(session.messages)
-                before_toks = sum(estimate_message_tokens(m) for m in session.messages)
-                session.messages = shrink_messages_to_budget(
-                    session.messages,
-                    max_tokens=max(256, session.ctx_size - session.reserve_tokens),
-                )
-                after_msgs = len(session.messages)
-                after_toks = sum(estimate_message_tokens(m) for m in session.messages)
-                session.save()
-                print(f"Compressed: {before_msgs} -> {after_msgs} messages, ~{before_toks} -> ~{after_toks} tokens.")
-            elif cmd == "/history":
-                if not session.messages:
-                    print("(empty session)")
+                        session.preset = arg
+                        console.print(f"[green]Switched preset to '{session.preset}'.[/green]")
+                elif cmd == "/workspace":
+                    if not arg:
+                        console.print(f"Active workspace: [bold]{session.workspace}[/bold]")
+                    else:
+                        new_ws = Path(arg).expanduser()
+                        session = ChatSession.load(new_ws, session.session_id, preset=session.preset)
+                        console.print(f"[green]Switched workspace to '{session.workspace}'.[/green]")
+                elif cmd == "/inspect":
+                    if not arg:
+                        active_inspect = not active_inspect
+                    elif arg.lower() == "on":
+                        active_inspect = True
+                    elif arg.lower() == "off":
+                        active_inspect = False
+                    else:
+                        console.print("[yellow]Usage: /inspect [on|off][/yellow]")
+                        break
+                    console.print(f"inspect_mode={'on' if active_inspect else 'off'} (sandbox_root={active_sandbox})")
+                elif cmd == "/embeddings":
+                    if not arg:
+                        active_embeddings = not active_embeddings
+                    elif arg.lower() == "on":
+                        active_embeddings = True
+                    elif arg.lower() == "off":
+                        active_embeddings = False
+                    else:
+                        console.print("[yellow]Usage: /embeddings [on|off][/yellow]")
+                        break
+                    console.print(f"embeddings={'on' if active_embeddings else 'off'}")
+                elif cmd == "/ls":
+                    try:
+                        dirs, files = _list_single_level(active_sandbox, arg)
+                        if not dirs and not files:
+                            console.print("(empty directory)")
+                        else:
+                            tbl = Table(title=f"Directory: {arg or '.'}")
+                            tbl.add_column("Type", style="cyan")
+                            tbl.add_column("Name")
+                            for d in dirs:
+                                tbl.add_row("dir", f"{d}/")
+                            for f in files:
+                                tbl.add_row("file", f)
+                            console.print(tbl)
+                    except ValueError as exc:
+                        console.print(f"[red]Error: {exc}[/red]")
+                        break
+                elif cmd == "/find":
+                    if not arg:
+                        console.print("[yellow]Usage: /find <pattern_or_query>[/yellow]")
+                        break
+                    q = arg.lower()
+                    matches = [f for f in _list_workspace_files(active_sandbox) if q in f.lower()]
+                    if not matches:
+                        console.print(f"No workspace files matching '{arg}'.")
+                    else:
+                        for f in matches[:25]:
+                            console.print(f"  {f}")
+                elif cmd == "/file":
+                    all_files = _list_workspace_files(active_sandbox)
+                    q = arg.split(":")[0].lower() if arg else ""
+                    matches = [f for f in all_files if q in f.lower()][:12] if q else all_files[:12]
+                    if not matches:
+                        console.print(f"[red]No workspace files matching '{arg}'.[/red]")
+                        break
+                    tbl = Table(title="Workspace Files")
+                    tbl.add_column("#", justify="right", style="cyan")
+                    tbl.add_column("Path", style="bold")
+                    tbl.add_column("Lines", justify="right")
+                    for idx, rel in enumerate(matches, start=1):
+                        try:
+                            line_cnt = len((active_sandbox / rel).read_text(encoding="utf-8", errors="replace").splitlines())
+                        except OSError:
+                            line_cnt = 0
+                        tbl.add_row(str(idx), rel, str(line_cnt))
+                    console.print(tbl)
+                    try:
+                        pick = input("Select number (e.g. 1 or 1:1-60, Enter to cancel): ").strip()
+                    except (EOFError, KeyboardInterrupt):
+                        print()
+                        return 0
+                    if pick:
+                        num_part, _, range_part = pick.partition(":")
+                        if num_part.isdigit() and 1 <= int(num_part) <= len(matches):
+                            chosen = matches[int(num_part) - 1]
+                            ref = f"@{chosen}:{range_part}" if range_part else f"@{chosen}"
+                            pending_inline_refs.append(ref)
+                            console.print(f"[magenta]Queued {ref} for next message.[/magenta]")
+                        else:
+                            console.print("[red]Invalid selection.[/red]")
+                            break
+                elif cmd == "/compress":
+                    before_msgs = len(session.messages)
+                    before_toks = sum(estimate_message_tokens(m) for m in session.messages)
+                    session.messages = shrink_messages_to_budget(
+                        session.messages,
+                        max_tokens=max(256, session.ctx_size - session.reserve_tokens),
+                    )
+                    after_msgs = len(session.messages)
+                    after_toks = sum(estimate_message_tokens(m) for m in session.messages)
+                    session.save()
+                    console.print(f"[green]Compressed: {before_msgs} -> {after_msgs} messages, ~{before_toks} -> ~{after_toks} tokens.[/green]")
+                elif cmd == "/history":
+                    if not session.messages:
+                        console.print("(empty session)")
+                    else:
+                        tbl = Table(title=f"History: {session.session_id}")
+                        tbl.add_column("Role", style="cyan")
+                        tbl.add_column("Content")
+                        for msg in session.messages:
+                            tbl.add_row(msg.role, msg.content)
+                        console.print(tbl)
+                elif cmd == "/reset":
+                    reset_session(session.workspace, session.session_id)
+                    session.messages = []
+                    console.print(f"[green]Reset session '{session.session_id}'.[/green]")
+                elif cmd == "/delete":
+                    if not arg:
+                        console.print("[yellow]Usage: /delete <session_id>[/yellow]")
+                        break
+                    try:
+                        ok = delete_session(session.workspace, arg)
+                        console.print(f"Deleted '{arg}': {ok}")
+                    except ValueError as exc:
+                        console.print(f"[red]Error: {exc}[/red]")
+                        break
                 else:
-                    for msg in session.messages:
-                        print(f"[{msg.role}] {msg.content}")
-            elif cmd == "/reset":
-                reset_session(session.workspace, session.session_id)
-                session.messages = []
-                print(f"Reset session '{session.session_id}'.")
-            elif cmd == "/delete":
-                if not arg:
-                    print("Usage: /delete <session_id>")
-                    continue
-                try:
-                    ok = delete_session(session.workspace, arg)
-                    print(f"Deleted '{arg}': {ok}")
-                except ValueError as exc:
-                    print(_style_error(f"Error: {exc}"))
-            else:
-                print(_style_warn(f"Unknown command '{cmd}'. Type /help for commands."))
+                    console.print(f"[yellow]Unknown command '{cmd}'. Type /help for commands.[/yellow]")
+                    break
             continue
 
         prompt_to_send = line
@@ -844,7 +877,7 @@ def run_interactive_tui(
             use_embeddings=active_embeddings,
             models_ini=models_ini,
         )
-        print(reply)
+        console.print(Markdown(reply))
 
 
 def main(argv: list[str] | None = None) -> int:
@@ -895,7 +928,7 @@ def main(argv: list[str] | None = None) -> int:
         models_ini=models_ini,
     )
     if active_preset is None:
-        print(_style_error("Error: No runnable presets found in models.ini — run llama-mcp-install or llama-mcp-models list"))
+        _get_console().print("[red]Error: No runnable presets found in models.ini — run llama-mcp-install or llama-mcp-models list[/red]")
         return 1
 
     sess = ChatSession.load(ws, args.session, preset=active_preset)
@@ -905,9 +938,14 @@ def main(argv: list[str] | None = None) -> int:
     if not prompt_text:
         if sys.stdin.isatty():
             if args.preset is None and len(runnable_presets) > 1 and not getattr(cfg, "default_preset", ""):
-                print(_style_banner("Select a preset:"))
+                from rich.table import Table
+
+                tbl = Table(title="Select a preset")
+                tbl.add_column("#", justify="right", style="cyan")
+                tbl.add_column("Preset", style="bold")
                 for idx, p in enumerate(runnable_presets, start=1):
-                    print(f"  [{idx}] {p}")
+                    tbl.add_row(str(idx), p)
+                _get_console().print(tbl)
                 try:
                     choice = input(f"Preset [1-{len(runnable_presets)}] (default 1: {runnable_presets[0]}): ").strip()
                 except (EOFError, KeyboardInterrupt):

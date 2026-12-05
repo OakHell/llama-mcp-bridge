@@ -120,9 +120,9 @@ def test_chat_session_send_lifecycle_and_errors(tmp_path: Path) -> None:
         assert "Error:" in sess.send("Hi4", server_url="http://127.0.0.1:8080")
 
 
-def test_preset_resolution_empty_models_ini_and_ansi_no_color(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys) -> None:
-    """Verify empty models.ini exits non-zero with guidance and NO_COLOR disables ANSI."""
-    from llama_mcp_bridge.chat_lite import _ansi_enabled, _style_banner, list_runnable_presets
+def test_preset_resolution_empty_models_ini_and_rich_chain_parser(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys) -> None:
+    """Verify empty models.ini exits non-zero with guidance and parse_slash_chain handles // and chains."""
+    from llama_mcp_bridge.chat_lite import list_runnable_presets, parse_slash_chain
     from llama_mcp_bridge.chat_lite import main as chat_main
 
     empty_ini = tmp_path / "models.ini"
@@ -134,12 +134,6 @@ def test_preset_resolution_empty_models_ini_and_ansi_no_color(tmp_path: Path, mo
     assert chat_main(["--workspace", str(tmp_path), "Hello"]) == 1
     assert "No runnable presets found in models.ini" in capsys.readouterr().out
 
-    monkeypatch.setattr("sys.stdout.isatty", lambda: True)
-    monkeypatch.delenv("NO_COLOR", raising=False)
-    monkeypatch.setenv("TERM", "xterm-256color")
-    assert _ansi_enabled() is True
-    assert "\033[" in _style_banner("hi")
-
-    monkeypatch.setenv("NO_COLOR", "1")
-    assert _ansi_enabled() is False
-    assert _style_banner("hi") == "hi"
+    assert parse_slash_chain("//ls") == ["/ls"]
+    assert parse_slash_chain("/embeddings off /inspect off") == ["/embeddings off", "/inspect off"]
+    assert parse_slash_chain("/file src/llama_mcp_bridge/chat_lite.py") == ["/file src/llama_mcp_bridge/chat_lite.py"]
