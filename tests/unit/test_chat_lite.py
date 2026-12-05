@@ -137,3 +137,44 @@ def test_preset_resolution_empty_models_ini_and_rich_chain_parser(tmp_path: Path
     assert parse_slash_chain("//ls") == ["/ls"]
     assert parse_slash_chain("/embeddings off /inspect off") == ["/embeddings off", "/inspect off"]
     assert parse_slash_chain("/file src/llama_mcp_bridge/chat_lite.py") == ["/file src/llama_mcp_bridge/chat_lite.py"]
+
+
+def test_chat_completer_autosuggest_and_folder_state(tmp_path: Path) -> None:
+    """Verify ChatCompleter, ChatAutoSuggest, and .tui_state.json save/restore."""
+    from llama_mcp_bridge.chat_lite import (
+        ChatAutoSuggest,
+        ChatCompleter,
+        load_tui_folder_state,
+        save_tui_folder_state,
+    )
+
+    (tmp_path / "alpha.py").write_text("x = 1\n", encoding="utf-8")
+    completer = ChatCompleter(tmp_path)
+    cmd_cands = [c[0] for c in completer.get_completion_candidates("/sw")]
+    assert "/switch" in cmd_cands
+    at_cands = [c[0] for c in completer.get_completion_candidates("check @alp")]
+    assert "@alpha.py" in at_cands
+    file_cands = [c[0] for c in completer.get_completion_candidates("/file alp")]
+    assert "alpha.py" in file_cands
+
+    suggest = ChatAutoSuggest()
+    assert "<session_id>" in suggest.get_hint("/switch")
+    assert suggest.get_hint("hello") == ""
+
+    cwd_dir = tmp_path / "proj"
+    cwd_dir.mkdir()
+    save_tui_folder_state(tmp_path, workspace=tmp_path, session_id="s1", preset="coder", cwd=cwd_dir)
+    loaded = load_tui_folder_state(tmp_path, cwd=cwd_dir)
+    assert loaded["session_id"] == "s1"
+    assert loaded["preset"] == "coder"
+    assert load_tui_folder_state(tmp_path, cwd=tmp_path / "other") == {}
+    (tmp_path / ".tui_state.json").write_text("{bad json", encoding="utf-8")
+    assert load_tui_folder_state(tmp_path, cwd=cwd_dir) == {}
+    save_tui_folder_state(tmp_path, workspace=tmp_path, session_id="s2", preset="digest", cwd=cwd_dir)
+    assert load_tui_folder_state(tmp_path, cwd=cwd_dir)["session_id"] == "s2"
+    assert completer.get_completion_candidates("plain text") == []
+    assert suggest.get_hint("/help") == ""
+    assert suggest.get_hint("/switch foo") == ""
+    from llama_mcp_bridge.chat_lite import _make_prompt_reader, list_runnable_presets
+    assert callable(_make_prompt_reader(tmp_path, tmp_path))
+    assert list_runnable_presets(tmp_path / "missing.ini") == []

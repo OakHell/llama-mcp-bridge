@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import builtins
 import json
 import os
 import re
@@ -9,7 +10,7 @@ import sys
 from dataclasses import asdict, dataclass, field
 from datetime import datetime
 from pathlib import Path
-from typing import Any
+from typing import Any, cast
 
 from llama_mcp_bridge.config import load_config
 from llama_mcp_bridge.http_resilience import build_auth_headers, post_json_with_error_classification
@@ -387,6 +388,155 @@ def delete_session(workspace: Path, session_id: str) -> bool:
     return True
 
 
+_ORIG_INPUT = builtins.input
+
+_COMMAND_HINTS: dict[str, tuple[str, str]] = {
+    "/sessions": ("List/select saved sessions", "[number|id]"),
+    "/list": ("Alias for /sessions", "[number|id]"),
+    "/switch": ("Switch to session", "<session_id>"),
+    "/new": ("Create/switch to new session", "<session_id>"),
+    "/preset": ("Show or switch preset", "[name]"),
+    "/workspace": ("Switch session workspace", "<path>"),
+    "/inspect": ("Toggle workspace inspection", "[on|off]"),
+    "/embeddings": ("Toggle hybrid embeddings", "[on|off]"),
+    "/ls": ("List one directory level", "[subpath]"),
+    "/find": ("Search workspace file paths", "<query>"),
+    "/file": ("Fuzzy-match file picker", "[query]"),
+    "/compress": ("Shrink session history", ""),
+    "/history": ("Show current session messages", ""),
+    "/reset": ("Clear current session messages", ""),
+    "/delete": ("Delete a saved session", "<session_id>"),
+    "/help": ("Show command help", ""),
+    "/quit": ("Exit the TUI", ""),
+    "/exit": ("Exit the TUI", ""),
+}
+
+
+def load_tui_folder_state(default_workspace: Path, cwd: Path | None = None) -> dict[str, str]:
+    """Load saved {workspace, session_id, preset} for cwd from <default_workspace>/.tui_state.json."""
+    state_path = default_workspace / ".tui_state.json"
+    if not state_path.is_file():
+        return {}
+    try:
+        data: dict[str, Any] = json.loads(state_path.read_text(encoding="utf-8"))
+        entry = data.get(str((cwd or Path.cwd()).resolve()), {})
+        return {k: str(v) for k, v in entry.items() if isinstance(v, str)} if isinstance(entry, dict) else {}
+    except (OSError, json.JSONDecodeError):
+        return {}
+
+
+def save_tui_folder_state(
+    default_workspace: Path,
+    *,
+    workspace: Path,
+    session_id: str,
+    preset: str,
+    cwd: Path | None = None,
+) -> None:
+    """Persist {workspace, session_id, preset} for cwd atomically in <default_workspace>/.tui_state.json."""
+    state_path = default_workspace / ".tui_state.json"
+    data: dict[str, Any] = {}
+    if state_path.is_file():
+        try:
+            loaded = json.loads(state_path.read_text(encoding="utf-8"))
+            if isinstance(loaded, dict):
+                data = loaded
+        except (OSError, json.JSONDecodeError):
+            data = {}
+    data[str((cwd or Path.cwd()).resolve())] = {
+        "workspace": str(workspace),
+        "session_id": session_id,
+        "preset": preset,
+    }
+    atomic_write_text(state_path, json.dumps(data, indent=2, ensure_ascii=False))
+
+
+class ChatCompleter:
+    """Live /command and @path /file completer (works standalone or via prompt_toolkit)."""
+
+    def __init__(self, sandbox_root: Path) -> None:
+        self.sandbox_root = sandbox_root
+
+    def get_completion_candidates(self, text: str) -> list[tuple[str, str, int]]:
+        """Return (completion_text, description, start_position) tuples for text before cursor."""
+        # Check @path anywhere
+        at_match = re.search(r"(?:^|\s)@([^\s]*)$", text)
+        if at_match:
+            q = at_match.group(1).lower()
+            start_pos = -(len(at_match.group(1)) + 1)
+            matches = [f for f in _list_workspace_files(self.sandbox_root) if q in f.lower()][:15]
+            return [(f"@{m}", "workspace file", start_pos) for m in matches]
+
+        # Check /file <query>
+        file_match = re.search(r"(?:^|\s)/file\s+([^\s]*)$", text)
+        if file_match:
+            q = file_match.group(1).lower()
+            start_pos = -len(file_match.group(1))
+            matches = [f for f in _list_workspace_files(self.sandbox_root) if q in f.lower()][:15]
+            return [(m, "workspace file", start_pos) for m in matches]
+
+        # Check /command at start or after space
+        cmd_match = re.search(r"(?:^|\s)(/[^\s]*)$", text)
+        if cmd_match:
+            prefix = cmd_match.group(1).lower()
+            start_pos = -len(cmd_match.group(1))
+            return [
+                (cmd, desc, start_pos)
+                for cmd, (desc, _hint) in _COMMAND_HINTS.items()
+                if cmd.startswith(prefix)
+            ]
+        return []
+
+    def get_completions(self, document: Any, _complete_event: Any) -> Any:
+        from prompt_toolkit.completion import Completion
+
+        for text, meta, start_pos in self.get_completion_candidates(document.text_before_cursor):
+            yield Completion(text, start_position=start_pos, display_meta=meta)
+
+
+class ChatAutoSuggest:
+    """Dim ghost-text argument hints for /commands (Right Arrow to accept)."""
+
+    def get_hint(self, text: str) -> str:
+        stripped = text.lstrip()
+        if not stripped.startswith("/"):
+            return ""
+        cmd = stripped.split()[0].lower()
+        info = _COMMAND_HINTS.get(cmd)
+        if not info or not info[1]:
+            return ""
+        if stripped == cmd:
+            return f" {info[1]}"
+        return ""
+
+    def get_suggestion(self, _buffer: Any, document: Any) -> Any:
+        from prompt_toolkit.auto_suggest import Suggestion
+
+        hint = self.get_hint(document.text)
+        return Suggestion(hint) if hint else None
+
+
+def _make_prompt_reader(workspace: Path, sandbox_root: Path) -> Any:
+    """Return a line-reading callable using prompt_toolkit PromptSession when available."""
+    if builtins.input is not _ORIG_INPUT or not sys.stdin.isatty():
+        return builtins.input
+    try:
+        from prompt_toolkit import PromptSession
+        from prompt_toolkit.history import FileHistory
+
+        hist_path = workspace / ".chat_history"
+        hist_path.parent.mkdir(parents=True, exist_ok=True)
+        pt_session: Any = PromptSession(
+            history=FileHistory(str(hist_path)),
+            completer=cast(Any, ChatCompleter(sandbox_root)),
+            auto_suggest=cast(Any, ChatAutoSuggest()),
+            complete_while_typing=True,
+        )
+        return pt_session.prompt
+    except ImportError:
+        return builtins.input
+
+
 def _get_console() -> Any:
     """Return a rich.console.Console respecting NO_COLOR, TERM=dumb, and TTY."""
     from rich.console import Console
@@ -612,6 +762,7 @@ def run_interactive_tui(
     workspace_nudge: str = "",
     use_embeddings: bool = False,
     models_ini: Path | None = None,
+    default_workspace: Path | None = None,
 ) -> int:
     """Run an interactive REPL/TUI loop for llama-mcp-chat."""
     from rich.markdown import Markdown
@@ -622,6 +773,8 @@ def run_interactive_tui(
     active_inspect = inspect_mode
     active_embeddings = use_embeddings
     active_sandbox = sandbox_root if sandbox_root is not None else Path.cwd()
+    state_ws = default_workspace or session.workspace
+    read_line = _make_prompt_reader(session.workspace, active_sandbox)
     pending_inline_refs: list[str] = []
     presets_list = available_presets or []
 
@@ -641,8 +794,9 @@ def run_interactive_tui(
         pill = f" [{' '.join(pending_inline_refs)}]" if pending_inline_refs else ""
         prompt_str = f"[{session.session_id} | {session.preset} | {inspect_tag} | {embed_tag}]{pill}> "
         try:
-            line = input(prompt_str).strip()
+            line = read_line(prompt_str).strip()
         except (EOFError, KeyboardInterrupt):
+            save_tui_folder_state(state_ws, workspace=session.workspace, session_id=session.session_id, preset=session.preset)
             print()
             return 0
 
@@ -665,6 +819,7 @@ def run_interactive_tui(
                 arg = parts[1].strip() if len(parts) > 1 else ""
 
                 if cmd in ("/quit", "/exit"):
+                    save_tui_folder_state(state_ws, workspace=session.workspace, session_id=session.session_id, preset=session.preset)
                     return 0
                 if cmd == "/help":
                     _print_tui_help(console)
@@ -886,7 +1041,7 @@ def main(argv: list[str] | None = None) -> int:
 
     parser = argparse.ArgumentParser(prog="llama-mcp-chat", description="Stateful local chat-lite CLI & TUI.")
     parser.add_argument("prompt", nargs="?", default="", help="Prompt text (or read from stdin).")
-    parser.add_argument("--session", default="default", help="Session ID (default: default).")
+    parser.add_argument("--session", default=None, help="Session ID (default: restored per-folder or 'default').")
     parser.add_argument("--preset", default=None, help="Preset name from models.ini.")
     parser.add_argument("--workspace", default="", help="Workspace directory override.")
     parser.add_argument("--sandbox-root", default="", help="Sandbox root for --inspect.")
@@ -900,30 +1055,33 @@ def main(argv: list[str] | None = None) -> int:
     args = parser.parse_args(argv)
 
     cfg = load_config()
-    ws = Path(args.workspace).expanduser() if args.workspace else Path(cfg.workspace or ".")
+    default_ws = Path(cfg.workspace or ".")
+    folder_state = load_tui_folder_state(default_ws) if (not args.workspace and args.session is None and args.preset is None) else {}
+    ws = Path(args.workspace).expanduser() if args.workspace else Path(folder_state.get("workspace") or default_ws)
+    target_session = args.session or folder_state.get("session_id") or "default"
     if args.list:
         sessions = list_sessions(ws)
         print(json.dumps({"sessions": sessions}) if args.json else "\n".join(sessions))
         return 0
     if args.reset:
-        ok = reset_session(ws, args.session)
-        print(json.dumps({"reset": ok, "session": args.session}) if args.json else f"Reset {args.session}: {ok}")
+        ok = reset_session(ws, target_session)
+        print(json.dumps({"reset": ok, "session": target_session}) if args.json else f"Reset {target_session}: {ok}")
         return 0 if ok else 1
     if args.delete:
-        ok = delete_session(ws, args.session)
-        print(json.dumps({"deleted": ok, "session": args.session}) if args.json else f"Deleted {args.session}: {ok}")
+        ok = delete_session(ws, target_session)
+        print(json.dumps({"deleted": ok, "session": target_session}) if args.json else f"Deleted {target_session}: {ok}")
         return 0 if ok else 1
 
     prompt_text = args.prompt or (sys.stdin.read().strip() if not sys.stdin.isatty() else "")
-    existing_path = resolve_session_path(ws, args.session)
+    existing_path = resolve_session_path(ws, target_session)
     existing_preset = None
     if existing_path.is_file():
-        existing_preset = ChatSession.load(ws, args.session).preset
+        existing_preset = ChatSession.load(ws, target_session).preset
 
     models_ini = Path(cfg.models_ini) if getattr(cfg, "models_ini", "") else Path(os.environ.get("LLAMA_MCP_HOME", ".")) / "models.ini"
     active_preset, runnable_presets = resolve_active_preset(
         cfg,
-        explicit_preset=args.preset,
+        explicit_preset=args.preset or folder_state.get("preset"),
         session_preset=existing_preset,
         models_ini=models_ini,
     )
@@ -931,13 +1089,13 @@ def main(argv: list[str] | None = None) -> int:
         _get_console().print("[red]Error: No runnable presets found in models.ini — run llama-mcp-install or llama-mcp-models list[/red]")
         return 1
 
-    sess = ChatSession.load(ws, args.session, preset=active_preset)
+    sess = ChatSession.load(ws, target_session, preset=active_preset)
     if args.preset:
         sess.preset = args.preset
 
     if not prompt_text:
         if sys.stdin.isatty():
-            if args.preset is None and len(runnable_presets) > 1 and not getattr(cfg, "default_preset", ""):
+            if args.preset is None and not folder_state.get("preset") and len(runnable_presets) > 1 and not getattr(cfg, "default_preset", ""):
                 from rich.table import Table
 
                 tbl = Table(title="Select a preset")
@@ -967,6 +1125,7 @@ def main(argv: list[str] | None = None) -> int:
                 workspace_nudge=nudge,
                 use_embeddings=_has_embeddings_configured(cfg, models_ini, sess.preset),
                 models_ini=models_ini,
+                default_workspace=default_ws,
             )
         parser.error("No prompt provided.")
 
@@ -982,7 +1141,7 @@ def main(argv: list[str] | None = None) -> int:
         max_inspect_steps=args.max_inspect_steps,
     )
     if args.json:
-        print(json.dumps({"session": args.session, "preset": sess.preset, "reply": reply}))
+        print(json.dumps({"session": target_session, "preset": sess.preset, "reply": reply}))
     else:
         print(reply)
     return 1 if reply.startswith("Error:") else 0
