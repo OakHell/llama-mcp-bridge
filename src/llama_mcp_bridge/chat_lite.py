@@ -402,6 +402,7 @@ _COMMAND_HINTS: dict[str, tuple[str, str]] = {
     "/ls": ("List one directory level", "[subpath]"),
     "/find": ("Search workspace file paths", "<query>"),
     "/file": ("Fuzzy-match file picker", "[query]"),
+    "/unfile": ("Remove queued @file attachments", "[index|path]"),
     "/compress": ("Shrink session history", ""),
     "/history": ("Show current session messages", ""),
     "/reset": ("Clear current session messages", ""),
@@ -465,21 +466,55 @@ class ChatCompleter(_PTCompleter):
     def __init__(self, sandbox_root: Path) -> None:
         self.sandbox_root = sandbox_root
 
+    def _single_level_completions(self, prefix: str, *, at_prefix: bool = False) -> list[tuple[str, str, int]]:
+        if "/" in prefix:
+            parent_dir, name_prefix = prefix.rsplit("/", 1)
+            rel_base = f"{parent_dir}/"
+        else:
+            parent_dir, name_prefix = "", prefix
+            rel_base = ""
+        try:
+            dirs, files = _list_single_level(self.sandbox_root, parent_dir)
+        except ValueError:
+            return []
+        np_low = name_prefix.lower()
+        start_pos = -(len(prefix) + (1 if at_prefix else 0))
+        lead = "@" if at_prefix else ""
+        out: list[tuple[str, str, int]] = []
+        for d in dirs:
+            if d.lower().startswith(np_low):
+                out.append((f"{lead}{rel_base}{d}/", "dir", start_pos))
+        for f in files:
+            if f.lower().startswith(np_low):
+                out.append((f"{lead}{rel_base}{f}", "file", start_pos))
+        return out[:15]
+
     def get_completion_candidates(self, text: str) -> list[tuple[str, str, int]]:
         """Return (completion_text, description, start_position) tuples for text before cursor."""
+        # Check /ls <subpath>
+        ls_match = re.search(r"(?:^|\s)/ls\s+([^\s]*)$", text)
+        if ls_match:
+            return self._single_level_completions(ls_match.group(1), at_prefix=False)
+
         # Check @path anywhere
         at_match = re.search(r"(?:^|\s)@([^\s]*)$", text)
         if at_match:
-            q = at_match.group(1).lower()
-            start_pos = -(len(at_match.group(1)) + 1)
+            raw = at_match.group(1)
+            if raw == "" or raw.endswith("/"):
+                return self._single_level_completions(raw, at_prefix=True)
+            q = raw.lower()
+            start_pos = -(len(raw) + 1)
             matches = [f for f in _list_workspace_files(self.sandbox_root) if q in f.lower()][:15]
             return [(f"@{m}", "workspace file", start_pos) for m in matches]
 
         # Check /file <query>
         file_match = re.search(r"(?:^|\s)/file\s+([^\s]*)$", text)
         if file_match:
-            q = file_match.group(1).lower()
-            start_pos = -len(file_match.group(1))
+            raw = file_match.group(1)
+            if raw == "" or raw.endswith("/"):
+                return self._single_level_completions(raw, at_prefix=False)
+            q = raw.lower()
+            start_pos = -len(raw)
             matches = [f for f in _list_workspace_files(self.sandbox_root) if q in f.lower()][:15]
             return [(m, "workspace file", start_pos) for m in matches]
 
@@ -710,6 +745,7 @@ _BARE_COMMANDS = frozenset(
         "ls",
         "find",
         "file",
+        "unfile",
         "history",
         "reset",
         "delete",
@@ -747,6 +783,7 @@ def _print_tui_help(console: Any | None = None) -> None:
         ("/ls [subpath]", "List one directory level under sandbox_root"),
         ("/find <query>", "Search workspace file paths"),
         ("/file [query]", "Fuzzy-match grid to pick @path[:start-end] for next prompt"),
+        ("/unfile [idx|path]", "Remove queued @path attachment(s) (or /file clear)"),
         ("/compress", "Shrink session history to fit context budget"),
         ("/history", "Show current session messages"),
         ("/reset", "Clear messages in current session"),
@@ -953,8 +990,19 @@ def run_interactive_tui(
                         for f in matches[:25]:
                             console.print(f"  {f}")
                 elif cmd == "/file":
+                    if arg.lower() in ("clear", "-"):
+                        pending_inline_refs.clear()
+                        console.print("[green]Cleared queued file attachments.[/green]")
+                        continue
+                    raw_path, _, range_part = arg.partition(":")
+                    exact_candidate = (active_sandbox / raw_path) if raw_path else None
+                    if exact_candidate and exact_candidate.is_file():
+                        ref = f"@{raw_path}:{range_part}" if range_part else f"@{raw_path}"
+                        pending_inline_refs.append(ref)
+                        console.print(f"[magenta]Queued {ref} for next message.[/magenta]")
+                        continue
                     all_files = _list_workspace_files(active_sandbox)
-                    q = arg.split(":")[0].lower() if arg else ""
+                    q = raw_path.lower()
                     matches = [f for f in all_files if q in f.lower()][:12] if q else all_files[:12]
                     if not matches:
                         console.print(f"[red]No workspace files matching '{arg}'.[/red]")
@@ -976,15 +1024,31 @@ def run_interactive_tui(
                         print()
                         return 0
                     if pick:
-                        num_part, _, range_part = pick.partition(":")
+                        num_part, _, pick_range = pick.partition(":")
                         if num_part.isdigit() and 1 <= int(num_part) <= len(matches):
                             chosen = matches[int(num_part) - 1]
-                            ref = f"@{chosen}:{range_part}" if range_part else f"@{chosen}"
+                            ref = f"@{chosen}:{pick_range}" if pick_range else f"@{chosen}"
                             pending_inline_refs.append(ref)
                             console.print(f"[magenta]Queued {ref} for next message.[/magenta]")
                         else:
                             console.print("[red]Invalid selection.[/red]")
                             break
+                elif cmd == "/unfile":
+                    if not pending_inline_refs:
+                        console.print("No queued file attachments.")
+                    elif not arg:
+                        pending_inline_refs.clear()
+                        console.print("[green]Cleared all queued file attachments.[/green]")
+                    elif arg.isdigit() and 1 <= int(arg) <= len(pending_inline_refs):
+                        removed = pending_inline_refs.pop(int(arg) - 1)
+                        console.print(f"[green]Removed {removed}.[/green]")
+                    else:
+                        before_len = len(pending_inline_refs)
+                        pending_inline_refs = [r for r in pending_inline_refs if arg.lower() not in r.lower()]
+                        if len(pending_inline_refs) < before_len:
+                            console.print(f"[green]Removed matching attachment(s) for '{arg}'.[/green]")
+                        else:
+                            console.print(f"[yellow]No queued attachment matching '{arg}'.[/yellow]")
                 elif cmd == "/compress":
                     before_msgs = len(session.messages)
                     before_toks = sum(estimate_message_tokens(m) for m in session.messages)

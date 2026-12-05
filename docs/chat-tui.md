@@ -30,7 +30,8 @@ llama-mcp-chat --session work --file src/app.py:1-80 "Summarise this module"
 | `/embeddings [on\|off]` | Toggle hybrid semantic search in `/inspect` mode |
 | `/ls [subpath]` | List one directory level under `sandbox_root` (subdirs `dir/` then files) |
 | `/find <query>` | Search workspace file paths |
-| `/file [query]` | Fuzzy-match grid with line counts to pick `@path[:start-end]` for next prompt |
+| `/file [query]` | Fuzzy-match grid (or immediate queue on exact path) to pick `@path[:start-end]` |
+| `/unfile [idx\|path]` | Remove queued `@path` attachment(s) (also `/file clear` or `/file -`) |
 | `/compress` | Manually shrink session history to fit context budget (prints token/message counts) |
 | `/history` | Show current session messages |
 | `/reset` | Clear messages in the current session |
@@ -42,5 +43,5 @@ llama-mcp-chat --session work --file src/app.py:1-80 "Summarise this module"
 - When `--preset` is omitted, `llama-mcp-chat` resolves the saved session's preset, `cfg.default_preset`, or prompts with a `rich` preset table when multiple text-chat presets exist in `models.ini` (exiting non-zero with guidance if none are configured).
 - The TUI renders startup headers, `/help`, `/ls`, `/history`, `/sessions`, `/preset`, and `/file` grids with `rich` (`Panel`, `Table`, and `Markdown` assistant replies), naturally respecting `NO_COLOR`, `TERM=dumb`, and TTY detection while keeping `--json` and non-TTY piped output plain.
 - Slash commands can be chained on one line (e.g., `/embeddings off /inspect off` or `/switch test /preset coder /inspect on`), and accidental leading slashes (`//ls`) are normalized automatically.
-- **Line Editing, History & Live Popups:** Uses `prompt_toolkit` (`PromptSession` + `FileHistory` in `<workspace>/.chat_history`) for `Left`/`Right`/`Home`/`End`/`Up`/`Down` navigation, live `/` command and `@path` / `/file ` completion popups, and dim ghost-text argument hints (`Right Arrow` to accept).
+- **Line Editing, History & Live Popups:** Uses `prompt_toolkit` (`PromptSession` + `FileHistory` in `<workspace>/.chat_history`) for `Left`/`Right`/`Home`/`End`/`Up`/`Down` navigation, hierarchical `/ls`, `/file`, and `@` folder navigation (single-level at `/` or empty, fuzzy-matched on non-empty queries), and dim ghost-text argument hints (`Right Arrow` to accept).
 - **Per-Folder Resume:** Saves the last active `workspace`, `session_id`, and `preset` per working directory in `<default_workspace>/.tui_state.json` and restores it automatically when reopening `llama-mcp-chat` in the same folder without explicit flags.

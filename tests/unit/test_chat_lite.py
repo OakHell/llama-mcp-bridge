@@ -197,3 +197,15 @@ def test_chat_completer_autosuggest_and_folder_state(tmp_path: Path) -> None:
     async_items, async_hint = asyncio.run(_collect_async())
     assert "/switch" in async_items
     assert "<session_id>" in async_hint
+
+    # Hierarchical /ls, single-level /file, and fuzzy @query completions
+    sub = tmp_path / "src" / "pkg"
+    sub.mkdir(parents=True)
+    (sub / "mod.py").write_text("y = 2\n", encoding="utf-8")
+    ls_cands = [c[0] for c in completer.get_completion_candidates("/ls src/")]
+    assert "src/pkg/" in ls_cands
+    file_root_cands = [c[0] for c in completer.get_completion_candidates("/file ")]
+    assert "src/" in file_root_cands and "alpha.py" in file_root_cands
+    assert "src/pkg/mod.py" not in file_root_cands
+    at_sub_cands = [c[0] for c in completer.get_completion_candidates("@src/pkg/")]
+    assert "@src/pkg/mod.py" in at_sub_cands
