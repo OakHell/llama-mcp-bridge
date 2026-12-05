@@ -176,17 +176,26 @@ def test_wf_probes_sd_notify_watchdog_and_readiness(tmp_path: Path, monkeypatch:
         mock_sock.return_value.__enter__.return_value.sendall.side_effect = OSError("conn refused")
         assert probes.sd_notify("READY=1") is False
 
-    # 3. Real Unix datagram socket
-    sock_path = tmp_path / "notify.sock"
-    srv = socket.socket(socket.AF_UNIX, socket.SOCK_DGRAM)
-    srv.bind(str(sock_path))
-    try:
-        monkeypatch.setenv("NOTIFY_SOCKET", str(sock_path))
-        assert probes.sd_notify("READY=1") is True
-        data = srv.recv(1024)
-        assert data == b"READY=1"
-    finally:
-        srv.close()
+    # 3. Real Unix datagram socket (Linux/macOS) or Windows AF_UNIX-absent fallback
+    if hasattr(socket, "AF_UNIX"):
+        import shutil
+        import tempfile
+
+        sock_dir = Path(tempfile.mkdtemp(dir="/tmp", prefix="lmb_"))
+        sock_path = sock_dir / "notify.sock"
+        srv = socket.socket(socket.AF_UNIX, socket.SOCK_DGRAM)
+        srv.bind(str(sock_path))
+        try:
+            monkeypatch.setenv("NOTIFY_SOCKET", str(sock_path))
+            assert probes.sd_notify("READY=1") is True
+            data = srv.recv(1024)
+            assert data == b"READY=1"
+        finally:
+            srv.close()
+            shutil.rmtree(sock_dir, ignore_errors=True)
+    else:
+        monkeypatch.setenv("NOTIFY_SOCKET", r"\\.\pipe\llama_mcp_test")
+        assert probes.sd_notify("READY=1") is False
 
     # 4. start_watchdog_loop with invalid/zero WATCHDOG_USEC
     monkeypatch.setenv("WATCHDOG_USEC", "not_an_int")

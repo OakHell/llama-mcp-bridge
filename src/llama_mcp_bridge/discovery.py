@@ -1069,7 +1069,7 @@ def search_keyword_slices(
         hits = _parse_line_hits(res.stdout)
     elif chosen == "findstr" and _safe_which("findstr"):
         cmd = ["findstr", "/S", "/N", "/R" if regex else "/L", f"/C:{pattern}"]
-        cmd.extend(str(r) for r in valid_roots)
+        cmd.extend(str(r / "*") if r.is_dir() else str(r) for r in valid_roots)
         res = subprocess.run(cmd, check=False, capture_output=True, text=True, encoding="utf-8", errors="replace")
         if res.returncode in (0, 1):
             hits = _parse_line_hits(res.stdout)
