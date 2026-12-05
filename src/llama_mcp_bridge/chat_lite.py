@@ -374,12 +374,180 @@ def delete_session(workspace: Path, session_id: str) -> bool:
     return True
 
 
+def list_session_summaries(workspace: Path) -> list[dict[str, Any]]:
+    """Return metadata summaries (id, preset, message_count) for saved sessions."""
+    summaries: list[dict[str, Any]] = []
+    for sid in list_sessions(workspace):
+        sess = ChatSession.load(workspace, sid)
+        summaries.append(
+            {
+                "session_id": sess.session_id,
+                "preset": sess.preset,
+                "message_count": len(sess.messages),
+            }
+        )
+    return summaries
+
+
+def _format_file_attachment(spec: str) -> str:
+    """Format a workspace file or 'path:start-end' slice via discovery.build_file_slices_context."""
+    from llama_mcp_bridge.discovery import build_file_slices_context
+
+    norm = spec.strip()
+    if ":" not in norm or (len(norm) > 2 and norm[1] == ":" and norm.count(":") == 1):
+        norm = f"{norm}:1-200"
+    ctx, _ = build_file_slices_context([norm])
+    return ctx
+
+
+def _print_tui_help() -> None:
+    print(
+        "Commands:\n"
+        "  /sessions              List saved sessions (and optionally select one)\n"
+        "  /switch <session_id>   Switch to an existing or new session\n"
+        "  /new <session_id>      Create/switch to a new session\n"
+        "  /preset [name]         Show or switch active preset\n"
+        "  /inspect [on|off]      Toggle bounded read-only workspace inspection\n"
+        "  /file <path[:s-e]>     Attach a file slice to your next message\n"
+        "  /history               Show current session messages\n"
+        "  /reset                 Clear messages in current session\n"
+        "  /delete <session_id>   Delete a saved session\n"
+        "  /help                  Show this help\n"
+        "  /quit, /exit           Exit the TUI"
+    )
+
+
+def run_interactive_tui(
+    session: ChatSession,
+    *,
+    inspect_mode: bool = False,
+    sandbox_root: Path | None = None,
+    max_inspect_steps: int = 4,
+) -> int:
+    """Run an interactive REPL/TUI loop for llama-mcp-chat."""
+    active_inspect = inspect_mode
+    active_sandbox = sandbox_root if sandbox_root is not None else Path.cwd()
+    pending_attachments: list[str] = []
+
+    print(f"llama-mcp-chat TUI (session={session.session_id}, preset={session.preset}, inspect={active_inspect}). Type /help for commands.")
+    while True:
+        try:
+            line = input(f"[{session.session_id}:{session.preset}]> ").strip()
+        except (EOFError, KeyboardInterrupt):
+            print()
+            return 0
+
+        if not line:
+            continue
+
+        if line.startswith("/"):
+            parts = line.split(maxsplit=1)
+            cmd = parts[0].lower()
+            arg = parts[1].strip() if len(parts) > 1 else ""
+
+            if cmd in ("/quit", "/exit"):
+                return 0
+            if cmd == "/help":
+                _print_tui_help()
+            elif cmd == "/sessions":
+                summaries = list_session_summaries(session.workspace)
+                if not summaries:
+                    print("No saved sessions.")
+                    continue
+                for idx, item in enumerate(summaries, start=1):
+                    marker = "*" if item["session_id"] == session.session_id else " "
+                    print(f"  {marker} [{idx}] {item['session_id']} (preset={item['preset']}, messages={item['message_count']})")
+                try:
+                    choice = input("Select session number or ID (Enter to cancel): ").strip()
+                except (EOFError, KeyboardInterrupt):
+                    print()
+                    return 0
+                if choice:
+                    target_id = summaries[int(choice) - 1]["session_id"] if choice.isdigit() and 1 <= int(choice) <= len(summaries) else choice
+                    try:
+                        session = ChatSession.load(session.workspace, target_id, preset=session.preset)
+                        print(f"Switched to session '{session.session_id}' (preset={session.preset}).")
+                    except ValueError as exc:
+                        print(f"Error: {exc}")
+            elif cmd in ("/switch", "/new"):
+                if not arg:
+                    print(f"Usage: {cmd} <session_id>")
+                    continue
+                try:
+                    session = ChatSession.load(session.workspace, arg, preset=session.preset)
+                    print(f"Switched to session '{session.session_id}' (preset={session.preset}).")
+                except ValueError as exc:
+                    print(f"Error: {exc}")
+            elif cmd == "/preset":
+                if not arg:
+                    print(f"Active preset: {session.preset}")
+                else:
+                    session.preset = arg
+                    print(f"Switched preset to '{session.preset}'.")
+            elif cmd == "/inspect":
+                if not arg:
+                    active_inspect = not active_inspect
+                elif arg.lower() == "on":
+                    active_inspect = True
+                elif arg.lower() == "off":
+                    active_inspect = False
+                else:
+                    print("Usage: /inspect [on|off]")
+                    continue
+                print(f"inspect_mode={'on' if active_inspect else 'off'} (sandbox_root={active_sandbox})")
+            elif cmd == "/file":
+                if not arg:
+                    print("Usage: /file <path[:start-end]>")
+                    continue
+                try:
+                    pending_attachments.append(_format_file_attachment(arg))
+                    print(f"Attached '{arg}' to next message.")
+                except ValueError as exc:
+                    print(f"Error: {exc}")
+            elif cmd == "/history":
+                if not session.messages:
+                    print("(empty session)")
+                else:
+                    for msg in session.messages:
+                        print(f"[{msg.role}] {msg.content}")
+            elif cmd == "/reset":
+                reset_session(session.workspace, session.session_id)
+                session.messages = []
+                print(f"Reset session '{session.session_id}'.")
+            elif cmd == "/delete":
+                if not arg:
+                    print("Usage: /delete <session_id>")
+                    continue
+                try:
+                    ok = delete_session(session.workspace, arg)
+                    print(f"Deleted '{arg}': {ok}")
+                except ValueError as exc:
+                    print(f"Error: {exc}")
+            else:
+                print(f"Unknown command '{cmd}'. Type /help for commands.")
+            continue
+
+        prompt_to_send = line
+        if pending_attachments:
+            prompt_to_send = "\n\n".join(pending_attachments) + f"\n\n{line}"
+            pending_attachments.clear()
+
+        reply = session.send(
+            prompt_to_send,
+            preset=session.preset,
+            inspect_mode=active_inspect,
+            sandbox_root=active_sandbox if active_inspect else None,
+            max_inspect_steps=max_inspect_steps,
+        )
+        print(reply)
+
+
 def main(argv: list[str] | None = None) -> int:
     """CLI entrypoint for llama-mcp-chat."""
     import argparse
     import sys
 
-    parser = argparse.ArgumentParser(prog="llama-mcp-chat", description="Stateful local chat-lite CLI.")
+    parser = argparse.ArgumentParser(prog="llama-mcp-chat", description="Stateful local chat-lite CLI & TUI.")
     parser.add_argument("prompt", nargs="?", default="", help="Prompt text (or read from stdin).")
     parser.add_argument("--session", default="default", help="Session ID (default: default).")
     parser.add_argument("--preset", default="digest", help="Preset name from models.ini.")
@@ -387,6 +555,7 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--sandbox-root", default="", help="Sandbox root for --inspect.")
     parser.add_argument("--inspect", action="store_true", help="Enable bounded read-only workspace inspection.")
     parser.add_argument("--max-inspect-steps", type=int, default=4, help="Max inspection steps.")
+    parser.add_argument("--file", dest="files", action="append", default=[], help="Attach file or path:start-end slice.")
     parser.add_argument("--list", action="store_true", help="List saved sessions.")
     parser.add_argument("--reset", action="store_true", help="Reset the target session.")
     parser.add_argument("--delete", action="store_true", help="Delete the target session.")
@@ -408,10 +577,23 @@ def main(argv: list[str] | None = None) -> int:
         return 0 if ok else 1
 
     prompt_text = args.prompt or (sys.stdin.read().strip() if not sys.stdin.isatty() else "")
+    sess = ChatSession.load(ws, args.session, preset=args.preset)
+
     if not prompt_text:
+        if sys.stdin.isatty():
+            sandbox = Path(args.sandbox_root).expanduser() if args.sandbox_root else Path.cwd()
+            return run_interactive_tui(
+                sess,
+                inspect_mode=args.inspect,
+                sandbox_root=sandbox,
+                max_inspect_steps=args.max_inspect_steps,
+            )
         parser.error("No prompt provided.")
 
-    sess = ChatSession.load(ws, args.session, preset=args.preset)
+    if args.files:
+        attachments = [_format_file_attachment(spec) for spec in args.files]
+        prompt_text = "\n\n".join(attachments) + f"\n\n{prompt_text}"
+
     reply = sess.send(
         prompt_text,
         preset=args.preset,

@@ -1,5 +1,10 @@
 # Changelog
 
+## [1.7.0] - 2026-12-06
+
+- **Added:** Stateful `chat-lite` session engine (`src/llama_mcp_bridge/chat_lite.py`) with atomic persistence under `<workspace>/sessions/`, `session_id` path-traversal/symlink guards, `hygiene.py` secret/PII redaction, 4-stage context shrinking pipeline, bounded read-only `inspector.py` integration, and the `llama-mcp-chat` CLI & interactive session-switching TUI (`/sessions`, `/switch`, `/new`, `/preset`, `/inspect`, `/file`, `/history`, `/reset`, `/delete`, `/help`, `/quit`).
+- **Changed:** Kept the strict 5-tool MCP surface (`get_bridge_status`, `ask_preset`, `search_files`, `warmup_model`, `unload_model`) and raised the two-tier branch coverage gate to `>= 81.0%` total / `>= 75.0%` per-file.
+
 ## [1.6.1] - 2026-12-05
 
 - **Fixed:** Wired `migrate_models_layout()` into `llama-mcp-install --migrate-config` (`installer.py`) so legacy `0.8.0` flat `models/*.gguf` layouts are automatically upgraded into `models/canonical/` and per-preset symlinks without re-downloading.

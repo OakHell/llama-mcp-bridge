@@ -1,14 +1,14 @@
-"""End-to-end workflow tests for chat_lite, bounded inspection, llama-mcp-chat CLI, and chat_session MCP tool."""
+"""End-to-end workflow tests for chat_lite, bounded inspection, and llama-mcp-chat CLI/TUI."""
 
 from __future__ import annotations
 
 import json
+import sys
 from pathlib import Path
 from unittest.mock import MagicMock, patch
 
 import pytest
 
-from llama_mcp_bridge.bridge import chat_session
 from llama_mcp_bridge.chat_lite import ChatSession
 from llama_mcp_bridge.chat_lite import main as chat_main
 
@@ -37,8 +37,8 @@ def test_wf_chat_lite_multi_turn_and_inspect_mode(tmp_path: Path, monkeypatch: p
         assert reply2 == "Follow-up ok"
 
 
-def test_wf_chat_session_mcp_tool_and_cli(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys) -> None:
-    """Exercise chat_session MCP tool actions and llama-mcp-chat CLI flags."""
+def test_wf_chat_cli_and_interactive_tui(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys) -> None:
+    """Exercise llama-mcp-chat CLI flags (--file, --list, --reset, --delete) and interactive TUI."""
     gguf = tmp_path / "digest.gguf"
     gguf.write_bytes(b"GGUF" + b"\x00" * 32)
     (tmp_path / "models.ini").write_text(
@@ -46,34 +46,63 @@ def test_wf_chat_session_mcp_tool_and_cli(tmp_path: Path, monkeypatch: pytest.Mo
         encoding="utf-8",
     )
     (tmp_path / "bridge.ini").write_text(f"[bridge]\nworkspace = {tmp_path}\nport = 8080\n", encoding="utf-8")
+    (tmp_path / "sample.py").write_text("x = 1\ny = 2\n", encoding="utf-8")
     monkeypatch.setenv("LLAMA_MCP_HOME", str(tmp_path))
 
     mock_sup = MagicMock()
     mock_sup.ensure_running.return_value = True
     ok_resp = MagicMock(status_code=200)
-    ok_resp.json.return_value = {"choices": [{"message": {"content": "CLI/MCP reply"}}]}
+    ok_resp.json.return_value = {"choices": [{"message": {"content": "CLI/TUI reply"}}]}
 
     with (
         patch("llama_mcp_bridge.chat_lite.LlamaSupervisor", return_value=mock_sup),
         patch("requests.post", return_value=ok_resp),
     ):
-        res_send = json.loads(chat_session(action="send", session_id="mcp-1", prompt="Hello", preset="digest"))
-        assert res_send["ok"] is True
-        assert res_send["reply"] == "CLI/MCP reply"
-
-        assert chat_main(["--workspace", str(tmp_path), "--session", "cli-1", "--json", "Hi CLI"]) == 0
+        assert (
+            chat_main(
+                [
+                    "--workspace",
+                    str(tmp_path),
+                    "--session",
+                    "cli-1",
+                    "--file",
+                    f"{tmp_path / 'sample.py'}:1-2",
+                    "--json",
+                    "Hi CLI",
+                ]
+            )
+            == 0
+        )
         cli_out = json.loads(capsys.readouterr().out)
-        assert cli_out["reply"] == "CLI/MCP reply"
+        assert cli_out["reply"] == "CLI/TUI reply"
 
-    # list, inspect, reset, delete via MCP tool
-    listed = json.loads(chat_session(action="list"))
-    assert "mcp-1" in listed["sessions"] and "cli-1" in listed["sessions"]
-
-    inspected = json.loads(chat_session(action="inspect", session_id="mcp-1"))
-    assert inspected["message_count"] >= 2
-
-    assert json.loads(chat_session(action="reset", session_id="mcp-1"))["ok"] is True
-    assert json.loads(chat_session(action="delete", session_id="mcp-1"))["ok"] is True
+        # Interactive TUI when stdin.isatty() is True and no prompt is passed
+        monkeypatch.setattr(sys.stdin, "isatty", lambda: True)
+        inputs = iter(
+            [
+                "/help",
+                "/preset",
+                "/preset coder",
+                "/inspect on",
+                "/inspect off",
+                "/new tui-2",
+                "/switch ../bad",
+                f"/file {tmp_path / 'sample.py'}:1-2",
+                "Hello TUI",
+                "/history",
+                "/sessions",
+                "1",
+                "/reset",
+                "/delete tui-2",
+                "/quit",
+            ]
+        )
+        monkeypatch.setattr("builtins.input", lambda _prompt="": next(inputs))
+        assert chat_main(["--workspace", str(tmp_path), "--session", "cli-1"]) == 0
+        tui_out = capsys.readouterr().out
+        assert "CLI/TUI reply" in tui_out
+        assert "Switched to session 'tui-2'" in tui_out
+        assert "Invalid session_id" in tui_out
 
     # CLI --list, --reset, --delete
     assert chat_main(["--workspace", str(tmp_path), "--list", "--json"]) == 0

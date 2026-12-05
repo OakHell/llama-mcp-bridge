@@ -4,7 +4,7 @@ requires = ["hatchling"]
 
 [project]
 name = "llama-mcp-bridge"
-version = "1.6.1"
+version = "1.7.0"
 description = "Hardware-aware MCP bridge for llama.cpp with multimodal, hybrid search, and token-budgeted context."
 readme = "README.md"
 license = { text = "MIT" }
@@ -66,4 +66,4 @@ warn_redundant_casts = true
 branch = true
 
 [tool.coverage.report]
-fail_under = 80
+fail_under = 81

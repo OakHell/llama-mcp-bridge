@@ -9,6 +9,7 @@ flowchart TD
     subgraph CLI["CLI Entrypoints"]
         INSTALL["installer.py<br/>(llama-mcp-install / llama-mcp-ps)"]
         MODELS["models_cli.py<br/>(llama-mcp-models)"]
+        CHAT["chat_lite.py<br/>(llama-mcp-chat TUI/CLI)"]
         CFGCLI["config_cli.py<br/>(llama-mcp-config)"]
         BRIDGE["bridge.py<br/>(llama-mcp-bridge)"]
     end

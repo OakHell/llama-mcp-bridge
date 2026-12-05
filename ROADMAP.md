@@ -4,6 +4,9 @@ For shipped milestones (`v0.1.0`–`v1.2.1`), see [SHIPPED.md](SHIPPED.md) and [
 
 ## Current Release
 
+### `v1.7.0` — Stateful `chat-lite` & Interactive `llama-mcp-chat` TUI (`F39`–`F41`, `S12`, `T42`, `D66`)
+Pure-Python stateful session engine (`chat_lite.py`), 4-stage context shrinking pipeline (`prune_old_tool_outputs` -> `summarize_middle_turns` -> `drop_oldest_turns` -> `hard_truncate_latest`), bounded read-only `inspector.py` integration, and the `llama-mcp-chat` CLI & interactive session-switching TUI (`/sessions`, `/switch`, `/new`, `/preset`, `/inspect`, `/file`, `/history`, `/reset`, `/delete`, `/help`, `/quit`). Keeps the strict 5 static MCP tools (`get_bridge_status`, `ask_preset`, `search_files`, `warmup_model`, `unload_model`).
+
 ### `v1.6.1` — Legacy `0.8.0` Layout Migration in `--migrate-config`
 Restored `migrate_models_layout()` invocation inside `llama-mcp-install --migrate-config` (`installer.py`) to automatically upgrade legacy `0.8.0` flat `models/*.gguf` layouts into `models/canonical/` and per-preset symlinks.
 
@@ -13,8 +16,6 @@ Removed the deprecated `ask_batch` MCP tool (consolidated into `ask_preset(promp
 
 ## Upcoming
 
-- **`v1.7.0` — Stateful `chat-lite` & Bounded Session Loop (`F39`–`F41`, `S12`, `T42`, `D66`):**
-  Pure-Python stateful session engine (`chat_lite.py`), 4-stage context shrinking pipeline (`prune_old_tool_outputs` -> `summarize_middle_turns` -> `drop_oldest_turns` -> `hard_truncate_latest`), bounded read-only `inspector.py` integration, `llama-mcp-chat` CLI, and `chat_session` MCP tool.
 - **`v1.8.0` — Runtime Preset Profiling & Memory Spillover Watchdog (`F42`–`F44`, `T43`, `D67`):**
   `profiler.py` parsing `llama-server` GPU layer offload / `CPU_Mapped` host RAM spillover and `/v1/chat/completions` `timings` telemetry into rolling `telemetry.json` stats, chronic spillover watchdog warnings in `get_bridge_status` / `--doctor` / `AuditLogger`, and `llama-mcp-models --profile` / `--tune` concrete `models.ini` advisor.
 - **`v1.9.0` — Sandboxed Arbitrary Local-Model Tooling (`F45`–`F46`, `S13`, `T44`, `D68`):**

@@ -61,6 +61,6 @@ All presets use `reasoning-format = deepseek` with a shared `reasoning-budget-me
 - **Embedding Presets (`--enable-embeddings` / `--enable-embeddings=lite`):** `[embed]` (`Qwen3-Embedding-0.6B-Q8_0`) and `[embed-lite]` (`nomic-embed-text-v1.5.Q8_0`) are internal to `POST /v1/embeddings` when `use_embeddings = True` and cannot be called directly via `ask_preset`.
 
 
-## Stateful Sessions (`chat_session` & `llama-mcp-chat`)
-- **`chat_session(action="send" | "list" | "inspect" | "reset" | "delete", session_id="default", prompt="", preset="digest", inspect_mode=False, sandbox_root="", max_inspect_steps=4)`**: Persists multi-turn sessions atomically under `<workspace>/sessions/<session_id>.json` with `session_id` path-traversal/symlink guards, `hygiene.py` output cleaning, 4-stage context shrinking, and optional bounded read-only `inspector.py` exploration.
-- **CLI (`llama-mcp-chat`):** Supports `--session`, `--preset`, `--workspace`, `--sandbox-root`, `--inspect`, `--list`, `--reset`, `--delete`, `--json`, and positional/stdin prompts.
+## Stateful Sessions (`llama-mcp-chat`)
+- **CLI & Interactive TUI (`llama-mcp-chat`):** Persists multi-turn sessions atomically under `<workspace>/sessions/<session_id>.json` with `session_id` path-traversal/symlink guards, `hygiene.py` output cleaning, 4-stage context shrinking, and optional bounded read-only `inspector.py` exploration.
+- **Flags & Slash Commands:** Supports `--session`, `--preset`, `--workspace`, `--sandbox-root`, `--inspect`, `--file`, `--list`, `--reset`, `--delete`, `--json`, and positional/stdin prompts, or an interactive TUI/REPL loop when invoked in a TTY without a prompt (`/sessions`, `/switch`, `/new`, `/preset`, `/inspect`, `/file`, `/history`, `/reset`, `/delete`, `/help`, `/quit`).

@@ -2,6 +2,9 @@
 
 For upcoming milestones, see [ROADMAP.md](ROADMAP.md). For the full issue and feature checklist, see [TRACKER.md](TRACKER.md).
 
+### `v1.7.0` — Stateful `chat-lite` & Interactive `llama-mcp-chat` TUI (Shipped)
+Added pure-Python stateful session engine (`chat_lite.py`), 4-stage context shrinking pipeline, `session_id` traversal/symlink guards, `hygiene.py` redaction, bounded read-only `inspector.py` integration, and the `llama-mcp-chat` CLI & interactive session-switching TUI while preserving the strict 5-tool MCP surface.
+
 ### `v1.6.1` — Legacy `0.8.0` Layout Migration in `--migrate-config` (Shipped)
 Restored `migrate_models_layout()` invocation inside `llama-mcp-install --migrate-config` (`installer.py`) to automatically upgrade legacy `0.8.0` flat `models/*.gguf` layouts into `models/canonical/` and per-preset symlinks.
 

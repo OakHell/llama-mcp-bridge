@@ -118,6 +118,7 @@ See [docs/tools.md](docs/tools.md) for `ask_preset` (routing to pre-made special
 ```bash
 llama-mcp-models add my-model --hf owner/repo:Q4_K_M
 llama-mcp-models remove my-model
+llama-mcp-chat                              # Interactive session-switching TUI (see docs/chat-tui.md)
 llama-mcp-install --import-ollama   # --ollama-dir to override ~/.ollama/models
 llama-mcp-install --doctor
 llama-mcp-ps
