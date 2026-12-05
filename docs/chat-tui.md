@@ -21,14 +21,22 @@ llama-mcp-chat --session work --file src/app.py:1-80 "Summarise this module"
 
 | Command | Description |
 | :--- | :--- |
-| `/sessions` | List saved sessions (index, ID, preset, message count) and select one by number or ID |
+| `/sessions`, `/list [id]` | List saved sessions (index, ID, preset, turns, timestamp) and select by number or ID |
 | `/switch <session_id>` | Switch to an existing or new session |
 | `/new <session_id>` | Create and switch to a new session |
-| `/preset [name]` | Show or switch the active preset |
+| `/preset [name]` | Show/select or switch the active preset |
+| `/workspace <path>` | Switch session storage workspace directory |
 | `/inspect [on\|off]` | Toggle bounded read-only workspace inspection (`sandbox_root` defaults to `cwd`) |
-| `/file <path[:start-end]>` | Attach a workspace file slice to the next message |
+| `/ls [subpath]` | List workspace files under `sandbox_root` (respecting `.gitignore`) |
+| `/find <query>` | Search workspace file paths |
+| `/file <path[:start-end]>` | Attach a workspace file slice (suggests matching files if omitted or not found) |
+| `/files clear` | Clear queued file attachments |
 | `/history` | Show current session messages |
 | `/reset` | Clear messages in the current session |
 | `/delete <session_id>` | Delete a saved session |
 | `/help` | Show available commands |
 | `/quit`, `/exit` | Exit the TUI (also `Ctrl+D` / `Ctrl+C`) |
+
+## Preset Resolution & `NO_COLOR`
+- When `--preset` is omitted, `llama-mcp-chat` resolves the saved session's preset, `cfg.default_preset`, or the first runnable non-embedding preset in `models.ini` (exiting non-zero with guidance if none are configured).
+- ANSI colours are enabled automatically on interactive TTYs and disabled when `NO_COLOR` is set, `TERM=dumb`, or stdout is not a TTY.

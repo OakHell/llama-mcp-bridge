@@ -85,24 +85,33 @@ def test_wf_chat_cli_and_interactive_tui(tmp_path: Path, monkeypatch: pytest.Mon
                 "/preset coder",
                 "/inspect on",
                 "/inspect off",
+                "/ls",
+                "/find sample",
+                "/file",
+                "/file missing_sam",
+                f"/file {tmp_path / 'sample.py'}:1-2",
+                "/files clear",
+                f"/file {tmp_path / 'sample.py'}:1-2",
                 "/new tui-2",
                 "/switch ../bad",
-                f"/file {tmp_path / 'sample.py'}:1-2",
                 "Hello TUI",
                 "/history",
-                "/sessions",
+                "/list",
                 "1",
+                f"/workspace {tmp_path}",
                 "/reset",
                 "/delete tui-2",
                 "/quit",
             ]
         )
         monkeypatch.setattr("builtins.input", lambda _prompt="": next(inputs))
-        assert chat_main(["--workspace", str(tmp_path), "--session", "cli-1"]) == 0
+        assert chat_main(["--session", "cli-1"]) == 0
         tui_out = capsys.readouterr().out
         assert "CLI/TUI reply" in tui_out
         assert "Switched to session 'tui-2'" in tui_out
         assert "Invalid session_id" in tui_out
+        assert "sample.py" in tui_out
+        assert "Cleared queued file attachments" in tui_out
 
     # CLI --list, --reset, --delete
     assert chat_main(["--workspace", str(tmp_path), "--list", "--json"]) == 0

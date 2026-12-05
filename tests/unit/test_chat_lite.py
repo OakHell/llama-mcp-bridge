@@ -118,3 +118,28 @@ def test_chat_session_send_lifecycle_and_errors(tmp_path: Path) -> None:
     # Transport error
     with patch("requests.post", side_effect=requests.RequestException("down")):
         assert "Error:" in sess.send("Hi4", server_url="http://127.0.0.1:8080")
+
+
+def test_preset_resolution_empty_models_ini_and_ansi_no_color(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys) -> None:
+    """Verify empty models.ini exits non-zero with guidance and NO_COLOR disables ANSI."""
+    from llama_mcp_bridge.chat_lite import _ansi_enabled, _style_banner, list_runnable_presets
+    from llama_mcp_bridge.chat_lite import main as chat_main
+
+    empty_ini = tmp_path / "models.ini"
+    empty_ini.write_text("[*]\n\n[embed]\nmodalities_out = embedding\n", encoding="utf-8")
+    (tmp_path / "bridge.ini").write_text(f"[bridge]\nworkspace = {tmp_path}\n", encoding="utf-8")
+    monkeypatch.setenv("LLAMA_MCP_HOME", str(tmp_path))
+
+    assert list_runnable_presets(empty_ini) == []
+    assert chat_main(["--workspace", str(tmp_path), "Hello"]) == 1
+    assert "No runnable presets found in models.ini" in capsys.readouterr().out
+
+    monkeypatch.setattr("sys.stdout.isatty", lambda: True)
+    monkeypatch.delenv("NO_COLOR", raising=False)
+    monkeypatch.setenv("TERM", "xterm-256color")
+    assert _ansi_enabled() is True
+    assert "\033[" in _style_banner("hi")
+
+    monkeypatch.setenv("NO_COLOR", "1")
+    assert _ansi_enabled() is False
+    assert _style_banner("hi") == "hi"

@@ -53,7 +53,7 @@ Non-login shells often omit `~/.local/bin` (POSIX) or `%USERPROFILE%\.local\bin`
    llama-mcp-install --configure-client <claude-code|cursor|cline|windsurf|zed|antigravity|other>
    ```
    Only pass `--apply` if the user explicitly authorises modifying their harness config (`~/.gemini/config/mcp_config.json`, `~/.claude.json`, `~/.cursor/mcp.json`, etc.).
-3. The bridge exposes **5 static MCP tools** (`get_bridge_status`, `ask_preset`, `search_files`, `warmup_model`, `unload_model`). Newly added `[preset]` sections in `models.ini` are callable immediately via `ask_preset(preset="<name>", ...)` without restarting the MCP client. For interactive local terminal sessions, users can also run `llama-mcp-chat` (session-switching TUI with `/sessions`, `/switch`, `/preset`, `/inspect`, `/file`).
+3. The bridge exposes **5 static MCP tools** (`get_bridge_status`, `ask_preset`, `search_files`, `warmup_model`, `unload_model`). Newly added `[preset]` sections in `models.ini` are callable immediately via `ask_preset(preset="<name>", ...)` without restarting the MCP client. For interactive local terminal sessions, users can also run `llama-mcp-chat` (session-switching TUI with `/sessions`, `/list`, `/switch`, `/preset`, `/workspace`, `/inspect`, `/ls`, `/find`, `/file`, and `NO_COLOR` support).
 
 ## 4. Model Management, Transparency & Black-Box Troubleshooting
 

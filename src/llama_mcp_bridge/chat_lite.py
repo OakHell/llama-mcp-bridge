@@ -3,8 +3,11 @@
 from __future__ import annotations
 
 import json
+import os
 import re
+import sys
 from dataclasses import asdict, dataclass, field
+from datetime import datetime
 from pathlib import Path
 from typing import Any
 
@@ -374,16 +377,102 @@ def delete_session(workspace: Path, session_id: str) -> bool:
     return True
 
 
+def _ansi_enabled() -> bool:
+    """Return True when ANSI colour output is appropriate (TTY, not NO_COLOR, not TERM=dumb)."""
+    return not os.environ.get("NO_COLOR") and os.environ.get("TERM") != "dumb" and sys.stdout.isatty()
+
+
+def _style(text: str, code: str) -> str:
+    return f"\033[{code}m{text}\033[0m" if _ansi_enabled() else text
+
+
+def _style_banner(text: str) -> str:
+    return _style(text, "1;36")
+
+
+def _style_prompt(text: str) -> str:
+    return _style(text, "1;34")
+
+
+def _style_pill(text: str) -> str:
+    return _style(text, "35")
+
+
+def _style_warn(text: str) -> str:
+    return _style(text, "33")
+
+
+def _style_error(text: str) -> str:
+    return _style(text, "1;31")
+
+
+def list_runnable_presets(models_ini: Path) -> list[str]:
+    """Return non-embedding preset names configured in models.ini."""
+    if not models_ini.is_file():
+        return []
+    from llama_mcp_bridge.config import get_models_ini_snapshot
+
+    snapshot = get_models_ini_snapshot(models_ini)
+    return [name for name, spec in snapshot.presets.items() if not spec.is_embedding_only]
+
+
+def resolve_active_preset(
+    cfg: Any,
+    *,
+    explicit_preset: str | None,
+    session_preset: str | None,
+    models_ini: Path,
+) -> tuple[str | None, list[str]]:
+    """Resolve active preset from explicit flag, saved session, cfg.default_preset, or first runnable."""
+    runnable = list_runnable_presets(models_ini)
+    if not runnable:
+        return None, []
+    if explicit_preset:
+        return explicit_preset, runnable
+    if session_preset and session_preset in runnable:
+        return session_preset, runnable
+    default_preset = getattr(cfg, "default_preset", "") or ""
+    if default_preset and default_preset in runnable:
+        return default_preset, runnable
+    return runnable[0], runnable
+
+
+def _list_workspace_files(sandbox_root: Path, subpath: str = "") -> list[str]:
+    """List workspace files under sandbox_root (respecting .gitignore and DEFAULT_IGNORES)."""
+    from llama_mcp_bridge.discovery import DEFAULT_IGNORES, _walk_dir_pruned
+
+    base = sandbox_root.resolve()
+    target = (base / subpath).resolve() if subpath else base
+    if target != base and base not in target.parents:
+        raise ValueError(f"Path '{subpath}' escapes sandbox_root.")
+    if not target.exists():
+        return []
+    candidates: list[tuple[Path, str, bool]] = []
+    _walk_dir_pruned(target, set(DEFAULT_IGNORES), set(), True, [], set(), candidates)
+    rels: list[str] = []
+    for fpath, _rel, _is_bin in candidates:
+        try:
+            rels.append(str(fpath.resolve().relative_to(base)))
+        except ValueError:
+            continue
+    return sorted(rels)
+
+
 def list_session_summaries(workspace: Path) -> list[dict[str, Any]]:
-    """Return metadata summaries (id, preset, message_count) for saved sessions."""
+    """Return metadata summaries (id, preset, message_count, updated_at) for saved sessions."""
     summaries: list[dict[str, Any]] = []
     for sid in list_sessions(workspace):
         sess = ChatSession.load(workspace, sid)
+        path = resolve_session_path(workspace, sid)
+        updated_at = ""
+        if path.is_file():
+            updated_at = datetime.fromtimestamp(path.stat().st_mtime).strftime("%Y-%m-%d %H:%M")
         summaries.append(
             {
                 "session_id": sess.session_id,
                 "preset": sess.preset,
                 "message_count": len(sess.messages),
+                "updated_at": updated_at,
             }
         )
     return summaries
@@ -403,12 +492,16 @@ def _format_file_attachment(spec: str) -> str:
 def _print_tui_help() -> None:
     print(
         "Commands:\n"
-        "  /sessions              List saved sessions (and optionally select one)\n"
+        "  /sessions, /list [id]  List saved sessions (or select by number/ID)\n"
         "  /switch <session_id>   Switch to an existing or new session\n"
         "  /new <session_id>      Create/switch to a new session\n"
-        "  /preset [name]         Show or switch active preset\n"
+        "  /preset [name]         Show/select or switch active preset\n"
+        "  /workspace <path>      Switch session storage workspace directory\n"
         "  /inspect [on|off]      Toggle bounded read-only workspace inspection\n"
-        "  /file <path[:s-e]>     Attach a file slice to your next message\n"
+        "  /ls [subpath]          List workspace files under sandbox_root\n"
+        "  /find <query>          Search workspace file paths\n"
+        "  /file <path[:s-e]>     Attach a file slice (suggests matches if omitted/missing)\n"
+        "  /files clear           Clear queued file attachments\n"
         "  /history               Show current session messages\n"
         "  /reset                 Clear messages in current session\n"
         "  /delete <session_id>   Delete a saved session\n"
@@ -423,16 +516,31 @@ def run_interactive_tui(
     inspect_mode: bool = False,
     sandbox_root: Path | None = None,
     max_inspect_steps: int = 4,
+    available_presets: list[str] | None = None,
+    workspace_nudge: str = "",
+    show_presets_on_start: bool = False,
 ) -> int:
     """Run an interactive REPL/TUI loop for llama-mcp-chat."""
     active_inspect = inspect_mode
     active_sandbox = sandbox_root if sandbox_root is not None else Path.cwd()
     pending_attachments: list[str] = []
+    presets_list = available_presets or []
 
-    print(f"llama-mcp-chat TUI (session={session.session_id}, preset={session.preset}, inspect={active_inspect}). Type /help for commands.")
+    print(_style_banner(f"llama-mcp-chat TUI | session={session.session_id} | preset={session.preset} | inspect={'on' if active_inspect else 'off'}"))
+    print(_style_banner(f"workspace={session.workspace} | sandbox_root={active_sandbox}"))
+    if workspace_nudge:
+        print(_style_warn(workspace_nudge))
+    if show_presets_on_start and len(presets_list) > 1:
+        formatted = ", ".join(f"*{p}" if p == session.preset else p for p in presets_list)
+        print(f"Available presets: {formatted}")
+    print("Type /help for commands.")
+
     while True:
+        inspect_tag = "inspect:on" if active_inspect else "inspect:off"
+        pill = f" {_style_pill(f'[+{len(pending_attachments)} file(s)]')}" if pending_attachments else ""
+        prompt_str = _style_prompt(f"[{session.session_id} | {session.preset} | {inspect_tag}]") + pill + "> "
         try:
-            line = input(f"[{session.session_id}:{session.preset}]> ").strip()
+            line = input(prompt_str).strip()
         except (EOFError, KeyboardInterrupt):
             print()
             return 0
@@ -449,26 +557,30 @@ def run_interactive_tui(
                 return 0
             if cmd == "/help":
                 _print_tui_help()
-            elif cmd == "/sessions":
+            elif cmd in ("/sessions", "/list"):
                 summaries = list_session_summaries(session.workspace)
                 if not summaries:
                     print("No saved sessions.")
                     continue
-                for idx, item in enumerate(summaries, start=1):
-                    marker = "*" if item["session_id"] == session.session_id else " "
-                    print(f"  {marker} [{idx}] {item['session_id']} (preset={item['preset']}, messages={item['message_count']})")
-                try:
-                    choice = input("Select session number or ID (Enter to cancel): ").strip()
-                except (EOFError, KeyboardInterrupt):
-                    print()
-                    return 0
+                if arg:
+                    choice = arg
+                else:
+                    for idx, item in enumerate(summaries, start=1):
+                        marker = "*" if item["session_id"] == session.session_id else " "
+                        ts = f" ({item['updated_at']})" if item["updated_at"] else ""
+                        print(f"  {marker} [{idx}] {item['session_id']} | preset={item['preset']} | turns={item['message_count']}{ts}")
+                    try:
+                        choice = input("Select session number or ID (Enter to cancel): ").strip()
+                    except (EOFError, KeyboardInterrupt):
+                        print()
+                        return 0
                 if choice:
                     target_id = summaries[int(choice) - 1]["session_id"] if choice.isdigit() and 1 <= int(choice) <= len(summaries) else choice
                     try:
                         session = ChatSession.load(session.workspace, target_id, preset=session.preset)
                         print(f"Switched to session '{session.session_id}' (preset={session.preset}).")
                     except ValueError as exc:
-                        print(f"Error: {exc}")
+                        print(_style_error(f"Error: {exc}"))
             elif cmd in ("/switch", "/new"):
                 if not arg:
                     print(f"Usage: {cmd} <session_id>")
@@ -477,13 +589,33 @@ def run_interactive_tui(
                     session = ChatSession.load(session.workspace, arg, preset=session.preset)
                     print(f"Switched to session '{session.session_id}' (preset={session.preset}).")
                 except ValueError as exc:
-                    print(f"Error: {exc}")
+                    print(_style_error(f"Error: {exc}"))
             elif cmd == "/preset":
                 if not arg:
-                    print(f"Active preset: {session.preset}")
+                    if len(presets_list) > 1:
+                        for idx, p in enumerate(presets_list, start=1):
+                            marker = "*" if p == session.preset else " "
+                            print(f"  {marker} [{idx}] {p}")
+                        try:
+                            choice = input("Select preset number or name (Enter to keep current): ").strip()
+                        except (EOFError, KeyboardInterrupt):
+                            print()
+                            return 0
+                        if choice:
+                            session.preset = presets_list[int(choice) - 1] if choice.isdigit() and 1 <= int(choice) <= len(presets_list) else choice
+                            print(f"Switched preset to '{session.preset}'.")
+                    else:
+                        print(f"Active preset: {session.preset}")
                 else:
                     session.preset = arg
                     print(f"Switched preset to '{session.preset}'.")
+            elif cmd == "/workspace":
+                if not arg:
+                    print(f"Active workspace: {session.workspace}")
+                else:
+                    new_ws = Path(arg).expanduser()
+                    session = ChatSession.load(new_ws, session.session_id, preset=session.preset)
+                    print(f"Switched workspace to '{session.workspace}'.")
             elif cmd == "/inspect":
                 if not arg:
                     active_inspect = not active_inspect
@@ -495,15 +627,51 @@ def run_interactive_tui(
                     print("Usage: /inspect [on|off]")
                     continue
                 print(f"inspect_mode={'on' if active_inspect else 'off'} (sandbox_root={active_sandbox})")
+            elif cmd == "/ls":
+                try:
+                    files = _list_workspace_files(active_sandbox, arg)
+                    if not files:
+                        print("(no matching files)")
+                    else:
+                        for f in files[:50]:
+                            print(f"  {f}")
+                        if len(files) > 50:
+                            print(f"  ... ({len(files) - 50} more)")
+                except ValueError as exc:
+                    print(_style_error(f"Error: {exc}"))
+            elif cmd == "/find":
+                if not arg:
+                    print("Usage: /find <pattern_or_query>")
+                    continue
+                q = arg.lower()
+                matches = [f for f in _list_workspace_files(active_sandbox) if q in f.lower()]
+                if not matches:
+                    print(f"No workspace files matching '{arg}'.")
+                else:
+                    for f in matches[:25]:
+                        print(f"  {f}")
+            elif cmd == "/files":
+                if arg.lower() == "clear":
+                    pending_attachments.clear()
+                    print("Cleared queued file attachments.")
+                else:
+                    print(f"Queued attachments: {len(pending_attachments)}. Use '/files clear' to clear.")
             elif cmd == "/file":
                 if not arg:
+                    candidates = _list_workspace_files(active_sandbox)[:10]
                     print("Usage: /file <path[:start-end]>")
+                    if candidates:
+                        print("Workspace files:\n  " + "\n  ".join(candidates))
                     continue
                 try:
                     pending_attachments.append(_format_file_attachment(arg))
-                    print(f"Attached '{arg}' to next message.")
+                    print(_style_pill(f"Attached '{arg}' to next message."))
                 except ValueError as exc:
-                    print(f"Error: {exc}")
+                    print(_style_error(f"Error: {exc}"))
+                    q = Path(arg.split(":")[0]).name.lower()
+                    suggestions = [f for f in _list_workspace_files(active_sandbox) if q in f.lower()][:10]
+                    if suggestions:
+                        print("Did you mean:\n  " + "\n  ".join(suggestions))
             elif cmd == "/history":
                 if not session.messages:
                     print("(empty session)")
@@ -522,9 +690,9 @@ def run_interactive_tui(
                     ok = delete_session(session.workspace, arg)
                     print(f"Deleted '{arg}': {ok}")
                 except ValueError as exc:
-                    print(f"Error: {exc}")
+                    print(_style_error(f"Error: {exc}"))
             else:
-                print(f"Unknown command '{cmd}'. Type /help for commands.")
+                print(_style_warn(f"Unknown command '{cmd}'. Type /help for commands."))
             continue
 
         prompt_to_send = line
@@ -545,12 +713,11 @@ def run_interactive_tui(
 def main(argv: list[str] | None = None) -> int:
     """CLI entrypoint for llama-mcp-chat."""
     import argparse
-    import sys
 
     parser = argparse.ArgumentParser(prog="llama-mcp-chat", description="Stateful local chat-lite CLI & TUI.")
     parser.add_argument("prompt", nargs="?", default="", help="Prompt text (or read from stdin).")
     parser.add_argument("--session", default="default", help="Session ID (default: default).")
-    parser.add_argument("--preset", default="digest", help="Preset name from models.ini.")
+    parser.add_argument("--preset", default=None, help="Preset name from models.ini.")
     parser.add_argument("--workspace", default="", help="Workspace directory override.")
     parser.add_argument("--sandbox-root", default="", help="Sandbox root for --inspect.")
     parser.add_argument("--inspect", action="store_true", help="Enable bounded read-only workspace inspection.")
@@ -562,7 +729,8 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--json", action="store_true", help="Emit JSON output.")
     args = parser.parse_args(argv)
 
-    ws = Path(args.workspace).expanduser() if args.workspace else Path(load_config().workspace or ".")
+    cfg = load_config()
+    ws = Path(args.workspace).expanduser() if args.workspace else Path(cfg.workspace or ".")
     if args.list:
         sessions = list_sessions(ws)
         print(json.dumps({"sessions": sessions}) if args.json else "\n".join(sessions))
@@ -577,16 +745,40 @@ def main(argv: list[str] | None = None) -> int:
         return 0 if ok else 1
 
     prompt_text = args.prompt or (sys.stdin.read().strip() if not sys.stdin.isatty() else "")
-    sess = ChatSession.load(ws, args.session, preset=args.preset)
+    existing_path = resolve_session_path(ws, args.session)
+    existing_preset = None
+    if existing_path.is_file():
+        existing_preset = ChatSession.load(ws, args.session).preset
+
+    models_ini = Path(cfg.models_ini) if getattr(cfg, "models_ini", "") else Path(os.environ.get("LLAMA_MCP_HOME", ".")) / "models.ini"
+    active_preset, runnable_presets = resolve_active_preset(
+        cfg,
+        explicit_preset=args.preset,
+        session_preset=existing_preset,
+        models_ini=models_ini,
+    )
+    if active_preset is None:
+        print(_style_error("Error: No runnable presets found in models.ini — run llama-mcp-install or llama-mcp-models list"))
+        return 1
+
+    sess = ChatSession.load(ws, args.session, preset=active_preset)
+    if args.preset:
+        sess.preset = args.preset
 
     if not prompt_text:
         if sys.stdin.isatty():
             sandbox = Path(args.sandbox_root).expanduser() if args.sandbox_root else Path.cwd()
+            nudge = ""
+            if not args.workspace and Path.cwd().resolve() != ws.resolve():
+                nudge = f"Note: Sessions are stored in {ws / 'sessions'}. Use '--workspace .' or '/workspace .' to isolate this directory."
             return run_interactive_tui(
                 sess,
                 inspect_mode=args.inspect,
                 sandbox_root=sandbox,
                 max_inspect_steps=args.max_inspect_steps,
+                available_presets=runnable_presets,
+                workspace_nudge=nudge,
+                show_presets_on_start=args.preset is None,
             )
         parser.error("No prompt provided.")
 
@@ -596,13 +788,13 @@ def main(argv: list[str] | None = None) -> int:
 
     reply = sess.send(
         prompt_text,
-        preset=args.preset,
+        preset=sess.preset,
         inspect_mode=args.inspect,
         sandbox_root=args.sandbox_root or None,
         max_inspect_steps=args.max_inspect_steps,
     )
     if args.json:
-        print(json.dumps({"session": args.session, "preset": args.preset, "reply": reply}))
+        print(json.dumps({"session": args.session, "preset": sess.preset, "reply": reply}))
     else:
         print(reply)
     return 1 if reply.startswith("Error:") else 0
