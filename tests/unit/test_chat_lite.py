@@ -178,3 +178,22 @@ def test_chat_completer_autosuggest_and_folder_state(tmp_path: Path) -> None:
     from llama_mcp_bridge.chat_lite import _make_prompt_reader, list_runnable_presets
     assert callable(_make_prompt_reader(tmp_path, tmp_path))
     assert list_runnable_presets(tmp_path / "missing.ini") == []
+
+    import asyncio
+
+    from prompt_toolkit.auto_suggest import AutoSuggest
+    from prompt_toolkit.completion import Completer
+    from prompt_toolkit.document import Document
+
+    assert isinstance(completer, Completer)
+    assert isinstance(suggest, AutoSuggest)
+
+    async def _collect_async() -> tuple[list[str], str]:
+        doc = Document("/sw")
+        items = [c.text async for c in completer.get_completions_async(doc, None)]  # type: ignore[arg-type]
+        sugg = await suggest.get_suggestion_async(None, Document("/switch"))  # type: ignore[arg-type]
+        return items, (sugg.text if sugg else "")
+
+    async_items, async_hint = asyncio.run(_collect_async())
+    assert "/switch" in async_items
+    assert "<session_id>" in async_hint

@@ -451,7 +451,15 @@ def save_tui_folder_state(
     atomic_write_text(state_path, json.dumps(data, indent=2, ensure_ascii=False))
 
 
-class ChatCompleter:
+try:
+    from prompt_toolkit.auto_suggest import AutoSuggest as _PTAutoSuggest
+    from prompt_toolkit.completion import Completer as _PTCompleter
+except ImportError:  # pragma: no cover
+    _PTAutoSuggest = object  # type: ignore[assignment,misc]
+    _PTCompleter = object  # type: ignore[assignment,misc]
+
+
+class ChatCompleter(_PTCompleter):
     """Live /command and @path /file completer (works standalone or via prompt_toolkit)."""
 
     def __init__(self, sandbox_root: Path) -> None:
@@ -494,7 +502,7 @@ class ChatCompleter:
             yield Completion(text, start_position=start_pos, display_meta=meta)
 
 
-class ChatAutoSuggest:
+class ChatAutoSuggest(_PTAutoSuggest):
     """Dim ghost-text argument hints for /commands (Right Arrow to accept)."""
 
     def get_hint(self, text: str) -> str:
