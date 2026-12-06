@@ -179,6 +179,23 @@ def test_chat_completer_autosuggest_and_folder_state(tmp_path: Path) -> None:
     assert callable(_make_prompt_reader(tmp_path, tmp_path))
     assert list_runnable_presets(tmp_path / "missing.ini") == []
 
+    # Hierarchical /ls (dirs only), single-level /file, and fuzzy @query completions
+    sub = tmp_path / "src" / "pkg"
+    sub.mkdir(parents=True)
+    (sub / "mod.py").write_text("y = 2\n", encoding="utf-8")
+    ls_root_cands = [c[0] for c in completer.get_completion_candidates("/ls ")]
+    assert "src/" in ls_root_cands and "alpha.py" not in ls_root_cands
+    ls_cands = [c[0] for c in completer.get_completion_candidates("/ls src/")]
+    assert ls_cands == ["src/pkg/"]
+    assert all(c.endswith("/") for c in ls_root_cands + ls_cands)
+    file_root_cands = [c[0] for c in completer.get_completion_candidates("/file ")]
+    assert "src/" in file_root_cands and "alpha.py" in file_root_cands
+    assert "src/pkg/mod.py" not in file_root_cands
+    at_sub_cands = [c[0] for c in completer.get_completion_candidates("@src/pkg/")]
+    assert "@src/pkg/mod.py" in at_sub_cands
+
+    pytest.importorskip("prompt_toolkit")
+
     import asyncio
 
     from prompt_toolkit.auto_suggest import AutoSuggest
@@ -197,18 +214,6 @@ def test_chat_completer_autosuggest_and_folder_state(tmp_path: Path) -> None:
     async_items, async_hint = asyncio.run(_collect_async())
     assert "/switch" in async_items
     assert "<session_id>" in async_hint
-
-    # Hierarchical /ls, single-level /file, and fuzzy @query completions
-    sub = tmp_path / "src" / "pkg"
-    sub.mkdir(parents=True)
-    (sub / "mod.py").write_text("y = 2\n", encoding="utf-8")
-    ls_cands = [c[0] for c in completer.get_completion_candidates("/ls src/")]
-    assert "src/pkg/" in ls_cands
-    file_root_cands = [c[0] for c in completer.get_completion_candidates("/file ")]
-    assert "src/" in file_root_cands and "alpha.py" in file_root_cands
-    assert "src/pkg/mod.py" not in file_root_cands
-    at_sub_cands = [c[0] for c in completer.get_completion_candidates("@src/pkg/")]
-    assert "@src/pkg/mod.py" in at_sub_cands
 
     # Enter completion acceptance keybinding
     from types import SimpleNamespace

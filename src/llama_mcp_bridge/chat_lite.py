@@ -467,7 +467,13 @@ class ChatCompleter(_PTCompleter):
     def __init__(self, sandbox_root: Path) -> None:
         self.sandbox_root = sandbox_root
 
-    def _single_level_completions(self, prefix: str, *, at_prefix: bool = False) -> list[tuple[str, str, int]]:
+    def _single_level_completions(
+        self,
+        prefix: str,
+        *,
+        at_prefix: bool = False,
+        dirs_only: bool = False,
+    ) -> list[tuple[str, str, int]]:
         if "/" in prefix:
             parent_dir, name_prefix = prefix.rsplit("/", 1)
             rel_base = f"{parent_dir}/"
@@ -485,9 +491,10 @@ class ChatCompleter(_PTCompleter):
         for d in dirs:
             if d.lower().startswith(np_low):
                 out.append((f"{lead}{rel_base}{d}/", "dir", start_pos))
-        for f in files:
-            if f.lower().startswith(np_low):
-                out.append((f"{lead}{rel_base}{f}", "file", start_pos))
+        if not dirs_only:
+            for f in files:
+                if f.lower().startswith(np_low):
+                    out.append((f"{lead}{rel_base}{f}", "file", start_pos))
         return out[:15]
 
     def get_completion_candidates(self, text: str) -> list[tuple[str, str, int]]:
@@ -495,7 +502,7 @@ class ChatCompleter(_PTCompleter):
         # Check /ls <subpath>
         ls_match = re.search(r"(?:^|\s)/ls\s+([^\s]*)$", text)
         if ls_match:
-            return self._single_level_completions(ls_match.group(1), at_prefix=False)
+            return self._single_level_completions(ls_match.group(1), at_prefix=False, dirs_only=True)
 
         # Check @path anywhere
         at_match = re.search(r"(?:^|\s)@([^\s]*)$", text)
