@@ -236,3 +236,44 @@ def test_chat_completer_autosuggest_and_folder_state(tmp_path: Path) -> None:
     buf_done.complete_state.current_completion = None
     handler(SimpleNamespace(current_buffer=buf_done))
     buf_done.validate_and_handle.assert_called_once()
+
+
+def test_chat_lite_turn_rollback_pinning_sandbox_and_ctx_sync(tmp_path: Path) -> None:
+    """Verify failed-turn rollback, first-user pinning with system prompt, @path sandbox, and ctx_size sync."""
+    from unittest.mock import MagicMock, patch
+
+    from llama_mcp_bridge.chat_lite import (
+        ChatSession,
+        _expand_inline_at_refs,
+        _resolve_preset_ctx_size,
+    )
+
+    # 1. System-prompt-first user pinning + failed-turn rollback
+    sess = ChatSession.load(tmp_path, "rollback", system_prompt="You are concise.")
+    with patch("llama_mcp_bridge.chat_lite.post_json_with_error_classification", return_value=(None, ("timeout", "timed out"))):
+        err = sess.send("First goal", server_url="http://127.0.0.1:8080")
+    assert err.startswith("Error:")
+    assert [m.role for m in sess.messages] == ["system"]
+
+    # Successful retry pins the first user turn even when system prompt exists
+    ok_resp = MagicMock(status_code=200)
+    ok_resp.json.return_value = {"choices": [{"message": {"content": "Ok"}}]}
+    with patch(
+        "llama_mcp_bridge.chat_lite.post_json_with_error_classification",
+        return_value=(ok_resp, None),
+    ):
+        reply = sess.send("First goal", server_url="http://127.0.0.1:8080")
+    assert reply == "Ok"
+    assert sess.messages[1].role == "user" and sess.messages[1].pinned is True
+
+    # 2. @path traversal outside sandbox_root is rejected
+    outside = tmp_path.parent / "secret_outside.txt"
+    outside.write_text("SECRET\n", encoding="utf-8")
+    expanded = _expand_inline_at_refs(f"read @{outside}", tmp_path)
+    assert "SECRET" not in expanded
+
+    # 3. Dynamic ctx_size sync from models.ini
+    models_ini = tmp_path / "models.ini"
+    models_ini.write_text("[*]\n\n[coder]\nmodel = /tmp/m.gguf\nctx-size = 16384\n", encoding="utf-8")
+    assert _resolve_preset_ctx_size(models_ini, "coder") == 16384
+    assert _resolve_preset_ctx_size(models_ini, "missing", fallback=4096) == 4096

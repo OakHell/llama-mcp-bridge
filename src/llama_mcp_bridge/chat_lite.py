@@ -296,7 +296,8 @@ class ChatSession:
     ) -> str:
         """Append user turn, shrink context to budget, optionally run bounded inspection, query llama-server, and persist."""
         active_preset = preset or self.preset
-        if not self.messages and user_prompt:
+        turn_start_idx = len(self.messages)
+        if not any(m.role == "user" for m in self.messages) and user_prompt:
             self.messages.append(ChatMessage(role="user", content=user_prompt, pinned=True))
         else:
             self.messages.append(ChatMessage(role="user", content=user_prompt))
@@ -308,51 +309,57 @@ class ChatSession:
             cfg = load_config()
             sup = LlamaSupervisor(cfg)
             if not sup.ensure_running():
+                del self.messages[turn_start_idx:]
                 return "Error: llama-server failed to start."
             server_url = f"http://{cfg.host}:{cfg.port}"
             api_key = api_key or cfg.api_key
 
-        if inspect_mode:
-            from llama_mcp_bridge.inspector import run_bounded_inspection
+        try:
+            if inspect_mode:
+                from llama_mcp_bridge.inspector import run_bounded_inspection
 
-            sb = Path(sandbox_root).expanduser().resolve() if sandbox_root else self.workspace.resolve()
+                sb = Path(sandbox_root).expanduser().resolve() if sandbox_root else self.workspace.resolve()
 
-            def _step_query(step_prompt: str) -> str:
-                step_msgs = self.messages[:-1] + [ChatMessage(role="user", content=step_prompt)]
-                return self._complete(
-                    step_msgs,
-                    active_preset=active_preset,
+                def _step_query(step_prompt: str) -> str:
+                    step_msgs = self.messages[:-1] + [ChatMessage(role="user", content=step_prompt)]
+                    return self._complete(
+                        step_msgs,
+                        active_preset=active_preset,
+                        server_url=server_url or "",
+                        api_key=api_key,
+                        timeout_s=timeout_s,
+                    )
+
+                dirs, files = _list_single_level(sb)
+                root_hint = "Root directory entries: " + ", ".join([*(f"{d}/" for d in dirs[:20]), *files[:30]])
+                inspect_prompt = f"{root_hint}\n\n{user_prompt}" if (dirs or files) else user_prompt
+
+                clean_reply = run_bounded_inspection(
+                    inspect_prompt,
+                    query_fn=_step_query,
+                    final_query_fn=_step_query,
+                    sandbox_root=sb,
+                    models_ini=models_ini,
                     server_url=server_url or "",
+                    api_key=api_key,
+                    max_steps=max_inspect_steps,
+                    use_embeddings=use_embeddings,
+                )
+                self.messages.append(ChatMessage(role="tool", content=f"[inspect_mode] {clean_reply[:240]}"))
+            else:
+                clean_reply = self._complete(
+                    self.messages,
+                    active_preset=active_preset,
+                    server_url=server_url,
                     api_key=api_key,
                     timeout_s=timeout_s,
                 )
-
-            dirs, files = _list_single_level(sb)
-            root_hint = "Root directory entries: " + ", ".join([*(f"{d}/" for d in dirs[:20]), *files[:30]])
-            inspect_prompt = f"{root_hint}\n\n{user_prompt}" if (dirs or files) else user_prompt
-
-            clean_reply = run_bounded_inspection(
-                inspect_prompt,
-                query_fn=_step_query,
-                final_query_fn=_step_query,
-                sandbox_root=sb,
-                models_ini=models_ini,
-                server_url=server_url or "",
-                api_key=api_key,
-                max_steps=max_inspect_steps,
-                use_embeddings=use_embeddings,
-            )
-            self.messages.append(ChatMessage(role="tool", content=f"[inspect_mode] {clean_reply[:240]}"))
-        else:
-            clean_reply = self._complete(
-                self.messages,
-                active_preset=active_preset,
-                server_url=server_url,
-                api_key=api_key,
-                timeout_s=timeout_s,
-            )
+        except Exception:
+            del self.messages[turn_start_idx:]
+            raise
 
         if clean_reply.startswith("Error:"):
+            del self.messages[turn_start_idx:]
             return clean_reply
 
         self.messages.append(ChatMessage(role="assistant", content=clean_reply))
@@ -621,6 +628,18 @@ def _get_console() -> Any:
     return Console()
 
 
+def _resolve_preset_ctx_size(models_ini: Path | None, preset_name: str, fallback: int = 8192) -> int:
+    """Return configured ctx_size for preset_name from models.ini, or fallback."""
+    if not models_ini or not models_ini.is_file():
+        return fallback
+    from llama_mcp_bridge.config import get_models_ini_snapshot
+
+    spec = get_models_ini_snapshot(models_ini).presets.get(preset_name)
+    if spec and getattr(spec, "ctx_size", 0) > 0:
+        return int(spec.ctx_size)
+    return fallback
+
+
 def list_runnable_presets(models_ini: Path) -> list[str]:
     """Return text-chat preset names configured in models.ini (excluding embed/tts/missing)."""
     if not models_ini.is_file():
@@ -685,11 +704,14 @@ def _list_single_level(sandbox_root: Path, subpath: str = "") -> tuple[list[str]
 def _expand_inline_at_refs(text: str, sandbox_root: Path) -> str:
     """Expand inline @path[:start-end] tokens into <file_slice> blocks for this turn only."""
     pattern = re.compile(r"(?<!\S)@([A-Za-z0-9_./\\-]+(?::\d+(?:-\d+)?)?)")
+    base = sandbox_root.resolve()
     attachments: list[str] = []
     for match in pattern.finditer(text):
         spec = match.group(1)
         raw_path = spec.split(":", 1)[0]
-        candidate = (sandbox_root / raw_path) if not Path(raw_path).is_absolute() else Path(raw_path)
+        candidate = (base / raw_path).resolve() if not Path(raw_path).is_absolute() else Path(raw_path).resolve()
+        if candidate != base and base not in candidate.parents:
+            continue
         if candidate.is_file():
             norm_spec = f"{candidate}:{spec.split(':', 1)[1]}" if ":" in spec else str(candidate)
             try:
@@ -941,6 +963,7 @@ def run_interactive_tui(
                         break
                     try:
                         session = ChatSession.load(session.workspace, arg, preset=session.preset)
+                        save_tui_folder_state(state_ws, workspace=session.workspace, session_id=session.session_id, preset=session.preset)
                         console.print(f"[green]Switched to session '{session.session_id}' (preset={session.preset}).[/green]")
                     except ValueError as exc:
                         console.print(f"[red]Error: {exc}[/red]")
@@ -962,11 +985,15 @@ def run_interactive_tui(
                                 return 0
                             if choice:
                                 session.preset = presets_list[int(choice) - 1] if choice.isdigit() and 1 <= int(choice) <= len(presets_list) else choice
+                                session.ctx_size = _resolve_preset_ctx_size(models_ini, session.preset, fallback=session.ctx_size)
+                                save_tui_folder_state(state_ws, workspace=session.workspace, session_id=session.session_id, preset=session.preset)
                                 console.print(f"[green]Switched preset to '{session.preset}'.[/green]")
                         else:
                             console.print(f"Active preset: [bold]{session.preset}[/bold]")
                     else:
                         session.preset = arg
+                        session.ctx_size = _resolve_preset_ctx_size(models_ini, session.preset, fallback=session.ctx_size)
+                        save_tui_folder_state(state_ws, workspace=session.workspace, session_id=session.session_id, preset=session.preset)
                         console.print(f"[green]Switched preset to '{session.preset}'.[/green]")
                 elif cmd == "/workspace":
                     if not arg:
@@ -974,6 +1001,7 @@ def run_interactive_tui(
                     else:
                         new_ws = Path(arg).expanduser()
                         session = ChatSession.load(new_ws, session.session_id, preset=session.preset)
+                        save_tui_folder_state(state_ws, workspace=session.workspace, session_id=session.session_id, preset=session.preset)
                         console.print(f"[green]Switched workspace to '{session.workspace}'.[/green]")
                 elif cmd == "/inspect":
                     if not arg:
@@ -1116,7 +1144,7 @@ def run_interactive_tui(
                         console.print(tbl)
                 elif cmd == "/reset":
                     reset_session(session.workspace, session.session_id)
-                    session.messages = []
+                    session.messages = [m for m in session.messages if m.pinned and m.role == "system"]
                     console.print(f"[green]Reset session '{session.session_id}'.[/green]")
                 elif cmd == "/delete":
                     if not arg:
@@ -1139,15 +1167,27 @@ def run_interactive_tui(
             pending_inline_refs.clear()
         prompt_to_send = _expand_inline_at_refs(prompt_to_send, active_sandbox)
 
-        reply = session.send(
-            prompt_to_send,
-            preset=session.preset,
-            inspect_mode=active_inspect,
-            sandbox_root=active_sandbox if active_inspect else None,
-            max_inspect_steps=max_inspect_steps,
-            use_embeddings=active_embeddings,
-            models_ini=models_ini,
-        )
+        if sys.stdout.isatty():
+            with console.status(f"Thinking ({session.preset})..."):
+                reply = session.send(
+                    prompt_to_send,
+                    preset=session.preset,
+                    inspect_mode=active_inspect,
+                    sandbox_root=active_sandbox if active_inspect else None,
+                    max_inspect_steps=max_inspect_steps,
+                    use_embeddings=active_embeddings,
+                    models_ini=models_ini,
+                )
+        else:
+            reply = session.send(
+                prompt_to_send,
+                preset=session.preset,
+                inspect_mode=active_inspect,
+                sandbox_root=active_sandbox if active_inspect else None,
+                max_inspect_steps=max_inspect_steps,
+                use_embeddings=active_embeddings,
+                models_ini=models_ini,
+            )
         console.print(Markdown(reply))
 
 
@@ -1205,7 +1245,12 @@ def main(argv: list[str] | None = None) -> int:
         _get_console().print("[red]Error: No runnable presets found in models.ini — run llama-mcp-install or llama-mcp-models list[/red]")
         return 1
 
-    sess = ChatSession.load(ws, target_session, preset=active_preset)
+    sess = ChatSession.load(
+        ws,
+        target_session,
+        preset=active_preset,
+        ctx_size=_resolve_preset_ctx_size(models_ini, active_preset),
+    )
     if args.preset:
         sess.preset = args.preset
 
