@@ -162,6 +162,8 @@ def import_ollama_models(
 
         rec = recommend_gguf_tuning(meta, profile, tune_mode=tune_mode)
         preset_name = re.sub(r"[^a-zA-Z0-9_.-]", "_", label)
+        canon_dir = models_dir / "canonical" / preset_name
+        canon_model = canon_dir / f"{label}.gguf"
         preset_dir = models_dir / preset_name
         symlink_path = preset_dir / f"{label}.gguf"
 
@@ -171,12 +173,14 @@ def import_ollama_models(
             if isinstance(layer, dict) and layer.get("mediaType") == _PROJECTOR_MEDIA_TYPE
         ]
         mmproj_blob: Path | None = None
+        mmproj_canon: Path | None = None
         mmproj_symlink: Path | None = None
         if proj_layers:
             cand_proj = _digest_to_blob_path(root, str(proj_layers[0].get("digest", "")))
             if cand_proj is not None and cand_proj.is_file():
                 mmproj_blob = cand_proj
-                mmproj_symlink = preset_dir / f"{label}-mmproj.gguf"
+                mmproj_canon = canon_dir / f"mmproj-{label}.gguf"
+                mmproj_symlink = preset_dir / f"mmproj-{label}.gguf"
             else:
                 report.warnings.append(f"Skipped missing projector blob for {label}.")
 
@@ -214,10 +218,13 @@ def import_ollama_models(
         mod_out_list = ["audio"] if meta.is_tts else ["text"]
 
         if not dry_run:
+            canon_dir.mkdir(parents=True, exist_ok=True)
             preset_dir.mkdir(parents=True, exist_ok=True)
-            _create_symlink(blob_path, symlink_path)
-            if mmproj_blob is not None and mmproj_symlink is not None:
-                _create_symlink(mmproj_blob, mmproj_symlink)
+            _create_symlink(blob_path, canon_model)
+            _create_symlink(canon_model, symlink_path)
+            if mmproj_blob is not None and mmproj_canon is not None and mmproj_symlink is not None:
+                _create_symlink(mmproj_blob, mmproj_canon)
+                _create_symlink(mmproj_canon, mmproj_symlink)
             merge_custom_preset_ini(
                 existing_path=models_ini,
                 profile=profile,

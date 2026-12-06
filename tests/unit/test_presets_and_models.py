@@ -1242,3 +1242,31 @@ def test_regenerate_models_ini_with_valid_gguf_and_dry_run(tmp_path: Path) -> No
     changed_real, msg_real = regenerate_models_ini(ini_path, dry_run=False)
     assert isinstance(changed_real, bool)
     assert isinstance(msg_real, str)
+
+
+def test_prune_dangling_model_links_and_canonical_shards(tmp_path: Path) -> None:
+    """Verify dangling symlinks are pruned safely while valid symlinks and multi-shard canonical links remain."""
+    from llama_mcp_bridge.paths import prune_dangling_model_links
+
+    models_dir = tmp_path / "models"
+    canon_ok = models_dir / "canonical" / "ok-model"
+    canon_dead = models_dir / "canonical" / "dead-model"
+    preset_dir = models_dir / "coder"
+    canon_ok.mkdir(parents=True)
+    canon_dead.mkdir(parents=True)
+    preset_dir.mkdir(parents=True)
+
+    real_file = tmp_path / "real-00001-of-00002.gguf"
+    real_file.write_bytes(b"GGUF")
+    (canon_ok / real_file.name).symlink_to(real_file)
+    (preset_dir / real_file.name).symlink_to(canon_ok / real_file.name)
+
+    missing_target = tmp_path / "deleted.gguf"
+    (canon_dead / "deleted.gguf").symlink_to(missing_target)
+    (preset_dir / "deleted.gguf").symlink_to(canon_dead / "deleted.gguf")
+
+    removed = prune_dangling_model_links(models_dir)
+    assert len(removed) == 2
+    assert not canon_dead.exists()
+    assert (canon_ok / real_file.name).is_symlink()
+    assert (preset_dir / real_file.name).is_symlink()

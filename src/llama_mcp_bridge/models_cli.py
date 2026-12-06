@@ -465,6 +465,7 @@ def main() -> None:
     )
     parser.add_argument("--name", type=str, metavar="SLUG", help="Canonical directory slug for import.")
     parser.add_argument("--canonical", type=str, metavar="SLUG", help="Link an existing canonical model slug into a preset.")
+    parser.add_argument("--prune-links", action="store_true", help="Remove broken/dangling symlinks in models_dir.")
     parser.add_argument(
         "--tune-mode",
         choices=["conservative", "approximate"],
@@ -490,6 +491,14 @@ def main() -> None:
     profile = detect_hardware()
     models_ini = Path(cfg.models_ini)
     models_dir = Path(cfg.models_dir)
+
+    if args.prune_links:
+        from llama_mcp_bridge.paths import prune_dangling_model_links
+
+        pruned = prune_dangling_model_links(models_dir)
+        print(f"Pruned {len(pruned)} dangling model symlink(s).")
+        if args.action == "list" and not args.presets:
+            return
 
     add_targets = args.add_flag or (args.presets if args.action == "add" else None)
     remove_targets = args.remove_flag or (args.presets if args.action == "remove" else None)
@@ -550,8 +559,12 @@ def main() -> None:
         mm_ggufs = sorted(p for p in canon_dir.glob("*.gguf") if "mmproj" in p.name.lower())
         preset_name = args.presets[0]
         preset_dir = models_dir / preset_name
-        linked_m = link_canonical_to_preset(ggufs[0], preset_dir)
-        linked_mm = link_canonical_to_preset(mm_ggufs[0], preset_dir) if mm_ggufs else None
+        for shard in ggufs:
+            link_canonical_to_preset(shard, preset_dir)
+        linked_m = preset_dir / ggufs[0].name
+        for mm_shard in mm_ggufs:
+            link_canonical_to_preset(mm_shard, preset_dir)
+        linked_mm = (preset_dir / mm_ggufs[0].name) if mm_ggufs else None
         merge_custom_preset_ini(
             existing_path=models_ini,
             profile=profile,

@@ -237,3 +237,29 @@ def link_or_copy_file(
     except OSError:
         shutil.copy2(src, dst)
         return "copy"
+
+
+def prune_dangling_model_links(models_dir: Path) -> list[Path]:
+    """Remove broken symlinks in models_dir/canonical/* and models_dir/<preset>/*, plus empty canonical dirs."""
+    removed: list[Path] = []
+    if not models_dir.is_dir():
+        return removed
+    for sub in sorted(models_dir.iterdir()):
+        if not sub.is_dir():
+            continue
+        if sub.name == "canonical":
+            for slug_dir in sorted(sub.iterdir()):
+                if not slug_dir.is_dir():
+                    continue
+                for item in sorted(slug_dir.iterdir()):
+                    if item.is_symlink() and not item.exists():
+                        item.unlink()
+                        removed.append(item)
+                if not any(slug_dir.iterdir()):
+                    slug_dir.rmdir()
+        else:
+            for item in sorted(sub.iterdir()):
+                if item.is_symlink() and not item.exists():
+                    item.unlink()
+                    removed.append(item)
+    return removed
