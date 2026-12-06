@@ -7,7 +7,7 @@
 - [chat-tui.md](chat-tui.md) — Interactive session-switching Chat TUI (`llama-mcp-chat`) and slash commands.
 - [config.md](config.md) — `LLAMA_MCP_HOME`, `bridge.ini` (`schema_version = 1`), `models.ini`, and residency profiles.
 - [tools.md](tools.md) — Specialist (`ask_preset`), Search (`search_files`), Lifecycle (`warmup_model`, `unload_model`), and Diagnostics (`get_bridge_status`) tools.
-- [models.md](models.md) — Model management (`add`, `remove`, `--import-ollama`, `--prune`, `--verify-models`).
+- [models.md](models.md) — Model management (`add`, `remove`, `--import-ollama`, `--import-lmstudio`, `--prune-links`, `--prune`, `--verify-models`).
 - [advanced.md](advanced.md) — Bearer auth, named workspaces, `--warmup`, `--profile`, and signature verification.
 - [services.md](services.md) — OS-native autostart (`systemd`, `launchd`, Windows `schtasks`, `@reboot` `crontab`).
 - [enterprise.md](enterprise.md) — Opt-in `--enterprise` features (`E3` audit logs, `E7` probes, `E11` multi-tenant isolation).

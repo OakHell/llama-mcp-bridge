@@ -31,7 +31,7 @@ So I built `llama-mcp-bridge` to automate the tedious parts while keeping every 
 **For:**
 - Developers who want local specialist models (`digest`, `coder`, `vision`, `reasoner`) wired into Claude Code, Cursor, Cline, Windsurf, Zed, or Antigravity.
 - Workstation users on 6 GB–24 GB+ GPUs (or CPU-only fallback) who want deterministic, inspectable `models.ini` tuning.
-- Teams wanting zero-copy Ollama GGUF blob imports (`--import-ollama`) without re-downloading weights.
+- Teams wanting zero-copy Ollama & LM Studio GGUF imports (`--import-ollama`, `--import-lmstudio`) without re-downloading weights.
 
 **Not for:**
 - Multi-node distributed inference or high-throughput SaaS serving (use vLLM or TGI).
@@ -120,6 +120,7 @@ llama-mcp-models add my-model --hf owner/repo:Q4_K_M
 llama-mcp-models remove my-model
 llama-mcp-chat                              # Interactive session-switching TUI (see docs/chat-tui.md)
 llama-mcp-install --import-ollama   # --ollama-dir to override ~/.ollama/models
+llama-mcp-models --import-lmstudio  # --lmstudio-dir to override ~/.lmstudio/models
 llama-mcp-install --doctor
 llama-mcp-ps
 llama-mcp-install --check-update

@@ -16,6 +16,8 @@ All entrypoints support `--version`, `--log-level {DEBUG,INFO,WARNING,ERROR}`, a
 | `--profile` / `--selftest [--fix]` | Benchmark presets or run live text-output preset smoke test with pre-flight config validation, log path reporting, and `--fix` auto-repair (supports `--json`). |
 | `--configure-client [HARNESS]` | Print MCP client JSON (`--apply` merges into target harness config). |
 | `--import-ollama` | Symlink Ollama GGUF blobs into `models.ini` (`--ollama-dir` to override). |
+| `--import-lmstudio` | Co-locate LM Studio GGUFs (`--lmstudio-dir` to override) into `canonical/` and `models.ini`. |
+| `--prune-links` | Remove broken/dangling symlinks in `models/canonical/` and `models/<preset>/`. |
 | `--migrate-config` | Upgrade `bridge.ini` to `schema_version = 1` with `.ini.bak` backup. |
 | `--install-service` / `--uninstall` | Install OS autostart service or remove binaries/service while preserving models/INIs. |
 | `--install-skill [TARGET]` | Install `SKILL.md` (`--skill-link` to symlink). |

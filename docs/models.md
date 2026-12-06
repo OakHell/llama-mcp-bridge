@@ -24,6 +24,8 @@ Import already-downloaded Ollama GGUF blobs (including `projector` / `mmproj` an
 
 ```bash
 llama-mcp-install --import-ollama
+llama-mcp-models --import-lmstudio   # --lmstudio-dir to override ~/.lmstudio/models
+llama-mcp-models --prune-links list  # Remove broken/dangling symlinks in models/
 ```
 
 Pass `--ollama-dir /path/to/ollama/models` to override the default `~/.ollama/models`.
