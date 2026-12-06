@@ -1,5 +1,7 @@
 # Interactive Chat TUI (`llama-mcp-chat`)
 
+![Interactive Chat TUI Demo](https://github.com/OakHell/llama-mcp-bridge/releases/download/demo-assets/chat.gif)
+
 `llama-mcp-chat` provides a stateful, pure-Python local chat session engine (`chat_lite.py`) with atomic persistence under `<workspace>/sessions/<session_id>.json`, `session_id` path-traversal/symlink guards, `hygiene.py` secret/PII redaction, 4-stage context shrinking, and optional bounded read-only workspace inspection (`inspector.py`).
 
 ## Launching the TUI

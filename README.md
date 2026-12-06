@@ -11,6 +11,22 @@ Hardware-aware local LLM MCP bridge powered by `llama.cpp` router mode.
 
 **Requires Python >= 3.11.**
 
+![Interactive Chat TUI Demo](https://github.com/OakHell/llama-mcp-bridge/releases/download/demo-assets/chat.gif)
+
+<details>
+<summary>Demo: Install & Preset Inventory (llama-mcp-models)</summary>
+
+![Install & Preset Inventory Demo](https://github.com/OakHell/llama-mcp-bridge/releases/download/demo-assets/setup.gif)
+
+</details>
+
+<details>
+<summary>Demo: MCP Stdio Wire-Protocol Tool Inspection</summary>
+
+![MCP Stdio Wire-Protocol Demo](https://github.com/OakHell/llama-mcp-bridge/releases/download/demo-assets/mcp.gif)
+
+</details>
+
 ## What this is
 
 `llama-mcp-bridge` is a cross-platform (Linux, macOS, Windows, FreeBSD) Model Context Protocol (MCP) server that connects MCP clients to a single router-mode `llama-server` process. It is built for Ollama users who've outgrown Ollama's opinionated defaults without wanting to hand-edit `llama-server` flags.
