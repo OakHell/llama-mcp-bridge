@@ -14,24 +14,24 @@
 
 ### `v1.8.0` — Runtime Preset Profiling & Memory Spillover Watchdog
 - [ ] **F42 — Runtime offload/spillover & `timings` telemetry parser (`profiler.py`):** Parse `llama-server` GPU layer offload / `CPU_Mapped` host RAM spillover and `/v1/chat/completions` `timings` telemetry into rolling `telemetry.json` stats.
-- [ ] **F43 — Chronic spillover watchdog alerts (`bridge.py`, `diagnostics.py`, `enterprise/audit.py`):** Surface chronic spillover watchdog warnings in `get_bridge_status`, `--doctor`, and `AuditLogger`.
-- [ ] **F44 — Concrete `models.ini` tuning advisor (`models_cli.py`, `profiler.py`):** Add `llama-mcp-models --profile` and `--tune` to recommend concrete `models.ini` adjustments from rolling telemetry.
-- [ ] **T43 — Unit & workflow tests for `profiler.py` & spillover watchdog (`tests/`):** Cover stderr offload parsing, `timings` aggregation, watchdog thresholds, and `--tune` recommendations.
+- [ ] **F43 — Chronic spillover watchdog alerts (`bridge.py`, `diagnostics.py`, `enterprise/audit.py`):** Surface chronic spillover watchdog warnings in `get_bridge_status`, `--doctor`, and `AuditLogger`, requiring a minimum sample window / rolling-EMA hysteresis (`>= 3` completions) before alerting to prevent cold-start or transient GPU spike false alarms.
+- [ ] **F44 — Concrete `models.ini` tuning advisor (`models_cli.py`, `profiler.py`):** Add `llama-mcp-models --profile` and `--tune` to recommend concrete `models.ini` adjustments from rolling telemetry (gated by the `>= 3` completion hysteresis window).
+- [ ] **T43 — Unit & workflow tests for `profiler.py` & spillover watchdog (`tests/`):** Cover stderr offload parsing, `timings` aggregation, minimum sample-window / rolling-EMA hysteresis (`>= 3` completions), watchdog thresholds, and `--tune` recommendations.
 - [ ] **D67 — Document runtime profiling & spillover watchdog (`docs/cli.md`, `docs/config.md`, `docs/troubleshooting.md`):** Document `--profile`, `--tune`, and spillover remediation.
 
 ### `v1.9.0` — Sandboxed Arbitrary Local-Model Tooling
-- [ ] **F45 — Three-gate `custom_tools.py` runner (`custom_tools.py`):** Implement `shell=False` tool execution locked inside `sandbox_root` with timeouts and output byte caps.
-- [ ] **S13 — Default-deny policy, preset intersection narrowing & redaction (`custom_tools.py`, `config.py`, `hygiene.py`):** Enforce `bridge.ini` `[custom_tools]` `enabled = false` master allowlist -> `models.ini` `custom_tools` intersection narrowing -> mandatory runtime `enable_custom_tools=True` opt-in, plus `hygiene.py` output redaction.
+- [ ] **F45 — Three-gate `custom_tools.py` runner (`custom_tools.py`):** Implement `shell=False` tool execution locked inside `sandbox_root` via a single canonical `resolve_sandbox_path` helper (`target.resolve()` containment, shared across `custom_tools.py`, `chat_lite.py` `@ref`, and `discovery.py`), with timeouts and output byte caps.
+- [ ] **S13 — Default-deny policy, preset intersection narrowing, argument validation & redaction (`custom_tools.py`, `config.py`, `hygiene.py`):** Enforce `bridge.ini` `[custom_tools]` `enabled = false` master allowlist -> `models.ini` `custom_tools` intersection narrowing -> mandatory runtime `enable_custom_tools=True` opt-in, per-tool subcommand/flag allowlists + argument-level validation (blocking `../`, absolute path arguments, and flag injection such as `git -C` or `find -exec` even with `shell=False`), plus `hygiene.py` output redaction.
 - [ ] **F46 — Custom tool metrics & audit trail integration (`metrics.py`, `enterprise/audit.py`):** Emit structured execution metrics and audit records for custom tool invocations.
-- [ ] **T44 — Unit & security tests for `custom_tools.py` (`tests/`):** Cover default-deny gates, `shell=False` enforcement, `sandbox_root` containment, timeouts/byte caps, and output redaction.
+- [ ] **T44 — Unit & security tests for `custom_tools.py` (`tests/`):** Cover default-deny gates, `shell=False` enforcement, canonical `resolve_sandbox_path` containment, timeouts/byte caps, output redaction, and evil security tests (null bytes, `..\../`, symlink chains, flag/argument escapes, Windows device names).
 - [ ] **D68 — Document sandboxed custom tools (`SECURITY.md`, `docs/config.md`, `docs/tools.md`):** Document the three-gate opt-in model and threat boundaries.
 
 ### `v1.10.0` — Enterprise Control Plane & Multi-Tenant Operations
 - [ ] **E13 — Per-tenant concurrency, token & VRAM quotas (`enterprise/quotas.py`):** Enforce per-tenant concurrency, token, and VRAM limits.
-- [ ] **E14 — Signed `bridge.ini` & `[custom_tools]` policy verification (`enterprise/policy.py`, `signing.py`):** Verify cryptographic signatures on `bridge.ini` and `[custom_tools]` policies before applying them.
+- [ ] **E14 — Signed `bridge.ini` & `[custom_tools]` policy verification (`enterprise/policy.py`, `signing.py`):** Verify canonical/raw-byte cryptographic signatures on `bridge.ini` and `[custom_tools]` policies *before* parsing or loading any definitions into memory to prevent TOCTOU races.
 - [ ] **E15 — Fleet Prometheus exposition (`enterprise/probes.py`, `metrics.py`):** Expose `/metrics/prometheus` for fleet-wide observability.
 - [ ] **E16 — `llama-mcp-admin` CLI & `--enterprise` 1.x graduation (`enterprise/admin_cli.py`, `STABILITY.md`):** Add `llama-mcp-admin` CLI and graduate `--enterprise` from Pre-1.0 Provisional into the `1.x` SemVer contract.
-- [ ] **T45 — Enterprise quota, signed-policy & Prometheus tests (`tests/`):** Cover quota enforcement, signature verification failures, `/metrics/prometheus`, and `llama-mcp-admin`.
+- [ ] **T45 — Enterprise quota, signed-policy & Prometheus tests (`tests/`):** Cover quota enforcement, pre-parse raw-byte signature verification failures (TOCTOU prevention), `/metrics/prometheus`, and `llama-mcp-admin`.
 - [ ] **D69 — Document enterprise control plane (`docs/enterprise.md`, `STABILITY.md`, `README.md`):** Document quotas, signed policies, Prometheus metrics, and `1.x` stability guarantees.
 
 ---
