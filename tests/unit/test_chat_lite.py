@@ -272,8 +272,14 @@ def test_chat_lite_turn_rollback_pinning_sandbox_and_ctx_sync(tmp_path: Path) ->
     expanded = _expand_inline_at_refs(f"read @{outside}", tmp_path)
     assert "SECRET" not in expanded
 
-    # 3. Dynamic ctx_size sync from models.ini
+    # 3. Dynamic ctx_size sync from models.ini across load, /new, and /switch
     models_ini = tmp_path / "models.ini"
     models_ini.write_text("[*]\n\n[coder]\nmodel = /tmp/m.gguf\nctx-size = 16384\n", encoding="utf-8")
     assert _resolve_preset_ctx_size(models_ini, "coder") == 16384
     assert _resolve_preset_ctx_size(models_ini, "missing", fallback=4096) == 4096
+    loaded_new = ChatSession.load(tmp_path, "new-ctx", preset="coder", models_ini=models_ini)
+    assert loaded_new.ctx_size == 16384
+    loaded_new.ctx_size = 4096
+    loaded_new.save()
+    reloaded = ChatSession.load(tmp_path, "new-ctx", models_ini=models_ini)
+    assert reloaded.ctx_size == 16384

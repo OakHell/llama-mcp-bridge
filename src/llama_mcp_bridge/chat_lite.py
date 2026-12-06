@@ -201,26 +201,32 @@ class ChatSession:
         system_prompt: str = "",
         ctx_size: int = 8192,
         reserve_tokens: int = 1024,
+        models_ini: Path | None = None,
     ) -> ChatSession:
         """Load an existing session from disk or initialise a new one."""
         path = resolve_session_path(workspace, session_id)
         if path.is_file():
             data: dict[str, Any] = json.loads(path.read_text(encoding="utf-8"))
             msgs = [ChatMessage(**m) for m in data.get("messages", [])]
+            loaded_preset = str(data.get("preset", preset))
+            loaded_ctx = int(data.get("ctx_size", ctx_size))
+            if models_ini is not None:
+                loaded_ctx = _resolve_preset_ctx_size(models_ini, loaded_preset, fallback=loaded_ctx)
             return cls(
                 workspace=workspace,
                 session_id=session_id,
-                preset=str(data.get("preset", preset)),
-                ctx_size=int(data.get("ctx_size", ctx_size)),
+                preset=loaded_preset,
+                ctx_size=loaded_ctx,
                 reserve_tokens=int(data.get("reserve_tokens", reserve_tokens)),
                 messages=msgs,
             )
+        resolved_ctx = _resolve_preset_ctx_size(models_ini, preset, fallback=ctx_size) if models_ini is not None else ctx_size
         msgs = [ChatMessage(role="system", content=system_prompt, pinned=True)] if system_prompt else []
         return cls(
             workspace=workspace,
             session_id=session_id,
             preset=preset,
-            ctx_size=ctx_size,
+            ctx_size=resolved_ctx,
             reserve_tokens=reserve_tokens,
             messages=msgs,
         )
@@ -882,7 +888,7 @@ def run_interactive_tui(
     presets_list = available_presets or []
 
     header = (
-        f"[bold]session[/bold]={session.session_id} | [bold]preset[/bold]={session.preset} | "
+        f"[bold]session[/bold]={session.session_id} | [bold]preset[/bold]={session.preset} | [bold]ctx[/bold]={session.ctx_size} | "
         f"[bold]inspect[/bold]={'on' if active_inspect else 'off'} | [bold]embed[/bold]={'on' if active_embeddings else 'off'}\n"
         f"[bold]workspace[/bold]={session.workspace} | [bold]sandbox_root[/bold]={active_sandbox}"
     )
@@ -952,8 +958,9 @@ def run_interactive_tui(
                     if choice:
                         target_id = summaries[int(choice) - 1]["session_id"] if choice.isdigit() and 1 <= int(choice) <= len(summaries) else choice
                         try:
-                            session = ChatSession.load(session.workspace, target_id, preset=session.preset)
-                            console.print(f"[green]Switched to session '{session.session_id}' (preset={session.preset}).[/green]")
+                            session = ChatSession.load(session.workspace, target_id, preset=session.preset, models_ini=models_ini)
+                            save_tui_folder_state(state_ws, workspace=session.workspace, session_id=session.session_id, preset=session.preset)
+                            console.print(f"[green]Switched to session '{session.session_id}' (preset={session.preset}, ctx={session.ctx_size}).[/green]")
                         except ValueError as exc:
                             console.print(f"[red]Error: {exc}[/red]")
                             break
@@ -962,9 +969,9 @@ def run_interactive_tui(
                         console.print(f"[yellow]Usage: {cmd} <session_id>[/yellow]")
                         break
                     try:
-                        session = ChatSession.load(session.workspace, arg, preset=session.preset)
+                        session = ChatSession.load(session.workspace, arg, preset=session.preset, models_ini=models_ini)
                         save_tui_folder_state(state_ws, workspace=session.workspace, session_id=session.session_id, preset=session.preset)
-                        console.print(f"[green]Switched to session '{session.session_id}' (preset={session.preset}).[/green]")
+                        console.print(f"[green]Switched to session '{session.session_id}' (preset={session.preset}, ctx={session.ctx_size}).[/green]")
                     except ValueError as exc:
                         console.print(f"[red]Error: {exc}[/red]")
                         break
@@ -1000,7 +1007,7 @@ def run_interactive_tui(
                         console.print(f"Active workspace: [bold]{session.workspace}[/bold]")
                     else:
                         new_ws = Path(arg).expanduser()
-                        session = ChatSession.load(new_ws, session.session_id, preset=session.preset)
+                        session = ChatSession.load(new_ws, session.session_id, preset=session.preset, models_ini=models_ini)
                         save_tui_folder_state(state_ws, workspace=session.workspace, session_id=session.session_id, preset=session.preset)
                         console.print(f"[green]Switched workspace to '{session.workspace}'.[/green]")
                 elif cmd == "/inspect":
@@ -1127,7 +1134,7 @@ def run_interactive_tui(
                 elif cmd == "/clear":
                     console.clear()
                     clear_header = (
-                        f"[bold]session[/bold]={session.session_id} | [bold]preset[/bold]={session.preset} | "
+                        f"[bold]session[/bold]={session.session_id} | [bold]preset[/bold]={session.preset} | [bold]ctx[/bold]={session.ctx_size} | "
                         f"[bold]inspect[/bold]={'on' if active_inspect else 'off'} | [bold]embed[/bold]={'on' if active_embeddings else 'off'}\n"
                         f"[bold]workspace[/bold]={session.workspace} | [bold]sandbox_root[/bold]={active_sandbox}"
                     )
@@ -1272,6 +1279,7 @@ def main(argv: list[str] | None = None) -> int:
                     return 0
                 if choice:
                     sess.preset = runnable_presets[int(choice) - 1] if choice.isdigit() and 1 <= int(choice) <= len(runnable_presets) else choice
+                    sess.ctx_size = _resolve_preset_ctx_size(models_ini, sess.preset, fallback=sess.ctx_size)
 
             sandbox = Path(args.sandbox_root).expanduser() if args.sandbox_root else Path.cwd()
             nudge = ""
