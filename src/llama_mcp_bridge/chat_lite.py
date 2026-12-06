@@ -404,6 +404,7 @@ _COMMAND_HINTS: dict[str, tuple[str, str]] = {
     "/file": ("Fuzzy-match file picker", "[query]"),
     "/unfile": ("Remove queued @file attachments", "[index|path]"),
     "/compress": ("Shrink session history", ""),
+    "/clear": ("Clear terminal screen (keeps history)", ""),
     "/history": ("Show current session messages", ""),
     "/reset": ("Clear current session messages", ""),
     "/delete": ("Delete a saved session", "<session_id>"),
@@ -559,6 +560,31 @@ class ChatAutoSuggest(_PTAutoSuggest):
         return Suggestion(hint) if hint else None
 
 
+def _build_tui_key_bindings() -> Any:
+    """Build prompt_toolkit KeyBindings so Enter applies highlighted completions."""
+    try:
+        from prompt_toolkit.filters import has_completions
+        from prompt_toolkit.key_binding import KeyBindings
+    except ImportError:  # pragma: no cover
+        return None
+
+    kb = KeyBindings()
+
+    @kb.add("enter", filter=has_completions)
+    def _accept_completion_on_enter(event: Any) -> None:
+        buf = event.current_buffer
+        state = buf.complete_state
+        comp = state.current_completion if state else None
+        if comp is not None and (comp.text.endswith("/") or not buf.document.text_before_cursor.endswith(comp.text)):
+            buf.apply_completion(comp)
+            if comp.text.endswith("/"):
+                buf.start_completion()
+            return
+        buf.validate_and_handle()
+
+    return kb
+
+
 def _make_prompt_reader(workspace: Path, sandbox_root: Path) -> Any:
     """Return a line-reading callable using prompt_toolkit PromptSession when available."""
     if builtins.input is not _ORIG_INPUT or not sys.stdin.isatty():
@@ -574,6 +600,7 @@ def _make_prompt_reader(workspace: Path, sandbox_root: Path) -> Any:
             completer=cast(Any, ChatCompleter(sandbox_root)),
             auto_suggest=cast(Any, ChatAutoSuggest()),
             complete_while_typing=True,
+            key_bindings=_build_tui_key_bindings(),
         )
         return pt_session.prompt
     except ImportError:
@@ -750,6 +777,7 @@ _BARE_COMMANDS = frozenset(
         "reset",
         "delete",
         "compress",
+        "clear",
         "help",
         "quit",
         "exit",
@@ -785,6 +813,7 @@ def _print_tui_help(console: Any | None = None) -> None:
         ("/file [query]", "Fuzzy-match grid to pick @path[:start-end] for next prompt"),
         ("/unfile [idx|path]", "Remove queued @path attachment(s) (or /file clear)"),
         ("/compress", "Shrink session history to fit context budget"),
+        ("/clear", "Clear terminal screen (keeps session history)"),
         ("/history", "Show current session messages"),
         ("/reset", "Clear messages in current session"),
         ("/delete <session_id>", "Delete a saved session"),
@@ -1060,6 +1089,14 @@ def run_interactive_tui(
                     after_toks = sum(estimate_message_tokens(m) for m in session.messages)
                     session.save()
                     console.print(f"[green]Compressed: {before_msgs} -> {after_msgs} messages, ~{before_toks} -> ~{after_toks} tokens.[/green]")
+                elif cmd == "/clear":
+                    console.clear()
+                    clear_header = (
+                        f"[bold]session[/bold]={session.session_id} | [bold]preset[/bold]={session.preset} | "
+                        f"[bold]inspect[/bold]={'on' if active_inspect else 'off'} | [bold]embed[/bold]={'on' if active_embeddings else 'off'}\n"
+                        f"[bold]workspace[/bold]={session.workspace} | [bold]sandbox_root[/bold]={active_sandbox}"
+                    )
+                    console.print(Panel.fit(clear_header, title="[bold cyan]llama-mcp-chat TUI[/bold cyan]", border_style="cyan"))
                 elif cmd == "/history":
                     if not session.messages:
                         console.print("(empty session)")

@@ -209,3 +209,25 @@ def test_chat_completer_autosuggest_and_folder_state(tmp_path: Path) -> None:
     assert "src/pkg/mod.py" not in file_root_cands
     at_sub_cands = [c[0] for c in completer.get_completion_candidates("@src/pkg/")]
     assert "@src/pkg/mod.py" in at_sub_cands
+
+    # Enter completion acceptance keybinding
+    from types import SimpleNamespace
+    from unittest.mock import MagicMock
+
+    from llama_mcp_bridge.chat_lite import _build_tui_key_bindings
+
+    kb = _build_tui_key_bindings()
+    assert len(kb.bindings) == 1
+    handler = kb.bindings[0].handler
+
+    buf_dir = MagicMock()
+    buf_dir.complete_state.current_completion = SimpleNamespace(text="src/")
+    buf_dir.document.text_before_cursor = "/ls "
+    handler(SimpleNamespace(current_buffer=buf_dir))
+    buf_dir.apply_completion.assert_called_once()
+    buf_dir.start_completion.assert_called_once()
+
+    buf_done = MagicMock()
+    buf_done.complete_state.current_completion = None
+    handler(SimpleNamespace(current_buffer=buf_done))
+    buf_done.validate_and_handle.assert_called_once()

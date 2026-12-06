@@ -81,6 +81,8 @@ def test_wf_chat_cli_and_interactive_tui(tmp_path: Path, monkeypatch: pytest.Mon
         inputs = iter(
             [
                 "/help",
+                "clear",
+                "y",
                 "help",
                 "y",
                 "/unknown",
