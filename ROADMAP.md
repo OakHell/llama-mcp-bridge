@@ -4,6 +4,9 @@ For shipped milestones (`v0.1.0`–`v1.2.1`), see [SHIPPED.md](SHIPPED.md) and [
 
 ## Current Release
 
+### `v1.7.1` — Canonical LM Studio Importer & Multi-Shard/Dangling-Link Hygiene
+Added `lmstudio_import.py` (`llama-mcp-models --import-lmstudio [--lmstudio-dir PATH]`) to import LM Studio `<publisher>/<repo>/*.gguf` models into `models/canonical/<slug>/` and `models/<preset>/` without duplicating weights, co-locating multi-shard GGUFs (`*-00001-of-0000N.gguf`) and `mmproj-*.gguf` projectors, and pruning dangling symlinks (`--prune-links`).
+
 ### `v1.7.0` — Stateful `chat-lite` & Interactive `llama-mcp-chat` TUI (`F39`–`F41`, `S12`, `T42`, `D66`)
 Pure-Python stateful session engine (`chat_lite.py`), 4-stage context shrinking pipeline (`prune_old_tool_outputs` -> `summarize_middle_turns` -> `drop_oldest_turns` -> `hard_truncate_latest`), bounded read-only `inspector.py` integration, and the `llama-mcp-chat` CLI & interactive session-switching TUI (`/sessions`, `/switch`, `/new`, `/preset`, `/inspect`, `/file`, `/history`, `/reset`, `/delete`, `/help`, `/quit`). Keeps the strict 5 static MCP tools (`get_bridge_status`, `ask_preset`, `search_files`, `warmup_model`, `unload_model`).
 

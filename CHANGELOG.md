@@ -1,5 +1,9 @@
 # Changelog
 
+## [1.7.1] - 2026-12-06
+
+- **Added:** `lmstudio_import.py` and `llama-mcp-models --import-lmstudio [--lmstudio-dir PATH]` to discover LM Studio GGUF models (`LMSTUDIO_MODELS_DIR`, `~/.lmstudio/models`, `~/.cache/lm-studio/models`), group multi-shard GGUFs, pair `mmproj-*.gguf` projectors, co-locate into `models/canonical/<slug>/`, and prune dangling symlinks (`--prune-links`).
+
 ## [1.7.0] - 2026-12-06
 
 - **Added:** Stateful `chat-lite` session engine (`src/llama_mcp_bridge/chat_lite.py`) with atomic persistence under `<workspace>/sessions/`, `session_id` path-traversal/symlink guards, `hygiene.py` secret/PII redaction, 4-stage context shrinking pipeline, bounded read-only `inspector.py` integration, and the `llama-mcp-chat` CLI & interactive session-switching TUI (`/sessions`, `/switch`, `/new`, `/preset`, `/inspect`, `/file`, `/history`, `/reset`, `/delete`, `/help`, `/quit`).

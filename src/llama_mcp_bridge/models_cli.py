@@ -466,6 +466,8 @@ def main() -> None:
     parser.add_argument("--name", type=str, metavar="SLUG", help="Canonical directory slug for import.")
     parser.add_argument("--canonical", type=str, metavar="SLUG", help="Link an existing canonical model slug into a preset.")
     parser.add_argument("--prune-links", action="store_true", help="Remove broken/dangling symlinks in models_dir.")
+    parser.add_argument("--import-lmstudio", action="store_true", help="Import GGUF models from LM Studio into canonical/preset layout.")
+    parser.add_argument("--lmstudio-dir", type=str, default="", help="Explicit LM Studio models directory override.")
     parser.add_argument(
         "--tune-mode",
         choices=["conservative", "approximate"],
@@ -491,6 +493,22 @@ def main() -> None:
     profile = detect_hardware()
     models_ini = Path(cfg.models_ini)
     models_dir = Path(cfg.models_dir)
+
+    if args.import_lmstudio:
+        from llama_mcp_bridge.lmstudio_import import import_lmstudio_models
+
+        lm_rep = import_lmstudio_models(
+            lmstudio_dir=args.lmstudio_dir or None,
+            models_dir=models_dir,
+            models_ini=models_ini,
+            profile=profile,
+            residency=cfg.residency,
+            dry_run=args.dry_run,
+        )
+        print(f"LM Studio import: {len(lm_rep.imported)} imported, {len(lm_rep.skipped)} skipped, {len(lm_rep.pruned)} pruned.")
+        for w in lm_rep.warnings:
+            print(f"  Warning: {w}")
+        return
 
     if args.prune_links:
         from llama_mcp_bridge.paths import prune_dangling_model_links
