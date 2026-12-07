@@ -67,3 +67,54 @@ def test_dict_interner_pre_allocation_literal_collision_skips_to_f2() -> None:
     assert "F2" in res.dict_table
     assert res.dict_table["F2"] == long_path
     assert decode_text(res.messages[1]["content"], res.dict_table) == msgs[0]["content"]
+
+
+def test_revision_slice_tracker_coalescing_and_invalidation(tmp_path) -> None:
+    from llama_mcp_bridge.dict_interner import (
+        RevisionSliceTracker,
+        compute_file_revision_fingerprint,
+    )
+
+    f = tmp_path / "mod.py"
+    f.write_text("a\n" * 200, encoding="utf-8")
+    rev1 = compute_file_revision_fingerprint(f)
+    assert rev1
+
+    tracker = RevisionSliceTracker()
+    ivs1, sup1 = tracker.add_slice(str(f), rev1, 100, 145)
+    assert ivs1 == [(100, 145)]
+    assert sup1 is False
+
+    # Overlapping merge: 100-145 + 130-175 -> 100-175
+    ivs2, sup2 = tracker.add_slice(str(f), rev1, 130, 175)
+    assert ivs2 == [(100, 175)]
+    assert sup2 is False
+
+    # Adjacent merge: 176-200 -> 100-200
+    ivs3, sup3 = tracker.add_slice(str(f), rev1, 176, 200)
+    assert ivs3 == [(100, 200)]
+    assert sup3 is False
+
+    # Edit file -> new revision fingerprint -> never merge, invalidate old
+    f.write_text("b\n" * 250, encoding="utf-8")
+    rev2 = f"{rev1}-edited"
+    ivs_new, sup_new = tracker.add_slice(str(f), rev2, 10, 20)
+    assert sup_new is True
+    assert ivs_new == [(10, 20)]
+    assert tracker.get_intervals(str(f), rev1) == []
+
+
+def test_dict_interner_post_compaction_gc_evicts_orphaned_symbols() -> None:
+    interner = SessionDictInterner()
+    long_path = "src/llama_mcp_bridge/very_long_module_name_for_testing.py"
+    msgs = [
+        {"role": "user", "content": f"Check {long_path} and {long_path}."},
+        {"role": "assistant", "content": f"Done with {long_path}."},
+    ]
+    res = interner.intern_messages(msgs)
+    assert "F1" in res.dict_table
+
+    # Post-compaction: only 1 reference remains -> uses < 2 -> evicted
+    evicted = interner.prune_orphaned_symbols([{"role": "user", "content": f"Only {long_path} left."}])
+    assert evicted == ["F1"]
+    assert interner.dict_table == {}

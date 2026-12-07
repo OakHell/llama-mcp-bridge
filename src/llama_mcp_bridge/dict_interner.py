@@ -12,6 +12,7 @@ import re
 from collections import Counter
 from collections.abc import Callable
 from dataclasses import dataclass
+from pathlib import Path
 
 _CODE_SEGMENT_RE = re.compile(r"(```[\s\S]*?```|`[^`\n]+`)")
 _FILE_PATH_RE = re.compile(r"(?<![A-Za-z0-9_./-])(?:[A-Za-z0-9_.-]+/)+[A-Za-z0-9_.-]+(?:\.[A-Za-z0-9]+)?")
@@ -214,3 +215,73 @@ class SessionDictInterner:
             dict_table=dict(self.dict_table),
             saved_tokens=saved_tokens,
         )
+
+    def prune_orphaned_symbols(self, messages: list[dict[str, str]]) -> list[str]:
+        """Evict symbols from ``dict_table`` whose post-compaction usage drops below 2."""
+        if not self.dict_table:
+            return []
+        prose = "\n".join(
+            seg
+            for msg in messages
+            for is_code, seg in _split_code_and_prose(msg.get("content", ""))
+            if not is_code
+        )
+        evicted: list[str] = []
+        for sym, val in list(self.dict_table.items()):
+            if prose.count(val) < 2:
+                del self.dict_table[sym]
+                evicted.append(sym)
+        return evicted
+
+
+def compute_file_revision_fingerprint(path: Path) -> str:
+    """Return a lightweight ``mtime_ns:size`` revision fingerprint for *path*."""
+    try:
+        st = path.stat()
+    except OSError:
+        return ""
+    return f"{st.st_mtime_ns}:{st.st_size}"
+
+
+class RevisionSliceTracker:
+    """Track and coalesce line-range slices keyed by ``(canonical_path, revision_fingerprint)`` (F48)."""
+
+    def __init__(self) -> None:
+        self._revisions: dict[str, str] = {}
+        self._intervals: dict[tuple[str, str], list[tuple[int, int]]] = {}
+
+    def add_slice(
+        self,
+        canonical_path: str,
+        revision_fingerprint: str,
+        start: int,
+        end: int,
+    ) -> tuple[list[tuple[int, int]], bool]:
+        """Record ``[start, end]`` for *(canonical_path, revision_fingerprint)*.
+
+        Returns ``(coalesced_intervals, superseded)`` where *superseded* is True
+        if an older revision's intervals for *canonical_path* were invalidated.
+        """
+        lo, hi = (start, end) if start <= end else (end, start)
+        superseded = False
+        prev_rev = self._revisions.get(canonical_path)
+        if prev_rev is not None and prev_rev != revision_fingerprint:
+            self._intervals.pop((canonical_path, prev_rev), None)
+            superseded = True
+        self._revisions[canonical_path] = revision_fingerprint
+        key = (canonical_path, revision_fingerprint)
+        existing = list(self._intervals.get(key, []))
+        existing.append((lo, hi))
+        existing.sort()
+        merged: list[tuple[int, int]] = []
+        for s, e in existing:
+            if merged and s <= merged[-1][1] + 1:
+                merged[-1] = (merged[-1][0], max(merged[-1][1], e))
+            else:
+                merged.append((s, e))
+        self._intervals[key] = merged
+        return list(merged), superseded
+
+    def get_intervals(self, canonical_path: str, revision_fingerprint: str) -> list[tuple[int, int]]:
+        """Return coalesced intervals for *(canonical_path, revision_fingerprint)*."""
+        return list(self._intervals.get((canonical_path, revision_fingerprint), []))

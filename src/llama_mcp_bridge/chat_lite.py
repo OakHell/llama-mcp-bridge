@@ -397,6 +397,12 @@ class ChatSession:
             cur_toks = sum(estimate_message_tokens(m) for m in self.messages)
             if cur_toks > self.autocompact_target:
                 self.messages = shrink_messages_to_budget(self.messages, max_tokens=self.autocompact_target)
+                if self.dict_table:
+                    from llama_mcp_bridge.dict_interner import SessionDictInterner
+
+                    interner = SessionDictInterner(self.dict_table)
+                    interner.prune_orphaned_symbols([{"role": m.role, "content": m.content} for m in self.messages])
+                    self.dict_table = interner.dict_table
         self.save()
         return clean_reply
 
@@ -989,6 +995,8 @@ def run_interactive_tui(
         bar = f"ctx: {used} / {session.ctx_size} ({pct}%) • +{last_delta_tokens} tok last turn"
         if session.autocompact_target is not None:
             bar += f" • auto-cap: {session.autocompact_target}"
+        if session.last_dict_saved_tokens > 0:
+            bar += f" • dict: -{session.last_dict_saved_tokens} tok"
         return bar
 
     read_line = _make_prompt_reader(
@@ -1282,6 +1290,12 @@ def run_interactive_tui(
                         session.messages,
                         max_tokens=target_toks,
                     )
+                    if session.dict_table:
+                        from llama_mcp_bridge.dict_interner import SessionDictInterner
+
+                        interner = SessionDictInterner(session.dict_table)
+                        interner.prune_orphaned_symbols([{"role": m.role, "content": m.content} for m in session.messages])
+                        session.dict_table = interner.dict_table
                     after_toks = sum(estimate_message_tokens(m) for m in session.messages)
                     session.save()
                     console.print(f"[green]Compressed {before_toks} → {after_toks} tokens (target ≤ {target_toks}).[/green]")
@@ -1305,6 +1319,12 @@ def run_interactive_tui(
                         cur_toks = sum(estimate_message_tokens(m) for m in session.messages)
                         if cur_toks > target_toks:
                             session.messages = shrink_messages_to_budget(session.messages, max_tokens=target_toks)
+                            if session.dict_table:
+                                from llama_mcp_bridge.dict_interner import SessionDictInterner
+
+                                interner = SessionDictInterner(session.dict_table)
+                                interner.prune_orphaned_symbols([{"role": m.role, "content": m.content} for m in session.messages])
+                                session.dict_table = interner.dict_table
                         session.save()
                         console.print(f"[green]Auto-compact set to ≤ {target_toks} tokens.[/green]")
                 elif cmd == "/clear":

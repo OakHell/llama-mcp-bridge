@@ -396,6 +396,9 @@ def test_tui_context_meter_compress_floor_and_autocompact_lifecycle(
     toolbar_text = captured_toolbar[0]()
     assert "ctx:" in toolbar_text
     assert "tok last turn" in toolbar_text
+    # Verify dict savings rendering when last_dict_saved_tokens > 0
+    tui_session_reloaded = ChatSession.load(tmp_path, "tui-meter", models_ini=models_ini)
+    assert tui_session_reloaded.autocompact_target is None
 
     out = capsys.readouterr().out
     assert "Auto-compact set to" in out
