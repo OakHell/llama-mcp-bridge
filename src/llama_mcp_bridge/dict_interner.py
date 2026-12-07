@@ -1,0 +1,216 @@
+"""Append-only lossless ``[DICT]`` symbol interner for chat sessions (F47).
+
+Interns repeated file paths (``⟦F<n>⟧``), slice coordinate spans (``⟦S<n>⟧``),
+and repeated prompt/task stems (``⟦Q<n>⟧``) into an append-only ``[DICT]``
+header block at pre-flight serialisation time while keeping on-disk
+``session.json`` completely human-readable.
+"""
+
+from __future__ import annotations
+
+import re
+from collections import Counter
+from collections.abc import Callable
+from dataclasses import dataclass
+
+_CODE_SEGMENT_RE = re.compile(r"(```[\s\S]*?```|`[^`\n]+`)")
+_FILE_PATH_RE = re.compile(r"(?<![A-Za-z0-9_./-])(?:[A-Za-z0-9_.-]+/)+[A-Za-z0-9_.-]+(?:\.[A-Za-z0-9]+)?")
+_SLICE_SPAN_RE = re.compile(r"\blines?\s+\d+\s*[-–]\s*\d+\b")
+_STEM_RE = re.compile(r"(?:[A-Z][a-z]+(?:\s+[a-z0-9_.-]+){3,}|[a-z]+(?:\s+[a-z0-9_.-]+){4,})")
+_ANY_SYMBOL_RE = re.compile(r"⟦([FSQ]\d+)⟧")
+_ESCAPED_SYMBOL_RE = re.compile(r"\\⟦([FSQ]\d+)⟧")
+
+
+def _default_token_estimator(text: str) -> int:
+    return max(1, len(text) // 4) if text else 0
+
+
+@dataclass(frozen=True)
+class DictInternResult:
+    """Result of pre-flight ``[DICT]`` interning over outbound messages."""
+
+    messages: list[dict[str, str]]
+    dict_table: dict[str, str]
+    saved_tokens: int
+
+
+def _split_code_and_prose(text: str) -> list[tuple[bool, str]]:
+    """Split *text* into ``(is_code, segment)`` pairs, preserving fenced and inline code."""
+    if not text:
+        return []
+    parts: list[tuple[bool, str]] = []
+    last = 0
+    for match in _CODE_SEGMENT_RE.finditer(text):
+        if match.start() > last:
+            parts.append((False, text[last : match.start()]))
+        parts.append((True, match.group(0)))
+        last = match.end()
+    if last < len(text):
+        parts.append((False, text[last:]))
+    return parts
+
+
+def _extract_candidates(prose_segments: list[str]) -> list[tuple[str, str, int]]:
+    """Return ``(prefix, literal, count)`` candidates sorted by total character weight."""
+    counts: Counter[tuple[str, str]] = Counter()
+    for seg in prose_segments:
+        for m in _FILE_PATH_RE.finditer(seg):
+            val = m.group(0)
+            if len(val) >= 12:
+                counts[("F", val)] += 1
+        for m in _SLICE_SPAN_RE.finditer(seg):
+            val = m.group(0)
+            if len(val) >= 10:
+                counts[("S", val)] += 1
+        for m in _STEM_RE.finditer(seg):
+            val = m.group(0).strip()
+            if len(val) >= 24:
+                counts[("Q", val)] += 1
+    ranked = [
+        (prefix, val, cnt)
+        for (prefix, val), cnt in counts.items()
+        if cnt >= 2
+    ]
+    ranked.sort(key=lambda item: (item[2] * len(item[1]), len(item[1])), reverse=True)
+    return ranked
+
+
+def _next_safe_symbol(
+    prefix: str,
+    existing_symbols: set[str],
+    all_prose: str,
+    counters: dict[str, int],
+) -> str:
+    """Allocate the next ``F<n>``/``S<n>``/``Q<n>`` ID not colliding with prior prose."""
+    idx = counters.get(prefix, 1)
+    while True:
+        sym = f"{prefix}{idx}"
+        idx += 1
+        token = f"⟦{sym}⟧"
+        if sym in existing_symbols or token in all_prose:
+            continue
+        counters[prefix] = idx
+        existing_symbols.add(sym)
+        return sym
+
+
+def format_dict_header(dict_table: dict[str, str]) -> str:
+    """Render the deterministic ``[DICT]...[/DICT]`` header block."""
+    if not dict_table:
+        return ""
+    lines = ["[DICT]", "escape = \\⟦"]
+    for sym, val in dict_table.items():
+        lines.append(f"⟦{sym}⟧ = {val}")
+    lines.append("[/DICT]")
+    return "\n".join(lines)
+
+
+def _rewrite_prose(prose: str, value_to_sym: dict[str, str]) -> str:
+    """Escape literal ``⟦...⟧`` collisions and substitute interned values in *prose*."""
+    # Escape any pre-existing or post-allocation literal ⟦F1⟧/⟦S1⟧/⟦Q1⟧ in prose
+    escaped = _ANY_SYMBOL_RE.sub(r"\\⟦\1⟧", prose)
+    if not value_to_sym:
+        return escaped
+    # Replace longest values first to avoid partial-prefix clobbering
+    ordered = sorted(value_to_sym.items(), key=lambda kv: len(kv[0]), reverse=True)
+    for val, sym in ordered:
+        escaped = escaped.replace(val, f"⟦{sym}⟧")
+    return escaped
+
+
+def decode_text(text: str, dict_table: dict[str, str]) -> str:
+    """Bijectively decode *text* using *dict_table* while preserving code spans."""
+    if not text or not dict_table:
+        return text
+    out: list[str] = []
+    for is_code, seg in _split_code_and_prose(text):
+        if is_code:
+            out.append(seg)
+            continue
+        # Temporarily protect escaped \⟦...⟧, expand ⟦...⟧, then unescape \⟦...⟧ -> ⟦...⟧
+        placeholder = "\x00ESC_OPEN\x00"
+        protected = seg.replace("\\⟦", placeholder)
+        expanded = _ANY_SYMBOL_RE.sub(
+            lambda m: dict_table.get(m.group(1), m.group(0)),
+            protected,
+        )
+        out.append(expanded.replace(placeholder, "⟦"))
+    return "".join(out)
+
+
+class SessionDictInterner:
+    """Stateful, append-only ``[DICT]`` symbol interner for a ``ChatSession``."""
+
+    def __init__(
+        self,
+        dict_table: dict[str, str] | None = None,
+        *,
+        token_estimator: Callable[[str], int] | None = None,
+    ) -> None:
+        self.dict_table: dict[str, str] = dict(dict_table or {})
+        self._estimator = token_estimator or _default_token_estimator
+
+    def intern_messages(self, messages: list[dict[str, str]]) -> DictInternResult:
+        """Return interned outbound *messages*, updated append-only ``dict_table``, and net ``saved_tokens``."""
+        if not messages:
+            return DictInternResult(messages=[], dict_table=dict(self.dict_table), saved_tokens=0)
+
+        prose_segments: list[str] = []
+        for msg in messages:
+            for is_code, seg in _split_code_and_prose(msg.get("content", "")):
+                if not is_code:
+                    prose_segments.append(seg)
+
+        all_prose = "\n".join(prose_segments)
+        value_to_sym: dict[str, str] = {val: sym for sym, val in self.dict_table.items()}
+        existing_syms = set(self.dict_table.keys())
+        counters: dict[str, int] = {"F": 1, "S": 1, "Q": 1}
+        for sym in existing_syms:
+            p, num_str = sym[0], sym[1:]
+            if num_str.isdigit():
+                counters[p] = max(counters.get(p, 1), int(num_str) + 1)
+
+        # Promote new candidates that pass uses >= 2 and net saved_tokens >= 6
+        for prefix, val, count in _extract_candidates(prose_segments):
+            if val in value_to_sym:
+                continue
+            sym = _next_safe_symbol(prefix, existing_syms, all_prose, counters)
+            token_literal = f"⟦{sym}⟧"
+            def_line = f"{token_literal} = {val}\n"
+            raw_cost = count * self._estimator(val)
+            interned_cost = count * self._estimator(token_literal) + self._estimator(def_line)
+            net_saved = raw_cost - interned_cost
+            if net_saved >= 6:
+                self.dict_table[sym] = val
+                value_to_sym[val] = sym
+
+        if not self.dict_table:
+            return DictInternResult(
+                messages=[dict(m) for m in messages],
+                dict_table={},
+                saved_tokens=0,
+            )
+
+        header = format_dict_header(self.dict_table)
+        rewritten: list[dict[str, str]] = []
+        for msg in messages:
+            new_segs = [
+                seg if is_code else _rewrite_prose(seg, value_to_sym)
+                for is_code, seg in _split_code_and_prose(msg.get("content", ""))
+            ]
+            rewritten.append({"role": msg["role"], "content": "".join(new_segs)})
+
+        # Prepend [DICT] header to system message if present, else as leading system message
+        if rewritten and rewritten[0].get("role") == "system":
+            rewritten[0]["content"] = f"{header}\n\n{rewritten[0]['content']}"
+        else:
+            rewritten.insert(0, {"role": "system", "content": header})
+
+        before_toks = sum(self._estimator(m.get("content", "")) for m in messages)
+        after_toks = sum(self._estimator(m.get("content", "")) for m in rewritten)
+        saved_tokens = max(0, before_toks - after_toks)
+        return DictInternResult(
+            messages=rewritten,
+            dict_table=dict(self.dict_table),
+            saved_tokens=saved_tokens,
+        )

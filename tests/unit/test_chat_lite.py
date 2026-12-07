@@ -364,6 +364,9 @@ def test_tui_context_meter_compress_floor_and_autocompact_lifecycle(
     inputs = iter(
         [
             "/autocompact 4k",
+            "/ctx",
+            "/ctx 4k",
+            "/ctx reset",
             "hello world",
             "/preset small",
             "/compress 128",

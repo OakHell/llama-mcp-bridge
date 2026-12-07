@@ -183,6 +183,9 @@ class ChatSession:
     ctx_size: int = 8192
     reserve_tokens: int = 1024
     autocompact_target: int | None = None
+    ctx_override: int | None = None
+    dict_table: dict[str, str] = field(default_factory=dict)
+    last_dict_saved_tokens: int = 0
     messages: list[ChatMessage] = field(default_factory=list)
 
     def __post_init__(self) -> None:
@@ -215,6 +218,12 @@ class ChatSession:
                 loaded_ctx = _resolve_preset_ctx_size(models_ini, loaded_preset, fallback=loaded_ctx)
             raw_ac = data.get("autocompact_target")
             loaded_ac = int(raw_ac) if isinstance(raw_ac, int) and raw_ac > 0 else None
+            raw_ctx_ov = data.get("ctx_override")
+            loaded_ctx_ov = int(raw_ctx_ov) if isinstance(raw_ctx_ov, int) and raw_ctx_ov >= 512 else None
+            if loaded_ctx_ov is not None:
+                loaded_ctx = min(loaded_ctx_ov, loaded_ctx)
+            raw_dict = data.get("dict_table")
+            loaded_dict = {str(k): str(v) for k, v in raw_dict.items()} if isinstance(raw_dict, dict) else {}
             return cls(
                 workspace=workspace,
                 session_id=session_id,
@@ -222,6 +231,8 @@ class ChatSession:
                 ctx_size=loaded_ctx,
                 reserve_tokens=int(data.get("reserve_tokens", reserve_tokens)),
                 autocompact_target=loaded_ac,
+                ctx_override=loaded_ctx_ov,
+                dict_table=loaded_dict,
                 messages=msgs,
             )
         resolved_ctx = _resolve_preset_ctx_size(models_ini, preset, fallback=ctx_size) if models_ini is not None else ctx_size
@@ -253,6 +264,8 @@ class ChatSession:
             "ctx_size": self.ctx_size,
             "reserve_tokens": self.reserve_tokens,
             "autocompact_target": self.autocompact_target,
+            "ctx_override": self.ctx_override,
+            "dict_table": self.dict_table,
             "messages": [asdict(m) for m in sanitised_msgs],
         }
         atomic_write_text(path, json.dumps(payload, indent=2, ensure_ascii=False))
@@ -267,9 +280,15 @@ class ChatSession:
         api_key: str,
         timeout_s: float,
     ) -> str:
+        from llama_mcp_bridge.dict_interner import SessionDictInterner
+
+        interner = SessionDictInterner(self.dict_table)
+        dict_res = interner.intern_messages([{"role": m.role, "content": m.content} for m in messages])
+        self.dict_table = dict_res.dict_table
+        self.last_dict_saved_tokens = dict_res.saved_tokens
         payload = {
             "model": active_preset,
-            "messages": [{"role": m.role, "content": m.content} for m in messages],
+            "messages": dict_res.messages,
             "stream": False,
         }
         resp, err = post_json_with_error_classification(
@@ -429,6 +448,7 @@ _COMMAND_HINTS: dict[str, tuple[str, str]] = {
     "/compact": ("Alias for /compress", "[tokens|%]"),
     "/autocompact": ("Auto-compact after turns", "[tokens|%|off]"),
     "/autocompress": ("Alias for /autocompact", "[tokens|%|off]"),
+    "/ctx": ("Override or reset session ctx_size", "[tokens|reset]"),
     "/clear": ("Clear terminal screen (keeps history)", ""),
     "/history": ("Show current session messages", ""),
     "/reset": ("Clear current session messages", ""),
@@ -593,6 +613,19 @@ class ChatCompleter(_PTCompleter):
             cands.extend([(pct, f"{int(ctx_sz * int(pct[:-1]) / 100)} tok") for pct in ("25%", "50%", "75%")])
             if cmd_name in ("/autocompact", "/autocompress"):
                 cands.append(("off", "disable auto-compaction"))
+            return [(tok, desc, start_pos) for tok, desc in cands if tok.startswith(prefix)]
+
+        ctx_match = re.search(r"(?:^|\s)(/ctx)\s+([^\s]*)$", text)
+        if ctx_match:
+            prefix = ctx_match.group(2).lower()
+            start_pos = -len(ctx_match.group(2))
+            ctx_sz = self._ctx_size_getter() if self._ctx_size_getter is not None else 8192
+            cands = [
+                (label, f"{val} tokens")
+                for label, val in (("2k", 2048), ("4k", 4096), ("8k", 8192), ("16k", 16384))
+                if val <= ctx_sz
+            ]
+            cands.append(("reset", "restore preset ctx_size"))
             return [(tok, desc, start_pos) for tok, desc in cands if tok.startswith(prefix)]
 
         # Check /command at start or after space
@@ -1205,6 +1238,34 @@ def run_interactive_tui(
                             console.print(f"[green]Removed matching attachment(s) for '{arg}'.[/green]")
                         else:
                             console.print(f"[yellow]No queued attachment matching '{arg}'.[/yellow]")
+                elif cmd == "/ctx":
+                    preset_ctx = _resolve_preset_ctx_size(models_ini, session.preset, fallback=8192)
+                    if not arg:
+                        ov_str = str(session.ctx_override) if session.ctx_override is not None else "none"
+                        console.print(f"Active ctx_size: [bold]{session.ctx_size}[/bold] (preset={preset_ctx}, override={ov_str})")
+                    elif arg.lower() == "reset":
+                        session.ctx_override = None
+                        session.ctx_size = preset_ctx
+                        session.save()
+                        console.print(f"[green]Restored ctx_size to preset default ({preset_ctx}).[/green]")
+                    else:
+                        raw_ctx = arg.strip().lower()
+                        try:
+                            new_ctx = int(float(raw_ctx[:-1]) * 1024) if raw_ctx.endswith("k") else int(raw_ctx)
+                        except ValueError:
+                            console.print(f"[red]Error: Invalid /ctx value '{arg}'. Use an integer, '8k', or 'reset'.[/red]")
+                            break
+                        if new_ctx < 512 or new_ctx > preset_ctx:
+                            console.print(f"[red]Error: /ctx must be between 512 and {preset_ctx} (preset max).[/red]")
+                            break
+                        session.ctx_override = new_ctx
+                        session.ctx_size = new_ctx
+                        max_ac = max(256, int(new_ctx * 0.75))
+                        if session.autocompact_target is not None and session.autocompact_target > max_ac:
+                            session.autocompact_target = max_ac
+                            console.print(f"[yellow]Re-clamped auto-cap to {max_ac} tokens (75% of {new_ctx}).[/yellow]")
+                        session.save()
+                        console.print(f"[green]Session ctx_size overridden to {new_ctx} (preset max {preset_ctx}).[/green]")
                 elif cmd in ("/compress", "/compact"):
                     if arg:
                         try:
