@@ -186,6 +186,7 @@ class ChatSession:
     ctx_override: int | None = None
     dict_table: dict[str, str] = field(default_factory=dict)
     last_dict_saved_tokens: int = 0
+    total_compacted_tokens: int = 0
     messages: list[ChatMessage] = field(default_factory=list)
 
     def __post_init__(self) -> None:
@@ -224,6 +225,8 @@ class ChatSession:
                 loaded_ctx = min(loaded_ctx_ov, loaded_ctx)
             raw_dict = data.get("dict_table")
             loaded_dict = {str(k): str(v) for k, v in raw_dict.items()} if isinstance(raw_dict, dict) else {}
+            raw_compacted = data.get("total_compacted_tokens", 0)
+            loaded_compacted = int(raw_compacted) if isinstance(raw_compacted, int) and raw_compacted >= 0 else 0
             return cls(
                 workspace=workspace,
                 session_id=session_id,
@@ -233,6 +236,7 @@ class ChatSession:
                 autocompact_target=loaded_ac,
                 ctx_override=loaded_ctx_ov,
                 dict_table=loaded_dict,
+                total_compacted_tokens=loaded_compacted,
                 messages=msgs,
             )
         resolved_ctx = _resolve_preset_ctx_size(models_ini, preset, fallback=ctx_size) if models_ini is not None else ctx_size
@@ -266,6 +270,7 @@ class ChatSession:
             "autocompact_target": self.autocompact_target,
             "ctx_override": self.ctx_override,
             "dict_table": self.dict_table,
+            "total_compacted_tokens": self.total_compacted_tokens,
             "messages": [asdict(m) for m in sanitised_msgs],
         }
         atomic_write_text(path, json.dumps(payload, indent=2, ensure_ascii=False))
@@ -397,6 +402,9 @@ class ChatSession:
             cur_toks = sum(estimate_message_tokens(m) for m in self.messages)
             if cur_toks > self.autocompact_target:
                 self.messages = shrink_messages_to_budget(self.messages, max_tokens=self.autocompact_target)
+                after_toks = sum(estimate_message_tokens(m) for m in self.messages)
+                if cur_toks > after_toks:
+                    self.total_compacted_tokens += cur_toks - after_toks
                 if self.dict_table:
                     from llama_mcp_bridge.dict_interner import SessionDictInterner
 
@@ -997,6 +1005,8 @@ def run_interactive_tui(
             bar += f" • auto-cap: {session.autocompact_target}"
         if session.last_dict_saved_tokens > 0:
             bar += f" • dict: -{session.last_dict_saved_tokens} tok"
+        if session.total_compacted_tokens > 0:
+            bar += f" • compact: -{session.total_compacted_tokens} tok"
         return bar
 
     read_line = _make_prompt_reader(
@@ -1250,7 +1260,15 @@ def run_interactive_tui(
                     preset_ctx = _resolve_preset_ctx_size(models_ini, session.preset, fallback=8192)
                     if not arg:
                         ov_str = str(session.ctx_override) if session.ctx_override is not None else "none"
-                        console.print(f"Active ctx_size: [bold]{session.ctx_size}[/bold] (preset={preset_ctx}, override={ov_str})")
+                        compact_str = (
+                            f", compacted=-{session.total_compacted_tokens} tok"
+                            if session.total_compacted_tokens > 0
+                            else ""
+                        )
+                        console.print(
+                            f"Active ctx_size: [bold]{session.ctx_size}[/bold] "
+                            f"(preset={preset_ctx}, override={ov_str}{compact_str})"
+                        )
                     elif arg.lower() == "reset":
                         session.ctx_override = None
                         session.ctx_size = preset_ctx
@@ -1297,8 +1315,11 @@ def run_interactive_tui(
                         interner.prune_orphaned_symbols([{"role": m.role, "content": m.content} for m in session.messages])
                         session.dict_table = interner.dict_table
                     after_toks = sum(estimate_message_tokens(m) for m in session.messages)
+                    if before_toks > after_toks:
+                        session.total_compacted_tokens += before_toks - after_toks
                     session.save()
-                    console.print(f"[green]Compressed {before_toks} → {after_toks} tokens (target ≤ {target_toks}).[/green]")
+                    cum_str = f" (total compacted: -{session.total_compacted_tokens} tok)" if session.total_compacted_tokens > 0 else ""
+                    console.print(f"[green]Compressed {before_toks} → {after_toks} tokens (target ≤ {target_toks}){cum_str}.[/green]")
                 elif cmd in ("/autocompact", "/autocompress"):
                     if not arg:
                         status_str = f"{session.autocompact_target} tokens" if session.autocompact_target is not None else "off"
@@ -1319,6 +1340,9 @@ def run_interactive_tui(
                         cur_toks = sum(estimate_message_tokens(m) for m in session.messages)
                         if cur_toks > target_toks:
                             session.messages = shrink_messages_to_budget(session.messages, max_tokens=target_toks)
+                            after_toks = sum(estimate_message_tokens(m) for m in session.messages)
+                            if cur_toks > after_toks:
+                                session.total_compacted_tokens += cur_toks - after_toks
                             if session.dict_table:
                                 from llama_mcp_bridge.dict_interner import SessionDictInterner
 

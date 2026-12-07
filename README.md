@@ -145,7 +145,7 @@ llama-mcp-install --check-update
 ```
 
 #### Slow Context Growth (`llama-mcp-chat`)
-`llama-mcp-chat` keeps context growth slow across long sessions by treating queued `@file` and `/file` slices as **ephemeral per turn**—file contents are injected into the active prompt only and never persisted into session history. A live bottom-toolbar context meter tracks token usage (`ctx: <used> / <ctx_size> (<pct>%) • +<delta> tok last turn`), with `/compress [target]` for manual trimming and optional `/autocompact [target|off]` if you want a persistent post-turn ceiling.
+`llama-mcp-chat` keeps context growth slow across long sessions by treating queued `@file` and `/file` slices as **ephemeral per turn**—file contents are injected into the active prompt only and never persisted into session history—and by applying lossless pre-flight `[DICT]` symbol interning (`⟦F<n>⟧`, `⟦S<n>⟧`, `⟦Q<n>⟧`) with revision-keyed slice coalescing. A live bottom-toolbar context meter tracks token usage (`ctx: <used> / <ctx_size> (<pct>%) • +<delta> tok last turn`), with `/ctx [tokens|reset]` for mid-session budget overrides, `/compress [target]` for manual trimming, and optional `/autocompact [target|off]`.
 
 See [docs/models.md](docs/models.md) and [docs/cli.md](docs/cli.md) for the full command reference.
 

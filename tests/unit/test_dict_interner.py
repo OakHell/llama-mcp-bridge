@@ -118,3 +118,30 @@ def test_dict_interner_post_compaction_gc_evicts_orphaned_symbols() -> None:
     evicted = interner.prune_orphaned_symbols([{"role": "user", "content": f"Only {long_path} left."}])
     assert evicted == ["F1"]
     assert interner.dict_table == {}
+
+
+def test_t46_kv_prefix_invariance_and_sublinear_repo_traversal() -> None:
+    interner = SessionDictInterner()
+    p1 = "src/llama_mcp_bridge/very_long_repository_module_alpha.py"
+    p2 = "src/llama_mcp_bridge/very_long_repository_module_beta.py"
+    stem = "Please audit the error handling and edge cases in"
+
+    history: list[dict[str, str]] = [
+        {"role": "system", "content": "You are a code reviewer."},
+        {"role": "user", "content": f"{stem} {p1} lines 100-145 and {p1} lines 100-145."},
+        {"role": "assistant", "content": f"Reviewed {p1} lines 100-145."},
+    ]
+    res1 = interner.intern_messages(history)
+    turn1_user_prefix = res1.messages[1]["content"]
+
+    # Subsequent turn adds new content without mutating earlier turn's interned prefix
+    history.append({"role": "user", "content": f"{stem} {p2} lines 200-245 and {p2} lines 200-245."})
+    history.append({"role": "assistant", "content": f"Reviewed {p2} lines 200-245."})
+    res2 = interner.intern_messages(history)
+    assert res2.messages[1]["content"] == turn1_user_prefix
+
+    # Verify net token savings across multi-turn traversal
+    raw_chars = sum(len(m["content"]) for m in history)
+    interned_chars = sum(len(m["content"]) for m in res2.messages)
+    assert interned_chars < raw_chars
+    assert res2.saved_tokens > 0

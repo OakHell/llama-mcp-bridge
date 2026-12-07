@@ -352,6 +352,9 @@ def test_tui_context_meter_compress_floor_and_autocompact_lifecycle(
         reply = session.send("final question")
     assert reply == "ok"
     assert sum(estimate_message_tokens(m) for m in session.messages) <= 1024
+    assert session.total_compacted_tokens > 0
+    reloaded_ac = ChatSession.load(tmp_path, "ac-life", preset="coder", models_ini=models_ini)
+    assert reloaded_ac.total_compacted_tokens == session.total_compacted_tokens
 
     # 2. Live context meter toolbar formatting, /compress 128 system-prompt floor, /autocompact off, and /preset re-clamp
     captured_toolbar = []

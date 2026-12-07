@@ -1,5 +1,9 @@
 # Changelog
 
+## [1.8.0] - 2026-12-07
+
+- **Added:** Interactive `/ctx [tokens|reset]` session budget override (`F44b`), append-only pre-flight `[DICT]` symbol interning (`⟦F<n>⟧` file paths, `⟦S<n>⟧` slice spans, `⟦Q<n>⟧` prompt stems) with fenced/inline code exclusion and bijective collision escaping (`F47`), revision-keyed slice interval coalescing (`RevisionSliceTracker`, `F48`), post-compaction `[DICT]` garbage collection, and live TUI toolbar savings indicators (`dict: -N tok`, `compact: -N tok`).
+
 ## [1.7.2] - 2026-12-07
 
 - **Added:** Live TUI context meter (`ctx: <used> / <ctx_size> (<pct>%) • +<delta> tok last turn`), target-aware `/compress [target]` (supporting raw tokens, `2k`, or `25%` clamped to `75%` of `ctx_size`), and persistent `/autocompact [target|off]` with automatic re-clamping on `/preset` switches in `chat_lite.py`.
