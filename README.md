@@ -12,6 +12,8 @@ Hardware-aware local LLM MCP bridge powered by `llama.cpp` router mode.
 **Requires Python >= 3.11.**
 
 ![Interactive Chat TUI Demo](https://github.com/OakHell/llama-mcp-bridge/releases/download/demo-assets/chat.gif)
+> **220 tokens total after two full-repo queries.**  
+> With `/inspect on` and hybrid BM25 + embeddings active, `llama-mcp-chat` locates `hygiene.py` and `clean_mcp_output` with zero manual `@file` hints, switches presets mid-session (`digest` → `coder`), and discards raw file payloads after each turn—leaving session context at **220 tokens** instead of blowing past VRAM limits.
 
 <details>
 <summary>Demo: Install & Preset Inventory (llama-mcp-models)</summary>
