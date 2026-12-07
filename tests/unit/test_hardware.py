@@ -55,3 +55,31 @@ def test_hardware_snapshot_asymmetric_multi_gpu_properties() -> None:
     snap = get_hardware_snapshot(residency="moderate", profile=prof, devices=[rtx, arc])
     assert snap.has_multi_gpu is True
     assert snap.is_asymmetric_multi_gpu is True
+
+
+def test_detect_devices_headless_ci_and_mocked_backends(monkeypatch) -> None:
+    from unittest.mock import MagicMock
+
+    from llama_mcp_bridge.hardware import detect_devices
+
+    # 1. Headless CI: all vendor CLIs missing -> empty list, no crash
+    monkeypatch.setattr("subprocess.run", MagicMock(side_effect=FileNotFoundError("no cli")))
+    assert detect_devices() == []
+
+    # 2. Mocked nvidia-smi + sycl-ls + vulkaninfo --summary with duplicate RTX
+    def fake_run(cmd, **_kwargs):
+        res = MagicMock(returncode=0)
+        if cmd[0] == "nvidia-smi":
+            res.stdout = "0, NVIDIA GeForce RTX 4060, 8192, 7800\n"
+        elif cmd[0] == "sycl-ls":
+            res.stdout = "[level_zero:gpu] Intel(R) Arc(TM) A770 Graphics\n"
+        elif cmd[0] == "vulkaninfo":
+            res.stdout = "deviceName = NVIDIA GeForce RTX 4060\ndeviceName = Intel(R) Arc(TM) A770 Graphics\n"
+        return res
+
+    monkeypatch.setattr("subprocess.run", fake_run)
+    devs = detect_devices()
+    assert len(devs) == 2
+    assert devs[0].backend == "cuda"
+    assert "vulkan" in devs[0].backends
+    assert devs[1].backend == "sycl"

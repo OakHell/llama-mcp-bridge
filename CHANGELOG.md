@@ -1,5 +1,9 @@
 # Changelog
 
+## [1.9.0] - 2026-12-07
+
+- **Added:** Multi-GPU & multi-architecture `DeviceInfo` topology discovery (`hardware.py`), interactive & `--no-prompt` multi-GPU setup wizard (`--configure-devices`, `installer.py`, `models_cli.py`), per-preset `execution_mode`/`backend`/`device`/`tensor_split` routing with concurrent `MultiServerPool` (`config.py`, `supervisor.py`), and `profiler.py` (`TelemetryStore`, `CPU_Mapped` spillover watchdog with `>= 3` completion hysteresis, `--profile`, `--tune`).
+
 ## [1.8.0] - 2026-12-07
 
 - **Added:** Interactive `/ctx [tokens|reset]` session budget override (`F44b`), append-only pre-flight `[DICT]` symbol interning (`⟦F<n>⟧` file paths, `⟦S<n>⟧` slice spans, `⟦Q<n>⟧` prompt stems) with fenced/inline code exclusion and bijective collision escaping (`F47`), revision-keyed slice interval coalescing (`RevisionSliceTracker`, `F48`), post-compaction `[DICT]` garbage collection, and live TUI toolbar savings indicators (`dict: -N tok`, `compact: -N tok`).
