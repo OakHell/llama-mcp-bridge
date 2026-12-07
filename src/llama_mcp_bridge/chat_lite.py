@@ -463,6 +463,7 @@ _COMMAND_HINTS: dict[str, tuple[str, str]] = {
     "/autocompact": ("Auto-compact after turns", "[tokens|%|off]"),
     "/autocompress": ("Alias for /autocompact", "[tokens|%|off]"),
     "/ctx": ("Override or reset session ctx_size", "[tokens|reset]"),
+    "/tools": ("List configured custom tools", ""),
     "/clear": ("Clear terminal screen (keeps history)", ""),
     "/history": ("Show current session messages", ""),
     "/reset": ("Clear current session messages", ""),
@@ -1256,6 +1257,18 @@ def run_interactive_tui(
                             console.print(f"[green]Removed matching attachment(s) for '{arg}'.[/green]")
                         else:
                             console.print(f"[yellow]No queued attachment matching '{arg}'.[/yellow]")
+                elif cmd == "/tools":
+                    from llama_mcp_bridge.custom_tools import load_custom_tools
+
+                    tools_ini_path = (models_ini.parent if models_ini is not None else session.workspace) / "tools.ini"
+                    tools_map = load_custom_tools(tools_ini_path)
+                    if not tools_map:
+                        console.print("[dim]No custom tools configured in tools.ini.[/dim]")
+                    else:
+                        for t_name, t_spec in sorted(tools_map.items()):
+                            state = "[green]enabled[/green]" if t_spec.enabled else "[yellow]disabled[/yellow]"
+                            wr = "rw" if t_spec.allow_write else "ro"
+                            console.print(f"• [bold]{t_name}[/bold] ({state}, {wr}): {t_spec.description or t_spec.command}")
                 elif cmd == "/ctx":
                     preset_ctx = _resolve_preset_ctx_size(models_ini, session.preset, fallback=8192)
                     if not arg:

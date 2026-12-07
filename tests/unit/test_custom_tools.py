@@ -102,3 +102,29 @@ max_output_bytes = 256
     monkeypatch.setattr("subprocess.run", MagicMock(side_effect=subprocess.TimeoutExpired(cmd="wc", timeout=5)))
     with pytest.raises(subprocess.TimeoutExpired):
         reg.execute("linecount", {"target": "note.txt"}, workspace_root=tmp_path, global_enabled=True, runtime_opt_in=True)
+
+
+def test_tools_example_ini_defaults_disabled_and_audit_event(tmp_path: Path) -> None:
+    from llama_mcp_bridge.enterprise.audit import AuditLogger
+
+    example_ini = Path(__file__).resolve().parents[2] / "tools.example.ini"
+    specs = load_custom_tools(example_ini)
+    assert {"pytest_targeted", "ruff_check", "git_status_short"} <= set(specs.keys())
+    for spec in specs.values():
+        assert spec.enabled is False
+        assert spec.allow_write is False
+
+    logger = AuditLogger(log_path=tmp_path / "audit.jsonl")
+    try:
+        ev = logger.record_custom_tool(
+            tool_name="ruff_check",
+            allowed=True,
+            exit_code=0,
+            duration_ms=12.34,
+            workspace=str(tmp_path),
+        )
+        assert ev["event"] == "custom_tool_exec"
+        assert ev["allowed"] is True
+        assert ev["exit_code"] == 0
+    finally:
+        logger.close()

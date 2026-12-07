@@ -72,6 +72,27 @@ class AuditLogger:
         self._logger.info(json.dumps(entry, sort_keys=True))
         return entry
 
+    def record_custom_tool(
+        self,
+        *,
+        tool_name: str,
+        allowed: bool,
+        exit_code: int | None = None,
+        duration_ms: float = 0.0,
+        workspace: str = "",
+    ) -> dict[str, Any]:
+        """Emit a structured ``custom_tool_exec`` audit event (never logging raw secrets)."""
+        entry: dict[str, Any] = {
+            "event": "custom_tool_exec",
+            "tool": tool_name,
+            "allowed": allowed,
+            "exit_code": exit_code,
+            "duration_ms": round(duration_ms, 2),
+            "workspace": workspace,
+        }
+        self._logger.info(json.dumps(entry, sort_keys=True))
+        return entry
+
     def close(self) -> None:
         """Flush and close the underlying RotatingFileHandler."""
         self._handler.flush()
