@@ -469,6 +469,8 @@ def main() -> None:
     parser.add_argument("--import-lmstudio", action="store_true", help="Import GGUF models from LM Studio into canonical/preset layout.")
     parser.add_argument("--lmstudio-dir", type=str, default="", help="Explicit LM Studio models directory override.")
     parser.add_argument("--configure-devices", action="store_true", help="Run the multi-GPU device routing wizard.")
+    parser.add_argument("--profile", action="store_true", help="Show per-preset runtime offload and throughput telemetry.")
+    parser.add_argument("--tune", action="store_true", help="Emit concrete models.ini tuning recommendations from telemetry.")
     parser.add_argument(
         "--tune-mode",
         choices=["conservative", "approximate"],

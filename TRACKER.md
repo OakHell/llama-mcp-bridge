@@ -33,7 +33,7 @@
   - Upgrade `HardwareSnapshot` from a mono-architecture probe to a multi-device `DeviceInfo` inventory (`device_id`, `name`, `vendor`, `backend` [`cuda` | `vulkan` | `rocm` | `sycl` | `metal` | `cpu`], `device_type` [`discrete` | `integrated` | `cpu`], `vram_total_mb`, `vram_free_mb`, `compute_score`) with runtime re-probing (`refresh()`) for hot-plugged eGPUs or driver changes.
   - Probe NVIDIA (`nvidia-smi`), AMD (`rocm-smi` / sysfs), Intel (`sycl-ls` / DRM sysfs), Apple Silicon (`system_profiler`), and Vulkan (`vulkaninfo --summary`), deduplicating physical cards across native and Vulkan backends while preserving backend capability flags.
   - Detect multi-GPU asymmetry (`has_multi_gpu`, `is_asymmetric_multi_gpu`), e.g. high-VRAM/moderate-compute GPU (16 GB Intel Arc) paired with high-compute/lower-VRAM GPU (8 GB NVIDIA RTX) or dGPU + iGPU.
-- [ ] **F41b — Interactive & `--no-prompt` multi-GPU setup wizard (`install.py`, `models_cli.py`):**
+- [ ] **F41b — Interactive & `--no-prompt` multi-GPU setup wizard (`installer.py`, `models_cli.py`):**
   - Trigger automatically during `llama-mcp-install` (and on demand via `llama-mcp-models --configure-devices`) whenever `>= 2` GPUs are detected.
   - Present a hardware topology summary table (device index, vendor/model, backend, total/free VRAM, compute tier) and offer four routing profiles:
     1. **Role-Specialized `multi-server` Routing (Recommended for Asymmetric / Cross-Vendor Rigs):** Pin latency-sensitive presets (`coder`, `coder_fast`) to the high-compute GPU (`CUDA`) and large-context/heavyweight presets (`digest`, `reasoner`, `embed`) to the high-VRAM GPU (`Vulkan` / `SYCL`) on separate concurrent ports.

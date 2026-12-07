@@ -1143,5 +1143,21 @@ def main() -> None:
     print("Manage, add, or remove models anytime with: llama-mcp-models")
 
 
+def maybe_configure_multi_gpu(
+    snapshot: object,
+    *,
+    no_prompt: bool = False,
+    dry_run: bool = False,
+) -> dict[str, dict[str, str]]:
+    """Invoke the multi-GPU setup wizard when ``snapshot.has_multi_gpu`` is True."""
+    if not getattr(snapshot, "has_multi_gpu", False):
+        return {}
+    if dry_run:
+        return {}
+    from llama_mcp_bridge.models_cli import run_multi_gpu_wizard
+
+    return run_multi_gpu_wizard(list(getattr(snapshot, "devices", [])), no_prompt=no_prompt)
+
+
 if __name__ == "__main__":
     main()
