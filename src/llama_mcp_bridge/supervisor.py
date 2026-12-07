@@ -764,3 +764,75 @@ def materialize_server_models_ini(models_ini: Path | str) -> Path:
     with _SERVER_MODELS_INI_LOCK:
         atomic_write_bytes(out_path, content_bytes, skip_if_unchanged=True)
     return out_path
+
+
+_VALID_EXECUTION_MODES = frozenset({"isolated", "combined", "multi-server"})
+
+
+def resolve_device_launch_args(
+    *,
+    backend: str = "",
+    device: str = "",
+    tensor_split: str = "",
+    execution_mode: str = "isolated",
+) -> tuple[list[str], dict[str, str]]:
+    """Translate preset device routing into ``llama-server`` CLI flags and env isolation."""
+    mode = (execution_mode or "isolated").strip().lower()
+    if mode not in _VALID_EXECUTION_MODES:
+        raise ValueError(
+            f"Unsupported execution_mode '{execution_mode}'. Expected one of: isolated, combined, multi-server."
+        )
+    b = backend.strip().lower()
+    d = device.strip()
+    ts = tensor_split.strip()
+
+    if ts and ("," in b or (b and d and ":" in d and d.split(":", 1)[0].lower() != b)):
+        raise ValueError(
+            f"Invalid cross-native-backend tensor_split='{ts}' for backend='{b}', device='{d}'. "
+            "Use execution_mode='multi-server' to route presets across heterogeneous backends."
+        )
+
+    cli_args: list[str] = []
+    env: dict[str, str] = {}
+    if d:
+        cli_args.extend(["--device", d])
+        dev_idx = d.split(":", 1)[1] if ":" in d else d
+        if b == "cuda":
+            env["CUDA_VISIBLE_DEVICES"] = dev_idx
+        elif b == "vulkan":
+            env["GGML_VK_VISIBLE_DEVICES"] = dev_idx
+        elif b == "sycl":
+            env["ONEAPI_DEVICE_SELECTOR"] = f"level_zero:{dev_idx}"
+    if ts:
+        cli_args.extend(["--tensor-split", ts])
+    return cli_args, env
+
+
+class MultiServerPool:
+    """Manage concurrent ``multi-server`` backend pools across distinct local ports."""
+
+    def __init__(self, base_port: int = 8081) -> None:
+        self._base_port = base_port
+        self._pools: dict[str, dict[str, Any]] = {}
+
+    def assign_port(self, pool_key: str, *, device_id: str = "", vram_mb: int = 0) -> int:
+        """Assign or return a deterministic local port for *pool_key*."""
+        if pool_key in self._pools:
+            return int(self._pools[pool_key]["port"])
+        port = self._base_port + len(self._pools)
+        self._pools[pool_key] = {
+            "port": port,
+            "device_id": device_id,
+            "vram_mb": vram_mb,
+            "healthy": True,
+        }
+        return port
+
+    def get_pool(self, pool_key: str) -> dict[str, Any] | None:
+        return self._pools.get(pool_key)
+
+    def shutdown_all(self) -> int:
+        """Mark all pools stopped and return count."""
+        count = len(self._pools)
+        self._pools.clear()
+        return count

@@ -359,6 +359,10 @@ class PresetSpec:
     model_path: str
     is_embedding_only: bool
     raw_options: Mapping[str, str]
+    execution_mode: str = "isolated"
+    backend: str = ""
+    device: str = ""
+    tensor_split: str = ""
 
 
 @dataclass(frozen=True)
@@ -446,6 +450,10 @@ def _build_ini_snapshot(models_ini: Path, mtime_ns: int, size: int) -> IniSnapsh
             model_path=model_path,
             is_embedding_only=is_emb_only,
             raw_options=MappingProxyType(merged),
+            execution_mode=merged.get("execution_mode", "isolated").strip().lower() or "isolated",
+            backend=merged.get("backend", "").strip().lower(),
+            device=merged.get("device", "").strip(),
+            tensor_split=merged.get("tensor_split", "").strip(),
         )
 
     return IniSnapshot(

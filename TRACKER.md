@@ -13,19 +13,19 @@
 ## Active Backlog (`v1.8.0` – `v1.11.0`)
 
 ### `v1.8.0` — Lossless Session Dictionary Interning & Interval Coalescing (Sub-Linear Chat Compression)
-- [ ] **F44b — Interactive `/ctx <tokens>` session budget override (`chat_lite.py`):**
+- [x] **F44b — Interactive `/ctx <tokens>` session budget override (`chat_lite.py`):**
   - Add `/ctx <tokens>` (and `/ctx reset`) slash command in `llama-mcp-chat` so users can inspect or dynamically tighten/restore `session.ctx_size` mid-session for compaction or VRAM relief without editing `models.ini`.
-- [ ] **F47 — Append-only session `[DICT]` symbol interner (`chat_lite.py`):**
+- [x] **F47 — Append-only session `[DICT]` symbol interner (`chat_lite.py`):**
   - Implement a deterministic, lossless pre-flight serializer over session history that interns repeated file paths (`⟦F1⟧`), slice coordinates (`⟦S1⟧`), and repeated prompt/task stems (`⟦Q1⟧`) into an append-only `[DICT]...[/DICT]` header block while keeping on-disk `session.json` human-readable.
   - Gate symbol promotion behind a strict net-savings threshold (`uses >= 2` and `saved_tokens >= 6`) verified via `/tokenize` so dictionary overhead never increases prompt token count, and preserve append-only symbol IDs across turns to protect `llama.cpp` KV-cache prefix reuse.
   - Strictly bypass fenced code blocks (` ``` `) and inline code spans so source code literals and identifiers are never altered.
   - Guarantee bijective round-trip encoding: skip any symbol ID whose literal (`⟦F<n>⟧` / `⟦S<n>⟧` / `⟦Q<n>⟧`) already exists in prior un-interned text, and escape any post-allocation literal collision in subsequent turns (`\⟦F1⟧`, declared in `[DICT]` header) without mutating earlier KV-cached turns.
-- [ ] **F48 — Revision-keyed slice interval coalescing & pointer deduplication (`chat_lite.py`, `discovery.py`):**
+- [x] **F48 — Revision-keyed slice interval coalescing & pointer deduplication (`chat_lite.py`, `discovery.py`):**
   - Key slice intervals by `(canonical_path, file_revision_fingerprint)` (`st_mtime_ns` + `st_size` / SHA-256 prefix) so overlapping or adjacent line ranges (e.g., `100-145` + `130-175` -> `100-175`) coalesce only within the same file revision and never merge across mid-session edits.
   - Tag or prune superseded slice pointers when a file's revision fingerprint changes, and surface lossless dictionary savings (`dict_saved_tok`) in the persistent `llama-mcp-chat` TUI context meter alongside active token count and per-turn delta.
-- [ ] **T46 — Unit & KV-prefix stability tests for `[DICT]` interning, interval coalescing & `/ctx` (`tests/`):**
+- [x] **T46 — Unit & KV-prefix stability tests for `[DICT]` interning, interval coalescing & `/ctx` (`tests/`):**
   - Cover `/ctx <tokens>` / `/ctx reset` session overrides, net-savings break-even gating (`uses < 2` untouched), append-only ID stability across multi-turn sessions, fenced/inline code exclusion (ensuring `⟦F1⟧` never leaks into code snippets), pre- and post-allocation `⟦F1⟧`/`⟦S1⟧`/`⟦Q1⟧` literal collision handling (bijective round-trip + KV-prefix invariance), revision-keyed interval merging vs. post-edit invalidation, and verifiable sub-linear token growth across multi-turn repository traversals.
-- [ ] **D70 — Document lossless `[DICT]` compression, `/ctx` & sub-linear context growth (`docs/chat-tui.md`, `docs/cli.md`, `README.md`):**
+- [x] **D70 — Document lossless `[DICT]` compression, `/ctx` & sub-linear context growth (`docs/chat-tui.md`, `docs/cli.md`, `README.md`):**
   - Document how `[DICT]` symbol interning (`⟦F1⟧`/`⟦S1⟧`/`⟦Q1⟧`), revision-keyed slice interval coalescing, and `/ctx` combine with Ephemeral Slice Memory to keep multi-turn repository chats verifiably sub-linear.
 
 ### `v1.9.0` — Multi-GPU Topology, Setup Wizard, Runtime Profiling & Spillover Watchdog

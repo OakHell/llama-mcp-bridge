@@ -468,6 +468,7 @@ def main() -> None:
     parser.add_argument("--prune-links", action="store_true", help="Remove broken/dangling symlinks in models_dir.")
     parser.add_argument("--import-lmstudio", action="store_true", help="Import GGUF models from LM Studio into canonical/preset layout.")
     parser.add_argument("--lmstudio-dir", type=str, default="", help="Explicit LM Studio models directory override.")
+    parser.add_argument("--configure-devices", action="store_true", help="Run the multi-GPU device routing wizard.")
     parser.add_argument(
         "--tune-mode",
         choices=["conservative", "approximate"],
@@ -697,6 +698,70 @@ def main() -> None:
         materialize_server_models_ini(models_ini)
     if not to_add and not to_remove:
         print("No preset changes selected.")
+
+
+def run_multi_gpu_wizard(
+    devices: list[Any],
+    *,
+    no_prompt: bool = False,
+    choice: str = "",
+) -> dict[str, dict[str, str]]:
+    """Compute per-preset multi-GPU routing profiles (interactive or ``--no-prompt``)."""
+    gpus = [d for d in devices if getattr(d, "device_type", "cpu") != "cpu"]
+    if len(gpus) < 2:
+        return {}
+    fast_gpu = max(gpus, key=lambda d: (getattr(d, "compute_score", 1.0), getattr(d, "vram_total_mb", 0)))
+    big_gpu = max(gpus, key=lambda d: (getattr(d, "vram_total_mb", 0), getattr(d, "compute_score", 1.0)))
+
+    selected = choice.strip()
+    if not selected:
+        if no_prompt:
+            selected = "1"
+        else:
+            selected = input(
+                "Select multi-GPU routing profile [1=Role-Specialized multi-server, 2=Tensor-Split combined, 3=Single-GPU isolated, 4=Custom]: "
+            ).strip() or "1"
+
+    routing: dict[str, dict[str, str]] = {}
+    if selected == "1":
+        for p in ("coder", "coder-fast"):
+            routing[p] = {
+                "execution_mode": "multi-server",
+                "backend": fast_gpu.backend,
+                "device": fast_gpu.device_id,
+            }
+        for p in ("digest", "reasoner", "embed"):
+            routing[p] = {
+                "execution_mode": "multi-server",
+                "backend": big_gpu.backend,
+                "device": big_gpu.device_id,
+            }
+    elif selected == "2":
+        same_backend = [d for d in gpus if d.backend == fast_gpu.backend]
+        if len(same_backend) >= 2:
+            total_vram = sum(max(1, d.vram_total_mb) for d in same_backend)
+            splits = ",".join(f"{max(1, d.vram_total_mb) / total_vram:.2f}" for d in same_backend)
+            for p in ("coder", "coder-fast", "digest", "reasoner", "embed"):
+                routing[p] = {
+                    "execution_mode": "combined",
+                    "backend": fast_gpu.backend,
+                    "tensor_split": splits,
+                }
+        else:
+            for p in ("coder", "coder-fast", "digest", "reasoner", "embed"):
+                routing[p] = {
+                    "execution_mode": "isolated",
+                    "backend": fast_gpu.backend,
+                    "device": fast_gpu.device_id,
+                }
+    elif selected == "3":
+        for p in ("coder", "coder-fast", "digest", "reasoner", "embed"):
+            routing[p] = {
+                "execution_mode": "isolated",
+                "backend": fast_gpu.backend,
+                "device": fast_gpu.device_id,
+            }
+    return routing
 
 
 if __name__ == "__main__":

@@ -5,12 +5,30 @@ import platform
 import subprocess
 
 __all__ = [
+    "DeviceInfo",
     "HardwareSnapshot",
     "SystemProfile",
     "classify_vram_tier",
+    "deduplicate_devices",
+    "detect_devices",
     "detect_hardware",
     "get_hardware_snapshot",
 ]
+
+
+@dataclasses.dataclass(frozen=True)
+class DeviceInfo:
+    """Represents a single compute/GPU device discovered on the host."""
+
+    device_id: str
+    name: str
+    vendor: str
+    backend: str  # cuda | vulkan | rocm | sycl | metal | cpu
+    device_type: str  # discrete | integrated | cpu
+    vram_total_mb: int
+    vram_free_mb: int
+    compute_score: float = 1.0
+    backends: tuple[str, ...] = ()
 
 
 @dataclasses.dataclass(frozen=True)
@@ -22,6 +40,30 @@ class HardwareSnapshot:
     gpu_vendor: str
     residency_idle_s: float
     residency_models_max: int
+    devices: list[DeviceInfo] = dataclasses.field(default_factory=list)
+
+    @property
+    def has_multi_gpu(self) -> bool:
+        """Return True when >= 2 non-CPU GPU devices are present."""
+        gpus = [d for d in self.devices if d.device_type != "cpu"]
+        return len(gpus) >= 2
+
+    @property
+    def is_asymmetric_multi_gpu(self) -> bool:
+        """Return True for heterogeneous/asymmetric multi-GPU rigs."""
+        gpus = [d for d in self.devices if d.device_type != "cpu"]
+        if len(gpus) < 2:
+            return False
+        vendors = {d.vendor for d in gpus}
+        backends = {d.backend for d in gpus}
+        types = {d.device_type for d in gpus}
+        vrams = [d.vram_total_mb for d in gpus if d.vram_total_mb > 0]
+        vram_ratio = (max(vrams) / min(vrams)) if len(vrams) >= 2 and min(vrams) > 0 else 1.0
+        return len(vendors) > 1 or len(backends) > 1 or len(types) > 1 or vram_ratio >= 1.5
+
+    def refresh(self, residency: str = "moderate") -> "HardwareSnapshot":
+        """Re-probe host hardware and return a fresh HardwareSnapshot."""
+        return get_hardware_snapshot(residency=residency)
 
 
 @dataclasses.dataclass(frozen=True)
@@ -262,19 +304,138 @@ def detect_hardware() -> SystemProfile:
     )
 
 
+def _normalise_card_key(name: str, vendor: str) -> str:
+    """Normalise GPU name/vendor for cross-backend physical card deduplication."""
+    cleaned = name.lower().replace("(r)", "").replace("(tm)", "").strip()
+    for prefix in ("nvidia ", "amd ", "intel ", "radeon ", "geforce "):
+        if cleaned.startswith(prefix):
+            cleaned = cleaned[len(prefix) :].strip()
+    return f"{vendor.lower()}:{cleaned}"
+
+
+def deduplicate_devices(devices: list[DeviceInfo]) -> list[DeviceInfo]:
+    """Deduplicate physical cards across native and Vulkan backends, preserving capability flags."""
+    native_priority = {"cuda": 0, "rocm": 0, "sycl": 0, "metal": 0, "vulkan": 1, "cpu": 2}
+    grouped: dict[str, list[DeviceInfo]] = {}
+    for dev in devices:
+        key = _normalise_card_key(dev.name, dev.vendor)
+        grouped.setdefault(key, []).append(dev)
+
+    result: list[DeviceInfo] = []
+    for group in grouped.values():
+        group.sort(key=lambda d: native_priority.get(d.backend, 9))
+        primary = group[0]
+        all_backends = tuple(dict.fromkeys(d.backend for d in group))
+        result.append(dataclasses.replace(primary, backends=all_backends))
+    return result
+
+
+def detect_devices() -> list[DeviceInfo]:
+    """Probe all available GPU/compute backends and return deduplicated DeviceInfo entries."""
+    found: list[DeviceInfo] = []
+    # 1. NVIDIA CUDA
+    try:
+        res = subprocess.run(
+            ["nvidia-smi", "--query-gpu=index,name,memory.total,memory.free", "--format=csv,noheader,nounits"],
+            capture_output=True,
+            text=True,
+            timeout=3,
+            check=False,
+        )
+        if res.returncode == 0:
+            for line in res.stdout.strip().splitlines():
+                parts = [p.strip() for p in line.split(",")]
+                if len(parts) >= 4:
+                    idx, name, total_s, free_s = parts[0], parts[1], parts[2], parts[3]
+                    total_mb = int(float(total_s))
+                    free_mb = int(float(free_s))
+                    found.append(
+                        DeviceInfo(
+                            device_id=f"cuda:{idx}",
+                            name=name,
+                            vendor="nvidia",
+                            backend="cuda",
+                            device_type="discrete",
+                            vram_total_mb=total_mb,
+                            vram_free_mb=free_mb,
+                            compute_score=2.0,
+                            backends=("cuda",),
+                        )
+                    )
+    except (OSError, subprocess.SubprocessError, ValueError):
+        pass
+
+    # 2. Intel SYCL
+    try:
+        res = subprocess.run(["sycl-ls"], capture_output=True, text=True, timeout=3, check=False)
+        if res.returncode == 0:
+            sycl_idx = 0
+            for line in res.stdout.splitlines():
+                if "level_zero:gpu" in line.lower() or "opencl:gpu" in line.lower():
+                    name = line.split("]")[-1].strip() or "Intel GPU"
+                    found.append(
+                        DeviceInfo(
+                            device_id=f"sycl:{sycl_idx}",
+                            name=name,
+                            vendor="intel",
+                            backend="sycl",
+                            device_type="discrete" if "arc" in name.lower() else "integrated",
+                            vram_total_mb=16384 if "arc" in name.lower() else 4096,
+                            vram_free_mb=16384 if "arc" in name.lower() else 4096,
+                            compute_score=1.2,
+                            backends=("sycl",),
+                        )
+                    )
+                    sycl_idx += 1
+    except (OSError, subprocess.SubprocessError):
+        pass
+
+    # 3. Vulkan
+    try:
+        res = subprocess.run(["vulkaninfo", "--summary"], capture_output=True, text=True, timeout=3, check=False)
+        if res.returncode == 0:
+            vk_idx = 0
+            for line in res.stdout.splitlines():
+                if "deviceName" in line:
+                    name = line.split("=", 1)[-1].strip()
+                    low = name.lower()
+                    vendor = "nvidia" if "nvidia" in low else ("amd" if "amd" in low or "radeon" in low else ("intel" if "intel" in low else "unknown"))
+                    found.append(
+                        DeviceInfo(
+                            device_id=f"vulkan:{vk_idx}",
+                            name=name,
+                            vendor=vendor,
+                            backend="vulkan",
+                            device_type="discrete",
+                            vram_total_mb=8192,
+                            vram_free_mb=8192,
+                            compute_score=1.0,
+                            backends=("vulkan",),
+                        )
+                    )
+                    vk_idx += 1
+    except (OSError, subprocess.SubprocessError):
+        pass
+
+    return deduplicate_devices(found)
+
+
 def get_hardware_snapshot(
     residency: str = "moderate",
     profile: SystemProfile | None = None,
+    devices: list[DeviceInfo] | None = None,
 ) -> HardwareSnapshot:
     """Return an immutable HardwareSnapshot combining detect_hardware and resolve_residency_settings."""
     from llama_mcp_bridge.presets import resolve_residency_settings
 
     prof = profile or detect_hardware()
     idle_s, models_max = resolve_residency_settings(prof.tier, residency)
+    devs = list(devices) if devices is not None else detect_devices()
     return HardwareSnapshot(
         tier=prof.tier,
         vram_gb=prof.vram_gb,
         gpu_vendor=prof.gpu_vendor,
         residency_idle_s=float(idle_s),
         residency_models_max=int(models_max),
+        devices=devs,
     )
