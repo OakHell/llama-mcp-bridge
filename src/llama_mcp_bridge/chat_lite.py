@@ -182,6 +182,7 @@ class ChatSession:
     preset: str = "digest"
     ctx_size: int = 8192
     reserve_tokens: int = 1024
+    autocompact_target: int | None = None
     messages: list[ChatMessage] = field(default_factory=list)
 
     def __post_init__(self) -> None:
@@ -212,12 +213,15 @@ class ChatSession:
             loaded_ctx = int(data.get("ctx_size", ctx_size))
             if models_ini is not None:
                 loaded_ctx = _resolve_preset_ctx_size(models_ini, loaded_preset, fallback=loaded_ctx)
+            raw_ac = data.get("autocompact_target")
+            loaded_ac = int(raw_ac) if isinstance(raw_ac, int) and raw_ac > 0 else None
             return cls(
                 workspace=workspace,
                 session_id=session_id,
                 preset=loaded_preset,
                 ctx_size=loaded_ctx,
                 reserve_tokens=int(data.get("reserve_tokens", reserve_tokens)),
+                autocompact_target=loaded_ac,
                 messages=msgs,
             )
         resolved_ctx = _resolve_preset_ctx_size(models_ini, preset, fallback=ctx_size) if models_ini is not None else ctx_size
@@ -248,6 +252,7 @@ class ChatSession:
             "preset": self.preset,
             "ctx_size": self.ctx_size,
             "reserve_tokens": self.reserve_tokens,
+            "autocompact_target": self.autocompact_target,
             "messages": [asdict(m) for m in sanitised_msgs],
         }
         atomic_write_text(path, json.dumps(payload, indent=2, ensure_ascii=False))
@@ -369,6 +374,10 @@ class ChatSession:
             return clean_reply
 
         self.messages.append(ChatMessage(role="assistant", content=clean_reply))
+        if self.autocompact_target is not None:
+            cur_toks = sum(estimate_message_tokens(m) for m in self.messages)
+            if cur_toks > self.autocompact_target:
+                self.messages = shrink_messages_to_budget(self.messages, max_tokens=self.autocompact_target)
         self.save()
         return clean_reply
 
@@ -416,7 +425,8 @@ _COMMAND_HINTS: dict[str, tuple[str, str]] = {
     "/find": ("Search workspace file paths", "<query>"),
     "/file": ("Fuzzy-match file picker", "[query]"),
     "/unfile": ("Remove queued @file attachments", "[index|path]"),
-    "/compress": ("Shrink session history", ""),
+    "/compress": ("Shrink session history", "[tokens|%]"),
+    "/autocompact": ("Auto-compact after turns", "[tokens|%|off]"),
     "/clear": ("Clear terminal screen (keeps history)", ""),
     "/history": ("Show current session messages", ""),
     "/reset": ("Clear current session messages", ""),
@@ -474,11 +484,37 @@ except ImportError:  # pragma: no cover
     _PTCompleter = object  # type: ignore[assignment,misc]
 
 
+def _parse_compact_target(raw: str, ctx_size: int) -> tuple[int, bool]:
+    """Parse '2000', '2k', or '25%' into (target_tokens, was_clamped_to_75pct)."""
+    s = raw.strip()
+    if not s:
+        raise ValueError("Empty compaction target.")
+    if s.isdigit():
+        value = int(s)
+    elif s[-1] in ("k", "K") and s[:-1].isdigit():
+        value = int(s[:-1]) * 1024
+    elif s.endswith("%"):
+        try:
+            pct = float(s[:-1])
+        except ValueError as exc:
+            raise ValueError(f"Invalid percentage target: {raw!r}") from exc
+        value = int(ctx_size * pct / 100.0)
+    else:
+        raise ValueError(f"Invalid compaction target {raw!r}; expected tokens (2000, 2k) or percent (25%).")
+    if value <= 0:
+        raise ValueError(f"Compaction target must be positive: {raw!r}")
+    max_target = max(1, int(ctx_size * 0.75))
+    if value > max_target:
+        return max_target, True
+    return value, False
+
+
 class ChatCompleter(_PTCompleter):
     """Live /command and @path /file completer (works standalone or via prompt_toolkit)."""
 
-    def __init__(self, sandbox_root: Path) -> None:
+    def __init__(self, sandbox_root: Path, *, ctx_size_getter: Any | None = None) -> None:
         self.sandbox_root = sandbox_root
+        self._ctx_size_getter = ctx_size_getter
 
     def _single_level_completions(
         self,
@@ -538,6 +574,24 @@ class ChatCompleter(_PTCompleter):
             start_pos = -len(raw)
             matches = [f for f in _list_workspace_files(self.sandbox_root) if q in f.lower()][:15]
             return [(m, "workspace file", start_pos) for m in matches]
+
+        # Check /compress or /autocompact <target>
+        compact_match = re.search(r"(?:^|\s)(/compress|/autocompact)\s+([^\s]*)$", text)
+        if compact_match:
+            cmd_name = compact_match.group(1).lower()
+            prefix = compact_match.group(2).lower()
+            start_pos = -len(compact_match.group(2))
+            ctx_sz = self._ctx_size_getter() if self._ctx_size_getter is not None else 8192
+            max_target = int(ctx_sz * 0.75)
+            cands: list[tuple[str, str]] = [
+                (label, f"~{val} tok")
+                for label, val in (("1k", 1024), ("2k", 2048), ("4k", 4096), ("8k", 8192))
+                if val <= max_target
+            ]
+            cands.extend([(pct, f"{int(ctx_sz * int(pct[:-1]) / 100)} tok") for pct in ("25%", "50%", "75%")])
+            if cmd_name == "/autocompact":
+                cands.append(("off", "disable auto-compaction"))
+            return [(tok, desc, start_pos) for tok, desc in cands if tok.startswith(prefix)]
 
         # Check /command at start or after space
         cmd_match = re.search(r"(?:^|\s)(/[^\s]*)$", text)
@@ -605,7 +659,13 @@ def _build_tui_key_bindings() -> Any:
     return kb
 
 
-def _make_prompt_reader(workspace: Path, sandbox_root: Path) -> Any:
+def _make_prompt_reader(
+    workspace: Path,
+    sandbox_root: Path,
+    *,
+    bottom_toolbar: Any | None = None,
+    ctx_size_getter: Any | None = None,
+) -> Any:
     """Return a line-reading callable using prompt_toolkit PromptSession when available."""
     if builtins.input is not _ORIG_INPUT or not sys.stdin.isatty():
         return builtins.input
@@ -617,10 +677,11 @@ def _make_prompt_reader(workspace: Path, sandbox_root: Path) -> Any:
         hist_path.parent.mkdir(parents=True, exist_ok=True)
         pt_session: Any = PromptSession(
             history=FileHistory(str(hist_path)),
-            completer=cast(Any, ChatCompleter(sandbox_root)),
+            completer=cast(Any, ChatCompleter(sandbox_root, ctx_size_getter=ctx_size_getter)),
             auto_suggest=cast(Any, ChatAutoSuggest()),
             complete_while_typing=True,
             key_bindings=_build_tui_key_bindings(),
+            bottom_toolbar=bottom_toolbar,
         )
         return pt_session.prompt
     except ImportError:
@@ -812,6 +873,7 @@ _BARE_COMMANDS = frozenset(
         "reset",
         "delete",
         "compress",
+        "autocompact",
         "clear",
         "help",
         "quit",
@@ -847,7 +909,8 @@ def _print_tui_help(console: Any | None = None) -> None:
         ("/find <query>", "Search workspace file paths"),
         ("/file [query]", "Fuzzy-match grid to pick @path[:start-end] for next prompt"),
         ("/unfile [idx|path]", "Remove queued @path attachment(s) (or /file clear)"),
-        ("/compress", "Shrink session history to fit context budget"),
+        ("/compress [tok|%]", "Shrink session history to fit target/budget"),
+        ("/autocompact [tok|%|off]", "Set post-turn auto-compaction ceiling"),
         ("/clear", "Clear terminal screen (keeps session history)"),
         ("/history", "Show current session messages"),
         ("/reset", "Clear messages in current session"),
@@ -883,7 +946,22 @@ def run_interactive_tui(
     active_embeddings = use_embeddings
     active_sandbox = sandbox_root if sandbox_root is not None else Path.cwd()
     state_ws = default_workspace or session.workspace
-    read_line = _make_prompt_reader(session.workspace, active_sandbox)
+    last_delta_tokens = 0
+
+    def _bottom_toolbar() -> str:
+        used = sum(estimate_message_tokens(m) for m in session.messages)
+        pct = min(100, int((used / max(1, session.ctx_size)) * 100))
+        bar = f"ctx: {used} / {session.ctx_size} ({pct}%) • +{last_delta_tokens} tok last turn"
+        if session.autocompact_target is not None:
+            bar += f" • auto-cap: {session.autocompact_target}"
+        return bar
+
+    read_line = _make_prompt_reader(
+        session.workspace,
+        active_sandbox,
+        bottom_toolbar=_bottom_toolbar,
+        ctx_size_getter=lambda: session.ctx_size,
+    )
     pending_inline_refs: list[str] = []
     presets_list = available_presets or []
 
@@ -1000,6 +1078,11 @@ def run_interactive_tui(
                     else:
                         session.preset = arg
                         session.ctx_size = _resolve_preset_ctx_size(models_ini, session.preset, fallback=session.ctx_size)
+                        max_ac = max(1, int(session.ctx_size * 0.75))
+                        if session.autocompact_target is not None and session.autocompact_target > max_ac:
+                            session.autocompact_target = max_ac
+                            session.save()
+                            console.print(f"[yellow]Re-clamped auto-cap to {max_ac} tokens (75% of {session.ctx_size}).[/yellow]")
                         save_tui_folder_state(state_ws, workspace=session.workspace, session_id=session.session_id, preset=session.preset)
                         console.print(f"[green]Switched preset to '{session.preset}'.[/green]")
                 elif cmd == "/workspace":
@@ -1121,16 +1204,46 @@ def run_interactive_tui(
                         else:
                             console.print(f"[yellow]No queued attachment matching '{arg}'.[/yellow]")
                 elif cmd == "/compress":
-                    before_msgs = len(session.messages)
+                    if arg:
+                        try:
+                            target_toks, clamped = _parse_compact_target(arg, session.ctx_size)
+                        except ValueError as exc:
+                            console.print(f"[red]Error: {exc}[/red]")
+                            break
+                        if clamped:
+                            console.print(f"[yellow]Clamped target to 75% ceiling ({target_toks} tokens).[/yellow]")
+                    else:
+                        target_toks = max(256, session.ctx_size - session.reserve_tokens)
                     before_toks = sum(estimate_message_tokens(m) for m in session.messages)
                     session.messages = shrink_messages_to_budget(
                         session.messages,
-                        max_tokens=max(256, session.ctx_size - session.reserve_tokens),
+                        max_tokens=target_toks,
                     )
-                    after_msgs = len(session.messages)
                     after_toks = sum(estimate_message_tokens(m) for m in session.messages)
                     session.save()
-                    console.print(f"[green]Compressed: {before_msgs} -> {after_msgs} messages, ~{before_toks} -> ~{after_toks} tokens.[/green]")
+                    console.print(f"[green]Compressed {before_toks} → {after_toks} tokens (target ≤ {target_toks}).[/green]")
+                elif cmd == "/autocompact":
+                    if not arg:
+                        status_str = f"{session.autocompact_target} tokens" if session.autocompact_target is not None else "off"
+                        console.print(f"Auto-compact: [bold]{status_str}[/bold]")
+                    elif arg.lower() == "off":
+                        session.autocompact_target = None
+                        session.save()
+                        console.print("[green]Auto-compact disabled.[/green]")
+                    else:
+                        try:
+                            target_toks, clamped = _parse_compact_target(arg, session.ctx_size)
+                        except ValueError as exc:
+                            console.print(f"[red]Error: {exc}[/red]")
+                            break
+                        if clamped:
+                            console.print(f"[yellow]Clamped auto-cap to 75% ceiling ({target_toks} tokens).[/yellow]")
+                        session.autocompact_target = target_toks
+                        cur_toks = sum(estimate_message_tokens(m) for m in session.messages)
+                        if cur_toks > target_toks:
+                            session.messages = shrink_messages_to_budget(session.messages, max_tokens=target_toks)
+                        session.save()
+                        console.print(f"[green]Auto-compact set to ≤ {target_toks} tokens.[/green]")
                 elif cmd == "/clear":
                     console.clear()
                     clear_header = (
@@ -1174,6 +1287,7 @@ def run_interactive_tui(
             pending_inline_refs.clear()
         prompt_to_send = _expand_inline_at_refs(prompt_to_send, active_sandbox)
 
+        before_turn_toks = sum(estimate_message_tokens(m) for m in session.messages)
         if sys.stdout.isatty():
             with console.status(f"Thinking ({session.preset})..."):
                 reply = session.send(
@@ -1195,6 +1309,7 @@ def run_interactive_tui(
                 use_embeddings=active_embeddings,
                 models_ini=models_ini,
             )
+        last_delta_tokens = max(0, sum(estimate_message_tokens(m) for m in session.messages) - before_turn_toks)
         console.print(Markdown(reply))
 
 

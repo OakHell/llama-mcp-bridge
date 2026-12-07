@@ -283,3 +283,33 @@ def test_chat_lite_turn_rollback_pinning_sandbox_and_ctx_sync(tmp_path: Path) ->
     loaded_new.save()
     reloaded = ChatSession.load(tmp_path, "new-ctx", models_ini=models_ini)
     assert reloaded.ctx_size == 16384
+
+
+def test_compact_target_parsing_completer_and_autocompact_persistence(tmp_path: Path) -> None:
+    from llama_mcp_bridge.chat_lite import ChatCompleter, ChatSession, _parse_compact_target
+
+    # Target parsing: raw, k-suffix, percentage, and 75% ceiling clamping
+    assert _parse_compact_target("2000", 8192) == (2000, False)
+    assert _parse_compact_target("2k", 8192) == (2048, False)
+    assert _parse_compact_target("25%", 8192) == (2048, False)
+    assert _parse_compact_target("90%", 8192) == (6144, True)
+    assert _parse_compact_target("7000", 8192) == (6144, True)
+
+    # Dynamic completer filtering: 4k and 8k exceed 75% of 4096 (3072)
+    pt_doc = pytest.importorskip("prompt_toolkit.document")
+    completer = ChatCompleter(tmp_path, ctx_size_getter=lambda: 4096)
+    comps = [
+        c.text
+        for c in completer.get_completions(pt_doc.Document("/compress ", cursor_position=10), None)
+    ]
+    assert "25%" in comps
+    assert "2k" in comps
+    assert "4k" not in comps
+    assert "8k" not in comps
+
+    # autocompact_target persistence across save/load
+    session = ChatSession.load(tmp_path, "ac-test", preset="coder")
+    session.autocompact_target = 2048
+    session.save()
+    reloaded = ChatSession.load(tmp_path, "ac-test", preset="coder")
+    assert reloaded.autocompact_target == 2048

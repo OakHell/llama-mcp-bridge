@@ -103,6 +103,10 @@ def test_wf_chat_cli_and_interactive_tui(tmp_path: Path, monkeypatch: pytest.Mon
                 "/file clear",
                 "/file sample.py:1-2",
                 "/compress",
+                "/compress 2k",
+                "/autocompact 2k",
+                "/autocompact",
+                "/autocompact off",
                 "/new tui-2",
                 "/switch ../bad",
                 "Hello TUI @sample.py:1-2",
@@ -122,7 +126,7 @@ def test_wf_chat_cli_and_interactive_tui(tmp_path: Path, monkeypatch: pytest.Mon
         assert "Switched to session 'tui-2'" in tui_out
         assert "Invalid session_id" in tui_out
         assert "sample.py" in tui_out
-        assert "Compressed:" in tui_out
+        assert "Compressed " in tui_out
 
     # CLI --list, --reset, --delete
     assert chat_main(["--workspace", str(tmp_path), "--list", "--json"]) == 0
