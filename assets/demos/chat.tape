@@ -33,26 +33,26 @@ Enter
 Wait+Line@10s /^\[demo \|.*\]>/
 Sleep 400ms
 
-Type "Briefly explain how output sanitisation works in this repo (under 4 lines)."
+Type "How does output sanitisation in llama-mcp-bridge strip reasoning tags (under 3 lines)?"
 Enter
 Sleep 300ms
 Hide
 Wait+Line@90s /^\[demo \|.*\]>/
 Show
-Sleep 600ms
+Sleep 800ms
 
 Type "/preset coder"
 Enter
 Wait+Line@10s /^\[demo \|.*\]>/
 Sleep 300ms
 
-Type "Show a minimal 3-line Python snippet calling clean_mcp_output inside a fenced code block."
+Type "Show a 3-line Python snippet using output sanitisation in llama-mcp-bridge."
 Enter
 Sleep 300ms
 Hide
 Wait+Line@120s /^\[demo \|.*\]>/
 Show
-Sleep 2.5s
+Sleep 3.5s
 
 Type "/quit"
 Enter
