@@ -214,7 +214,7 @@ def test_bridge_example_ini_parity(monkeypatch, tmp_path: Path):
 
     from llama_mcp_bridge.config import load_config
 
-    example_ini = Path(__file__).resolve().parents[2] / "bridge.example.ini"
+    example_ini = Path(__file__).resolve().parents[2] / "examples" / "bridge.example.ini"
     assert example_ini.exists()
 
     cfg_home = tmp_path / "cfg"

@@ -58,3 +58,8 @@ Passing `idle_timeout_seconds` to `warmup_model` overrides `sleep_idle_seconds` 
 
 - Presets in `models.ini` support optional `execution_mode = isolated | combined | multi-server`, `backend` (`cuda` | `vulkan` | `rocm` | `sycl` | `metal` | `cpu`), `device` (e.g., `cuda:0`, `sycl:0`), and `tensor_split` (same-backend pooling only).
 - `llama-mcp-install` automatically invokes the multi-GPU setup wizard when `>= 2` GPUs are detected (re-run anytime via `llama-mcp-models --configure-devices [--no-prompt]`).
+
+## Configuration Model (`2-INI Core + Optional tools.ini`)
+
+- **2-INI Core:** `bridge.ini` + `models.ini` (see [`examples/bridge.example.ini`](../examples/bridge.example.ini) and [`examples/models.example.ini`](../examples/models.example.ini)) govern curated bridge settings, renderers, search, and model presets.
+- **Optional 3rd INI (`tools.ini`):** [`examples/tools.example.ini`](../examples/tools.example.ini) defines user-supplied external CLI tools (`[tool:<name>]`). `tools.ini` is **optional and uncurated—carrying no "no-damage" guarantee, only damage-minimising containment** via the three-gate `S13` opt-in model (`global_enabled`, per-tool `enabled = true`, `runtime_opt_in=True`), `shell=False` argv execution, stripped secret env vars, canonical `resolve_sandbox_path()` containment, flag-injection blocking, and timeout/output limits.

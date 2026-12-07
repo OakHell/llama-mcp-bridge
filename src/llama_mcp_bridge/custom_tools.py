@@ -1,4 +1,4 @@
-"""Sandboxed declarative custom tool runner with three-gate S13 security (F45, S13)."""
+"""Sandboxed declarative custom tool runner with three-gate security."""
 
 from __future__ import annotations
 
@@ -37,7 +37,7 @@ _BLOCKED_INTERNAL_PARTS = frozenset({".env"})
 
 
 class CustomToolError(ValueError):
-    """Raised when a custom tool invocation violates S13 security gates."""
+    """Raised when a custom tool invocation violates security gates."""
 
 
 @dataclass(frozen=True)
@@ -212,7 +212,7 @@ class CustomToolRegistry:
         global_enabled: bool = False,
         runtime_opt_in: bool = False,
     ) -> dict[str, Any]:
-        """Execute *name* under S13 three-gate default-deny and ``shell=False`` isolation."""
+        """Execute *name* under three-gate default-deny and ``shell=False`` isolation."""
         if name not in self.tools:
             raise CustomToolError(f"Unknown custom tool: '{name}'.")
         spec = self.tools[name]

@@ -4,8 +4,8 @@ For shipped milestones (`v0.1.0`–`v1.2.1`), see [SHIPPED.md](SHIPPED.md) and [
 
 ## Current Release
 
-### `v1.9.0` — Multi-GPU Topology, Setup Wizard, Runtime Profiling & Spillover Watchdog (`F41`–`F44`, `T43`, `D67`)
-Added multi-architecture `DeviceInfo` topology discovery (`hardware.py`), interactive & `--no-prompt` multi-GPU setup wizard (`--configure-devices`), per-preset `execution_mode`/`backend`/`device`/`tensor_split` routing with concurrent `MultiServerPool` (`config.py`, `supervisor.py`), and `profiler.py` (`TelemetryStore`, `CPU_Mapped` spillover watchdog with `>= 3` completion hysteresis, `--profile`, `--tune`).
+### `v1.10.0` — Sandboxed Arbitrary Local-Model Tooling (`F45`, `S13`, `T44`, `D68`)
+Added `custom_tools.py` enforcing three-gate default-deny (`global_enabled`, per-tool `enabled`, `runtime_opt_in`), `shell=False` execution locked inside `workspace_root` via canonical `resolve_sandbox_path()`, stripped secret env vars, flag-injection blocking, `AuditLogger.record_custom_tool()`, `/tools` TUI command, and consolidated `examples/` (`bridge.example.ini`, `models.example.ini`, `tools.example.ini`).
 - Active `1.x` stability contract ([STABILITY.md](STABILITY.md)) across CLI entrypoints, `--json` schemas, `bridge.ini` `schema_version = 3`, and the 5 static MCP tools (`--enterprise` / `enterprise_mode = true` remains **Pre-1.0 Provisional**).
 
 ## Upcoming

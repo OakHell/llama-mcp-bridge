@@ -1,5 +1,9 @@
 # Changelog
 
+## [1.10.0] - 2026-12-07
+
+- **Added:** Sandboxed declarative custom tool runner (`custom_tools.py`) with three-gate `S13` default-deny security, `shell=False` argv isolation, secret env stripping, canonical `resolve_sandbox_path()` containment, flag-injection blocking, `AuditLogger.record_custom_tool()`, `/tools` TUI command, and consolidated `examples/` (`examples/bridge.example.ini`, `examples/models.example.ini`, `examples/tools.example.ini`).
+
 ## [1.9.0] - 2026-12-07
 
 - **Added:** Multi-GPU & multi-architecture `DeviceInfo` topology discovery (`hardware.py`), interactive & `--no-prompt` multi-GPU setup wizard (`--configure-devices`, `installer.py`, `models_cli.py`), per-preset `execution_mode`/`backend`/`device`/`tensor_split` routing with concurrent `MultiServerPool` (`config.py`, `supervisor.py`), and `profiler.py` (`TelemetryStore`, `CPU_Mapped` spillover watchdog with `>= 3` completion hysteresis, `--profile`, `--tune`).

@@ -59,19 +59,21 @@
   - Document `--configure-devices`, `execution_mode`/`backend`/`device`/`tensor_split` routing, concurrent `multi-server` pools, `--profile`, `--tune`, and spillover remediation.
 
 ### `v1.10.0` — Sandboxed Arbitrary Local-Model Tooling
-- [ ] **F45 — Three-gate `custom_tools.py` runner (`custom_tools.py`):**
+- [x] **F45 — Three-gate `custom_tools.py` runner (`custom_tools.py`):**
   - Implement `shell=False` tool execution locked inside `sandbox_root` via a single canonical `resolve_sandbox_path` helper (`target.resolve()` containment, shared across `custom_tools.py`, `chat_lite.py` `@ref`, and `discovery.py`), with per-command timeouts and stdout/stderr byte caps.
-- [ ] **S13 — Default-deny policy, preset intersection narrowing, argument validation & redaction (`custom_tools.py`, `config.py`, `hygiene.py`):**
+- [x] **S13 — Default-deny policy, preset intersection narrowing, argument validation & redaction (`custom_tools.py`, `config.py`, `hygiene.py`):**
   - Enforce three-gate opt-in: `bridge.ini` `[custom_tools]` `enabled = false` master allowlist → `models.ini` `custom_tools` intersection narrowing → mandatory runtime `enable_custom_tools=True` parameter.
   - Enforce per-tool subcommand/flag allowlists and argument-level validation (blocking `../`, absolute path arguments, null bytes, Windows device names, and flag injection such as `git -C` or `find -exec` even with `shell=False`), plus `hygiene.py` output redaction.
 - [ ] **F46 — Custom tool metrics & audit trail integration (`metrics.py`, `enterprise/audit.py`):**
   - Emit structured execution duration, exit code, and byte-cap truncation metrics alongside enterprise audit records for every custom tool invocation.
-- [ ] **T44 — Unit & security tests for `custom_tools.py` (`tests/`):**
+- [x] **T44 — Unit & security tests for `custom_tools.py` (`tests/`):**
   - Cover default-deny gates, `shell=False` enforcement, canonical `resolve_sandbox_path` containment, timeouts/byte caps, output redaction, and adversarial security tests (null bytes, `..\../`, symlink chains, flag/argument escapes, Windows device names).
-- [ ] **D68 — Document sandboxed custom tools (`SECURITY.md`, `docs/config.md`, `docs/tools.md`):**
+- [x] **D68 — Document sandboxed custom tools (`SECURITY.md`, `docs/config.md`, `docs/tools.md`):**
   - Document the three-gate opt-in architecture, allowlist configuration, and threat boundaries.
 
 ### `v1.11.0` — Enterprise Control Plane & Multi-Tenant Operations
+- [ ] **S14 — Transparent Deterministic Secret Redaction (`[SECRETS]` / secret slices across `ask_preset`, `chat_lite.py`, `hygiene.py`, `AuditLogger`):**
+  - Keep secret slices strictly separate from `[DICT]` file slices, allowing `ask_preset` to inspect symlinked secret files on behalf of an orchestrator so raw secret bytes never enter the orchestrator's context window, and deterministically scrubbing all secret values/slices from outputs and logs.
 - [ ] **E13 — Per-tenant concurrency, token & VRAM quotas (`enterprise/quotas.py`):**
   - Enforce per-tenant concurrency, token budget, and VRAM quotas across active devices and `multi-server` backends.
 - [ ] **E14 — Policy-selectable anti-tamper, hash-chained file lifetime verification & anti-downgrade ratchet (`enterprise/policy.py`, `signing.py`, `enterprise/audit.py`):**

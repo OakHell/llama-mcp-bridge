@@ -150,6 +150,10 @@ llama-mcp-install --check-update
 #### Slow Context Growth (`llama-mcp-chat`)
 `llama-mcp-chat` keeps context growth slow across long sessions by treating queued `@file` and `/file` slices as **ephemeral per turn**—file contents are injected into the active prompt only and never persisted into session history—and by applying lossless pre-flight `[DICT]` symbol interning (`⟦F<n>⟧`, `⟦S<n>⟧`, `⟦Q<n>⟧`) with revision-keyed slice coalescing. A live bottom-toolbar context meter tracks token usage (`ctx: <used> / <ctx_size> (<pct>%) • +<delta> tok last turn`), with `/ctx [tokens|reset]` for mid-session budget overrides, `/compress [target]` for manual trimming, and optional `/autocompact [target|off]`.
 
+#### Configuration (`examples/` — 2-INI Core + Optional `tools.ini`)
+- **2-INI Core:** `bridge.ini` and `models.ini` (see [`examples/bridge.example.ini`](examples/bridge.example.ini) and [`examples/models.example.ini`](examples/models.example.ini)) configure curated bridge settings and model presets.
+- **Optional 3rd INI (`tools.ini`):** [`examples/tools.example.ini`](examples/tools.example.ini) defines user-supplied external CLI tools. `tools.ini` is **optional and uncurated—carrying no "no-damage" guarantee, only damage-minimising containment** via the three-gate `S13` opt-in model, `shell=False` execution, stripped secret env vars, and canonical workspace path containment.
+
 See [docs/models.md](docs/models.md) and [docs/cli.md](docs/cli.md) for the full command reference.
 
 ## Configuration

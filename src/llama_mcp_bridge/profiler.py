@@ -1,4 +1,4 @@
-"""Runtime preset profiling, spillover watchdog, and tuning advisor (F42-F44)."""
+"""Runtime preset profiling, spillover watchdog, and tuning advisor."""
 
 from __future__ import annotations
 

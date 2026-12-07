@@ -1,4 +1,4 @@
-"""Append-only lossless ``[DICT]`` symbol interner for chat sessions (F47).
+"""Append-only lossless ``[DICT]`` symbol interner for chat sessions.
 
 Interns repeated file paths (``⟦F<n>⟧``), slice coordinate spans (``⟦S<n>⟧``),
 and repeated prompt/task stems (``⟦Q<n>⟧``) into an append-only ``[DICT]``
@@ -244,7 +244,7 @@ def compute_file_revision_fingerprint(path: Path) -> str:
 
 
 class RevisionSliceTracker:
-    """Track and coalesce line-range slices keyed by ``(canonical_path, revision_fingerprint)`` (F48)."""
+    """Track and coalesce line-range slices keyed by ``(canonical_path, revision_fingerprint)``."""
 
     def __init__(self) -> None:
         self._revisions: dict[str, str] = {}

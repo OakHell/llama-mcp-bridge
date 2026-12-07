@@ -107,7 +107,7 @@ max_output_bytes = 256
 def test_tools_example_ini_defaults_disabled_and_audit_event(tmp_path: Path) -> None:
     from llama_mcp_bridge.enterprise.audit import AuditLogger
 
-    example_ini = Path(__file__).resolve().parents[2] / "tools.example.ini"
+    example_ini = Path(__file__).resolve().parents[2] / "examples" / "tools.example.ini"
     specs = load_custom_tools(example_ini)
     assert {"pytest_targeted", "ruff_check", "git_status_short"} <= set(specs.keys())
     for spec in specs.values():
