@@ -93,6 +93,25 @@ class AuditLogger:
         self._logger.info(json.dumps(entry, sort_keys=True))
         return entry
 
+    def record_unsafe_secret_usage(
+        self,
+        *,
+        evicted_tokens: list[str],
+        penalties: list[str],
+        source: str = "file_slices",
+        workspace: str = "",
+    ) -> dict[str, Any]:
+        """Emit an ``unsafe_secret_in_file_slice`` audit event (never logging raw secret values)."""
+        entry: dict[str, Any] = {
+            "event": "unsafe_secret_in_file_slice",
+            "source": source,
+            "evicted_tokens": list(evicted_tokens),
+            "penalties": list(penalties),
+            "workspace": workspace,
+        }
+        self._logger.info(json.dumps(entry, sort_keys=True))
+        return entry
+
     def close(self) -> None:
         """Flush and close the underlying RotatingFileHandler."""
         self._handler.flush()

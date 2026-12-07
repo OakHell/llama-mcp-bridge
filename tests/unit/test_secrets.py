@@ -124,3 +124,28 @@ def test_secret_vault_generated_real_world_keys() -> None:
     assert hex_secret not in redacted
     assert "⟦SEC:1⟧" in redacted
     assert "⟦SEC:2⟧" in redacted
+
+
+def test_looks_like_secret_file_and_unsafe_audit_event(tmp_path: Path) -> None:
+    from llama_mcp_bridge.enterprise.audit import AuditLogger
+    from llama_mcp_bridge.secrets import looks_like_secret_file
+
+    assert looks_like_secret_file(".env") is True
+    assert looks_like_secret_file(".env.prod") is True
+    assert looks_like_secret_file(".env.example") is False
+    assert looks_like_secret_file(".env.sample") is False
+    assert looks_like_secret_file("server.key") is True
+    assert looks_like_secret_file("config.py", "API_KEY=xyz") is True
+    assert looks_like_secret_file("app.py", "x = 1\n") is False
+
+    logger = AuditLogger(log_path=tmp_path / "audit.jsonl")
+    try:
+        ev = logger.record_unsafe_secret_usage(
+            evicted_tokens=["⟦SEC:1⟧"],
+            penalties=["inspect_mode=False", "custom_tools_suspended=True"],
+            workspace=str(tmp_path),
+        )
+        assert ev["event"] == "unsafe_secret_in_file_slice"
+        assert ev["evicted_tokens"] == ["⟦SEC:1⟧"]
+    finally:
+        logger.close()

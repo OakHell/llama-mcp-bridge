@@ -898,6 +898,10 @@ def ask_preset(
     ignore: Annotated[list[str] | None, Field(description="Additional glob patterns to ignore.")] = None,
     include: Annotated[list[str] | None, Field(description="Glob patterns overriding .gitignore and ignore.")] = None,
     use_gitignore: Annotated[bool, Field(description="Respect .gitignore rules when expanding directories.")] = True,
+    secret_slices: Annotated[
+        list[str] | None,
+        Field(description="Optional out-of-sandbox or symlinked secret file slices ('path' or 'path:start-end') loaded into an ephemeral in-memory SecretVault."),
+    ] = None,
     gitignore_paths: Annotated[list[str] | None, Field(description="Extra .gitignore file paths.")] = None,
     max_tokens: Annotated[int, Field(description="Maximum tokens to generate.")] = 4096,
     json_schema: Annotated[dict[str, Any] | None, Field(description="Optional JSON Schema dict for structured output.")] = None,

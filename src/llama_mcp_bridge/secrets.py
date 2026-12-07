@@ -183,6 +183,33 @@ class SecretVault:
                 out = out.replace(variant, tok)
         return out
 
+    def clear(self) -> None:
+        """Clear all in-memory secret values."""
+        self._value_to_token.clear()
+        self._token_to_value.clear()
+
+    def tokens(self) -> list[str]:
+        """Return registered ``⟦SEC:n⟧`` token IDs."""
+        return list(self._token_to_value.keys())
+
+
+_SECRET_CONTENT_RE = re.compile(
+    r"(?:[A-Z0-9_]*(?:SECRET|TOKEN|PASSWORD|PASSWD|API_KEY)[A-Z0-9_]*\s*=|BEGIN\s+[A-Z0-9 ]*PRIVATE KEY)",
+    re.IGNORECASE,
+)
+
+
+def looks_like_secret_file(path: str | Path, content: str = "") -> bool:
+    """Return True if *path* or *content* appears to contain secrets."""
+    name = Path(path).name.lower()
+    if name in {".env", "id_rsa", "id_ed25519", "credentials.json", ".netrc"}:
+        return True
+    if name.startswith(".env.") and name not in {".env.example", ".env.sample", ".env.template"}:
+        return True
+    if name.startswith("secrets.") or name.endswith((".pem", ".key")):
+        return True
+    return bool(content and _SECRET_CONTENT_RE.search(content))
+
 
 def format_secrets_context(vault: SecretVault, slices: list[tuple[str, str]]) -> str:
     """Build a ``[SECRETS]`` prompt block for local model inference only."""

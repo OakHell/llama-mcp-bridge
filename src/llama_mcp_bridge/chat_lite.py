@@ -464,6 +464,7 @@ _COMMAND_HINTS: dict[str, tuple[str, str]] = {
     "/autocompress": ("Alias for /autocompact", "[tokens|%|off]"),
     "/ctx": ("Override or reset session ctx_size", "[tokens|reset]"),
     "/tools": ("List configured custom tools", ""),
+    "/secrets": ("Manage in-memory session secrets", "<add|list|clear> [path]"),
     "/clear": ("Clear terminal screen (keeps history)", ""),
     "/history": ("Show current session messages", ""),
     "/reset": ("Clear current session messages", ""),
@@ -1257,6 +1258,31 @@ def run_interactive_tui(
                             console.print(f"[green]Removed matching attachment(s) for '{arg}'.[/green]")
                         else:
                             console.print(f"[yellow]No queued attachment matching '{arg}'.[/yellow]")
+                elif cmd == "/secrets":
+                    from llama_mcp_bridge.secrets import (
+                        SecretVault,
+                        load_secret_slice,
+                        parse_secret_slice_spec,
+                    )
+
+                    if not hasattr(session, "_secret_vault"):
+                        session._secret_vault = SecretVault()  # type: ignore[attr-defined]
+                    vault: SecretVault = session._secret_vault  # type: ignore[attr-defined]
+                    sub_parts = arg.split(maxsplit=1) if arg else ["list"]
+                    sub = sub_parts[0].lower()
+                    if sub == "list":
+                        toks = vault.tokens()
+                        console.print(f"Session secrets: {', '.join(toks) if toks else 'none'}")
+                    elif sub == "clear":
+                        vault.clear()
+                        console.print("[green]Cleared in-memory session secrets.[/green]")
+                    elif sub == "add" and len(sub_parts) > 1:
+                        spec = parse_secret_slice_spec(sub_parts[1])
+                        content = load_secret_slice(spec.path, spec.start_line, spec.end_line)
+                        added = vault.register_text(content)
+                        console.print(f"[green]Registered {len(added)} secret(s) in memory.[/green]")
+                    else:
+                        console.print("[yellow]Usage: /secrets <add <path>|list|clear>[/yellow]")
                 elif cmd == "/tools":
                     from llama_mcp_bridge.custom_tools import load_custom_tools
 
