@@ -28,6 +28,11 @@ Enter
 Wait+Line@10s /^\[demo \|.*\]>/
 Sleep 400ms
 
+Type "/autocompact 4k"
+Enter
+Wait+Line@10s /^\[demo \|.*\]>/
+Sleep 400ms
+
 Type "Briefly explain how output sanitisation works in this repo (under 4 lines)."
 Enter
 Sleep 300ms

@@ -115,7 +115,7 @@ Hit an issue? Jump to [Troubleshooting](docs/troubleshooting.md).
 | `analyst` (`ask_preset`) | Deep technical auditing and edge-case analysis | Mistral / Ministral 3 |
 | `generalist` (`ask_preset`) | General technical writing and synthesis | Google Gemma 4 |
 
-See [docs/tools.md](docs/tools.md) for `ask_preset` (routing to pre-made specialist presets like `digest`, `coder`, `coder-long`, `vision`, `reasoner`, and `analyst`, with single & multi-prompt `prompt=[...]`, inline `file_paths` slices, and `inspect_mode`), `search_files` (standalone hybrid BM25 + `/v1/embeddings` search), `get_bridge_status`, `json_schema` grammar constraints, and the Reasoning Management stack. (`ask_batch` and `file_slices` are deprecated in `v1.5.0` and scheduled for removal in `v1.6.0`.)
+See [docs/tools.md](docs/tools.md) for `ask_preset` (routing to pre-made specialist presets like `digest`, `coder`, `coder-long`, `vision`, `reasoner`, and `analyst`, with single & multi-prompt `prompt=[...]`, inline `file_paths` slices, and `inspect_mode`), `search_files` (standalone hybrid BM25 + `/v1/embeddings` search), `get_bridge_status`, `json_schema` grammar constraints, and the Reasoning Management stack.
 
 ## Hardware Tiers
 
@@ -141,6 +141,9 @@ llama-mcp-install --doctor
 llama-mcp-ps
 llama-mcp-install --check-update
 ```
+
+#### Slow Context Growth (`llama-mcp-chat`)
+`llama-mcp-chat` keeps context growth slow across long sessions by treating queued `@file` and `/file` slices as **ephemeral per turn**—file contents are injected into the active prompt only and never persisted into session history. A live bottom-toolbar context meter tracks token usage (`ctx: <used> / <ctx_size> (<pct>%) • +<delta> tok last turn`), with `/compress [target]` for manual trimming and optional `/autocompact [target|off]` if you want a persistent post-turn ceiling.
 
 See [docs/models.md](docs/models.md) and [docs/cli.md](docs/cli.md) for the full command reference.
 

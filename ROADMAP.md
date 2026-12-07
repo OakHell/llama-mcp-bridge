@@ -4,6 +4,9 @@ For shipped milestones (`v0.1.0`–`v1.2.1`), see [SHIPPED.md](SHIPPED.md) and [
 
 ## Current Release
 
+### `v1.7.2` — Live TUI Context Meter, Target-Aware `/compress`, & `/autocompact`
+Added a persistent live TUI context meter (`ctx: <used> / <ctx_size> (<pct>%) • +<delta> tok last turn`), target-aware `/compress [target]` (supporting raw tokens, `2k`, or `25%` clamped to `75%` of `ctx_size`), and persistent `/autocompact [target|off]` with automatic re-clamping on `/preset` switches in `chat_lite.py`.
+
 ### `v1.7.1` — Canonical LM Studio Importer & Multi-Shard/Dangling-Link Hygiene
 Added `lmstudio_import.py` (`llama-mcp-models --import-lmstudio [--lmstudio-dir PATH]`) to import LM Studio `<publisher>/<repo>/*.gguf` models into `models/canonical/<slug>/` and `models/<preset>/` without duplicating weights, co-locating multi-shard GGUFs (`*-00001-of-0000N.gguf`) and `mmproj-*.gguf` projectors, and pruning dangling symlinks (`--prune-links`).
 

@@ -313,3 +313,91 @@ def test_compact_target_parsing_completer_and_autocompact_persistence(tmp_path: 
     session.save()
     reloaded = ChatSession.load(tmp_path, "ac-test", preset="coder")
     assert reloaded.autocompact_target == 2048
+
+
+def test_tui_context_meter_compress_floor_and_autocompact_lifecycle(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys
+) -> None:
+    import sys
+
+    from llama_mcp_bridge.chat_lite import (
+        ChatMessage,
+        ChatSession,
+        estimate_message_tokens,
+    )
+    from llama_mcp_bridge.chat_lite import main as chat_main
+
+    models_ini = tmp_path / "models.ini"
+    models_ini.write_text(
+        "[*]\n\n[coder]\nmodel = /tmp/m.gguf\nctx-size = 8192\n\n[small]\nmodel = /tmp/s.gguf\nctx-size = 2048\n",
+        encoding="utf-8",
+    )
+
+    # 1. Post-turn autocompact trigger on ChatSession.send
+    session = ChatSession.load(tmp_path, "ac-life", preset="coder", models_ini=models_ini)
+    session.autocompact_target = 1024
+    # Seed enough history so post-turn autocompact triggers
+    for i in range(6):
+        session.messages.append(ChatMessage(role="user", content=f"turn {i} " + ("x" * 600)))
+        session.messages.append(ChatMessage(role="assistant", content=f"reply {i} " + ("y" * 600)))
+
+    mock_sup = MagicMock()
+    mock_sup.ensure_running.return_value = True
+    ok_resp = MagicMock(status_code=200)
+    ok_resp.json.return_value = {"choices": [{"message": {"content": "ok"}}]}
+    with (
+        patch("llama_mcp_bridge.chat_lite.LlamaSupervisor", return_value=mock_sup),
+        patch("requests.post", return_value=ok_resp),
+    ):
+        reply = session.send("final question")
+    assert reply == "ok"
+    assert sum(estimate_message_tokens(m) for m in session.messages) <= 1024
+
+    # 2. Live context meter toolbar formatting, /compress 128 system-prompt floor, /autocompact off, and /preset re-clamp
+    captured_toolbar = []
+
+    def fake_make_prompt_reader(*_args, **kwargs):
+        if kwargs.get("bottom_toolbar") is not None:
+            captured_toolbar.append(kwargs["bottom_toolbar"])
+        return lambda _prompt="": next(inputs)
+
+    inputs = iter(
+        [
+            "/autocompact 4k",
+            "hello world",
+            "/preset small",
+            "/compress 128",
+            "/autocompact off",
+            "/quit",
+        ]
+    )
+
+    # Seed a long system prompt on the session
+    tui_session = ChatSession.load(tmp_path, "tui-meter", preset="coder", models_ini=models_ini)
+    tui_session.messages.append(ChatMessage(role="system", content="SYSTEM_FLOOR " * 30))
+    tui_session.save()
+
+    monkeypatch.setenv("LLAMA_MCP_HOME", str(tmp_path))
+    (tmp_path / "bridge.ini").write_text(f"[bridge]\nworkspace = {tmp_path}\nport = 8080\n", encoding="utf-8")
+    monkeypatch.setattr(sys.stdin, "isatty", lambda: True)
+    monkeypatch.setattr("llama_mcp_bridge.chat_lite._make_prompt_reader", fake_make_prompt_reader)
+    tui_resp = MagicMock(status_code=200)
+    tui_resp.json.return_value = {"choices": [{"message": {"content": "TUI reply"}}]}
+    with (
+        patch("llama_mcp_bridge.chat_lite.LlamaSupervisor", return_value=mock_sup),
+        patch("requests.post", return_value=tui_resp),
+    ):
+        rc = chat_main(["--workspace", str(tmp_path), "--session", "tui-meter", "--preset", "coder"])
+    assert rc == 0
+    assert captured_toolbar, "bottom_toolbar should be passed to _make_prompt_reader"
+    toolbar_text = captured_toolbar[0]()
+    assert "ctx:" in toolbar_text
+    assert "tok last turn" in toolbar_text
+
+    out = capsys.readouterr().out
+    assert "Auto-compact set to" in out
+    assert "Re-clamped auto-cap to 1536 tokens" in out
+
+    reloaded = ChatSession.load(tmp_path, "tui-meter", models_ini=models_ini)
+    assert reloaded.autocompact_target is None
+    assert any(m.role == "system" and "SYSTEM_FLOOR" in m.content for m in reloaded.messages)

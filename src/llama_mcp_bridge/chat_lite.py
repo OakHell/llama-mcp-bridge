@@ -426,7 +426,9 @@ _COMMAND_HINTS: dict[str, tuple[str, str]] = {
     "/file": ("Fuzzy-match file picker", "[query]"),
     "/unfile": ("Remove queued @file attachments", "[index|path]"),
     "/compress": ("Shrink session history", "[tokens|%]"),
+    "/compact": ("Alias for /compress", "[tokens|%]"),
     "/autocompact": ("Auto-compact after turns", "[tokens|%|off]"),
+    "/autocompress": ("Alias for /autocompact", "[tokens|%|off]"),
     "/clear": ("Clear terminal screen (keeps history)", ""),
     "/history": ("Show current session messages", ""),
     "/reset": ("Clear current session messages", ""),
@@ -575,8 +577,8 @@ class ChatCompleter(_PTCompleter):
             matches = [f for f in _list_workspace_files(self.sandbox_root) if q in f.lower()][:15]
             return [(m, "workspace file", start_pos) for m in matches]
 
-        # Check /compress or /autocompact <target>
-        compact_match = re.search(r"(?:^|\s)(/compress|/autocompact)\s+([^\s]*)$", text)
+        # Check /compress, /compact, /autocompact, or /autocompress <target>
+        compact_match = re.search(r"(?:^|\s)(/compress|/compact|/autocompact|/autocompress)\s+([^\s]*)$", text)
         if compact_match:
             cmd_name = compact_match.group(1).lower()
             prefix = compact_match.group(2).lower()
@@ -589,7 +591,7 @@ class ChatCompleter(_PTCompleter):
                 if val <= max_target
             ]
             cands.extend([(pct, f"{int(ctx_sz * int(pct[:-1]) / 100)} tok") for pct in ("25%", "50%", "75%")])
-            if cmd_name == "/autocompact":
+            if cmd_name in ("/autocompact", "/autocompress"):
                 cands.append(("off", "disable auto-compaction"))
             return [(tok, desc, start_pos) for tok, desc in cands if tok.startswith(prefix)]
 
@@ -1203,7 +1205,7 @@ def run_interactive_tui(
                             console.print(f"[green]Removed matching attachment(s) for '{arg}'.[/green]")
                         else:
                             console.print(f"[yellow]No queued attachment matching '{arg}'.[/yellow]")
-                elif cmd == "/compress":
+                elif cmd in ("/compress", "/compact"):
                     if arg:
                         try:
                             target_toks, clamped = _parse_compact_target(arg, session.ctx_size)
@@ -1222,7 +1224,7 @@ def run_interactive_tui(
                     after_toks = sum(estimate_message_tokens(m) for m in session.messages)
                     session.save()
                     console.print(f"[green]Compressed {before_toks} → {after_toks} tokens (target ≤ {target_toks}).[/green]")
-                elif cmd == "/autocompact":
+                elif cmd in ("/autocompact", "/autocompress"):
                     if not arg:
                         status_str = f"{session.autocompact_target} tokens" if session.autocompact_target is not None else "off"
                         console.print(f"Auto-compact: [bold]{status_str}[/bold]")

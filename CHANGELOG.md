@@ -1,5 +1,9 @@
 # Changelog
 
+## [1.7.2] - 2026-12-07
+
+- **Added:** Live TUI context meter (`ctx: <used> / <ctx_size> (<pct>%) • +<delta> tok last turn`), target-aware `/compress [target]` (supporting raw tokens, `2k`, or `25%` clamped to `75%` of `ctx_size`), and persistent `/autocompact [target|off]` with automatic re-clamping on `/preset` switches in `chat_lite.py`.
+
 ## [1.7.1] - 2026-12-06
 
 - **Added:** `lmstudio_import.py` and `llama-mcp-models --import-lmstudio [--lmstudio-dir PATH]` to discover LM Studio GGUF models (`LMSTUDIO_MODELS_DIR`, `~/.lmstudio/models`, `~/.cache/lm-studio/models`), group multi-shard GGUFs, pair `mmproj-*.gguf` projectors, co-locate into `models/canonical/<slug>/`, and prune dangling symlinks (`--prune-links`).

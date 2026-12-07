@@ -34,7 +34,8 @@ llama-mcp-chat --session work --file src/app.py:1-80 "Summarise this module"
 | `/find <query>` | Search workspace file paths |
 | `/file [query]` | Fuzzy-match grid (or immediate queue on exact path) to pick `@path[:start-end]` |
 | `/unfile [idx\|path]` | Remove queued `@path` attachment(s) (also `/file clear` or `/file -`) |
-| `/compress` | Manually shrink session history to fit context budget (prints token/message counts) |
+| `/compress [target]` | Shrink session history to fit context budget (supports raw tokens, `2k`, or `25%`, clamped to `75%` of `ctx_size`) |
+| `/autocompact [target\|off]` | Set or disable a persistent post-turn autocompact token ceiling (re-clamped automatically on `/preset`) |
 | `/clear` | Clear the terminal screen and re-print the status header (keeps session history) |
 | `/history` | Show current session messages |
 | `/reset` | Clear messages in the current session |
@@ -48,3 +49,4 @@ llama-mcp-chat --session work --file src/app.py:1-80 "Summarise this module"
 - Slash commands can be chained on one line (e.g., `/embeddings off /inspect off` or `/switch test /preset coder /inspect on`), and accidental leading slashes (`//ls`) are normalized automatically.
 - **Line Editing, History & Live Popups:** Uses `prompt_toolkit` (`PromptSession` + `FileHistory` in `<workspace>/.chat_history`) for `Left`/`Right`/`Home`/`End`/`Up`/`Down` navigation, hierarchical `/ls`, `/file`, and `@` folder navigation (single-level at `/` or empty, fuzzy-matched on non-empty queries), `Enter` completion acceptance (re-triggering on `dir/`), and dim ghost-text argument hints (`Right Arrow` to accept).
 - **Per-Folder Resume:** Saves the last active `workspace`, `session_id`, and `preset` per working directory in `<default_workspace>/.tui_state.json` and restores it automatically when reopening `llama-mcp-chat` in the same folder without explicit flags.
+- **Slow Context Growth & Live Context Meter:** Queued `@file` / `/file` attachments are **ephemeral per turn**—their contents are injected into the current prompt only and never persisted into session history, keeping context growth slow across long sessions. The bottom toolbar displays `ctx: <used> / <ctx_size> (<pct>%) • +<delta> tok last turn` (and `• auto-cap: <target>` when optional `/autocompact` is enabled).
