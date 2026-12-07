@@ -5,34 +5,75 @@
 ---
 
 ## Manual / Human-Only Action Items
-- [ ] **D43 — Record and embed a 30-second terminal demo (`README.md`, D-13):** Capture a clean `asciinema` recording of `llama-mcp-install` running on a fresh 8 GB setup and link/embed it near Quick Start.
+- [x] **D43 — Record and embed terminal demos (`README.md`, `assets/demos/*.tape`, D-13):** Recorded reproducible VHS terminal tapes (`chat.tape`, `setup.tape`, `mcp.tape`) with zero-dependency MCP probe (`scripts/demo_mcp_client.py`) and hosted rendered GIFs under the `demo-assets` pre-release.
 - [ ] **N18 — Verify `coder-fast` empty reasoning message & `6 GB` CPU `digest` latency (`presets.py`):** Verify `llama.cpp` runtime handling of `reasoning-budget-message = ""` for `coder-fast` and `6 GB` CPU prefill latency for `digest` at `65536` ctx.
 
 ---
 
 ## Active Backlog (`v1.8.0` – `v1.10.0`)
 
-### `v1.8.0` — Runtime Preset Profiling & Memory Spillover Watchdog
-- [ ] **F42 — Runtime offload/spillover & `timings` telemetry parser (`profiler.py`):** Parse `llama-server` GPU layer offload / `CPU_Mapped` host RAM spillover and `/v1/chat/completions` `timings` telemetry into rolling `telemetry.json` stats.
-- [ ] **F43 — Chronic spillover watchdog alerts (`bridge.py`, `diagnostics.py`, `enterprise/audit.py`):** Surface chronic spillover watchdog warnings in `get_bridge_status`, `--doctor`, and `AuditLogger`, requiring a minimum sample window / rolling-EMA hysteresis (`>= 3` completions) before alerting to prevent cold-start or transient GPU spike false alarms.
-- [ ] **F44 — Concrete `models.ini` tuning advisor (`models_cli.py`, `profiler.py`):** Add `llama-mcp-models --profile` and `--tune` to recommend concrete `models.ini` adjustments from rolling telemetry (gated by the `>= 3` completion hysteresis window).
-- [ ] **T43 — Unit & workflow tests for `profiler.py` & spillover watchdog (`tests/`):** Cover stderr offload parsing, `timings` aggregation, minimum sample-window / rolling-EMA hysteresis (`>= 3` completions), watchdog thresholds, and `--tune` recommendations.
-- [ ] **D67 — Document runtime profiling & spillover watchdog (`docs/cli.md`, `docs/config.md`, `docs/troubleshooting.md`):** Document `--profile`, `--tune`, and spillover remediation.
+### `v1.8.0` — Multi-GPU Topology, Setup Wizard, Runtime Profiling & Spillover Watchdog
+- [ ] **F41 — Multi-GPU & multi-architecture device topology (`hardware.py`):**
+  - Upgrade `HardwareSnapshot` from a mono-architecture probe to a multi-device `DeviceInfo` inventory (`device_id`, `name`, `vendor`, `backend` [`cuda` | `vulkan` | `rocm` | `sycl` | `metal` | `cpu`], `device_type` [`discrete` | `integrated` | `cpu`], `vram_total_mb`, `vram_free_mb`, `compute_score`) with runtime re-probing (`refresh()`) for hot-plugged eGPUs or driver changes.
+  - Probe NVIDIA (`nvidia-smi`), AMD (`rocm-smi` / sysfs), Intel (`sycl-ls` / DRM sysfs), Apple Silicon (`system_profiler`), and Vulkan (`vulkaninfo --summary`), deduplicating physical cards across native and Vulkan backends while preserving backend capability flags.
+  - Detect multi-GPU asymmetry (`has_multi_gpu`, `is_asymmetric_multi_gpu`), e.g. high-VRAM/moderate-compute GPU (16 GB Intel Arc) paired with high-compute/lower-VRAM GPU (8 GB NVIDIA RTX) or dGPU + iGPU.
+- [ ] **F41b — Interactive & `--no-prompt` multi-GPU setup wizard (`install.py`, `models_cli.py`):**
+  - Trigger automatically during `llama-mcp-install` (and on demand via `llama-mcp-models --configure-devices`) whenever `>= 2` GPUs are detected.
+  - Present a hardware topology summary table (device index, vendor/model, backend, total/free VRAM, compute tier) and offer four routing profiles:
+    1. **Role-Specialized `multi-server` Routing (Recommended for Asymmetric / Cross-Vendor Rigs):** Pin latency-sensitive presets (`coder`, `coder_fast`) to the high-compute GPU (`CUDA`) and large-context/heavyweight presets (`digest`, `reasoner`, `embed`) to the high-VRAM GPU (`Vulkan` / `SYCL`) on separate concurrent ports.
+    2. **Same-Backend Tensor-Split Pooling (`combined`):** Pool VRAM across homogeneous/same-backend GPUs via `--tensor-split` so a single large model spans multiple cards.
+    3. **Single-GPU Pinning (`isolated`):** Pin all presets to a chosen primary GPU and leave secondary GPUs free for display/gaming/other workloads.
+    4. **Custom Per-Preset Assignment:** Map individual presets to specific `backend` + `device` targets interactively.
+  - Under `--no-prompt`, apply deterministic role-specialized assignment for asymmetric multi-GPU setups without blocking.
+- [ ] **F41c — Per-preset execution modes & multi-server backend routing (`config.py`, `supervisor.py`):**
+  - Support per-preset `execution_mode = isolated | combined | multi-server`, `backend`, `device`, and `tensor_split` in `models.ini` and `PresetConfig`.
+  - Translate `backend` + `device` into `llama-server` CLI flags and environment isolation (`--device`, `--tensor-split`, `CUDA_VISIBLE_DEVICES`, `GGML_VK_VISIBLE_DEVICES`, `ONEAPI_DEVICE_SELECTOR`), rejecting invalid cross-native-backend tensor splits with actionable guidance.
+  - Support concurrent `multi-server` backend pools in `supervisor.py` (distinct local ports, independent health checks, per-device VRAM accounting, and clean shutdown).
+- [ ] **F42 — Runtime offload/spillover & `timings` telemetry parser (`profiler.py`):**
+  - Parse `llama-server` stderr GPU layer offload / `CPU_Mapped` host RAM spillover lines (per-device) and `/v1/chat/completions` `timings` (`prompt_per_second`, `predicted_per_second`, `prompt_n`, `predicted_n`) into bounded, atomically written rolling `telemetry.json` stats (`os.replace`).
+- [ ] **F43 — Chronic spillover watchdog alerts (`bridge.py`, `diagnostics.py`, `enterprise/audit.py`):**
+  - Surface chronic spillover watchdog warnings in `get_bridge_status`, `llama-mcp-doctor` (`--doctor`), and `AuditLogger`.
+  - Suppress false alarms on presets intentionally pinned to `cpu` or `integrated` devices (`execution_mode = isolated` with `backend = cpu` or `device_type = integrated`).
+  - Gate alerts behind a minimum sample window / rolling-EMA hysteresis (`>= 3` completions) to prevent cold-start or transient VRAM spike false alarms.
+- [ ] **F44 — Concrete `models.ini` & multi-device tuning advisor (`models_cli.py`, `profiler.py`):**
+  - Add `llama-mcp-models --profile` and `--tune` to inspect rolling `telemetry.json` metrics and recommend concrete `models.ini` layer/context adjustments and cross-device preset offloading (e.g., moving `embed`/`digest` to a secondary high-VRAM GPU or iGPU), gated by the `>= 3` completion hysteresis window.
+- [ ] **F44b — Interactive `/ctx <tokens>` session budget override (`chat_lite.py`):**
+  - Add `/ctx <tokens>` (and `/ctx reset`) slash command in `llama-mcp-chat` so users can inspect or dynamically tighten/restore `session.ctx_size` mid-session for compaction or VRAM relief without editing `models.ini`.
+- [ ] **T43 — Unit & workflow tests for multi-GPU discovery, setup wizard, `profiler.py` & watchdog (`tests/`):**
+  - Cover heterogeneous multi-GPU discovery (`discrete` CUDA + `discrete` Vulkan/SYCL + `integrated`), physical card deduplication, interactive & `--no-prompt` multi-GPU wizard routing, `isolated` / `combined` / `multi-server` supervisor dispatch, stderr offload parsing, `timings` aggregation, `>= 3` completion hysteresis, watchdog false-alarm suppression, `--profile`/`--tune`, and `/ctx`.
+- [ ] **D67 — Document multi-GPU setups, wizard, runtime profiling & watchdog (`docs/cli.md`, `docs/config.md`, `docs/chat-tui.md`, `docs/troubleshooting.md`):**
+  - Document `--configure-devices`, `execution_mode`/`backend`/`device`/`tensor_split` routing, concurrent `multi-server` pools, `--profile`, `--tune`, `/ctx`, and spillover remediation.
 
 ### `v1.9.0` — Sandboxed Arbitrary Local-Model Tooling
-- [ ] **F45 — Three-gate `custom_tools.py` runner (`custom_tools.py`):** Implement `shell=False` tool execution locked inside `sandbox_root` via a single canonical `resolve_sandbox_path` helper (`target.resolve()` containment, shared across `custom_tools.py`, `chat_lite.py` `@ref`, and `discovery.py`), with timeouts and output byte caps.
-- [ ] **S13 — Default-deny policy, preset intersection narrowing, argument validation & redaction (`custom_tools.py`, `config.py`, `hygiene.py`):** Enforce `bridge.ini` `[custom_tools]` `enabled = false` master allowlist -> `models.ini` `custom_tools` intersection narrowing -> mandatory runtime `enable_custom_tools=True` opt-in, per-tool subcommand/flag allowlists + argument-level validation (blocking `../`, absolute path arguments, and flag injection such as `git -C` or `find -exec` even with `shell=False`), plus `hygiene.py` output redaction.
-- [ ] **F46 — Custom tool metrics & audit trail integration (`metrics.py`, `enterprise/audit.py`):** Emit structured execution metrics and audit records for custom tool invocations.
-- [ ] **T44 — Unit & security tests for `custom_tools.py` (`tests/`):** Cover default-deny gates, `shell=False` enforcement, canonical `resolve_sandbox_path` containment, timeouts/byte caps, output redaction, and evil security tests (null bytes, `..\../`, symlink chains, flag/argument escapes, Windows device names).
-- [ ] **D68 — Document sandboxed custom tools (`SECURITY.md`, `docs/config.md`, `docs/tools.md`):** Document the three-gate opt-in model and threat boundaries.
+- [ ] **F45 — Three-gate `custom_tools.py` runner (`custom_tools.py`):**
+  - Implement `shell=False` tool execution locked inside `sandbox_root` via a single canonical `resolve_sandbox_path` helper (`target.resolve()` containment, shared across `custom_tools.py`, `chat_lite.py` `@ref`, and `discovery.py`), with per-command timeouts and stdout/stderr byte caps.
+- [ ] **S13 — Default-deny policy, preset intersection narrowing, argument validation & redaction (`custom_tools.py`, `config.py`, `hygiene.py`):**
+  - Enforce three-gate opt-in: `bridge.ini` `[custom_tools]` `enabled = false` master allowlist → `models.ini` `custom_tools` intersection narrowing → mandatory runtime `enable_custom_tools=True` parameter.
+  - Enforce per-tool subcommand/flag allowlists and argument-level validation (blocking `../`, absolute path arguments, null bytes, Windows device names, and flag injection such as `git -C` or `find -exec` even with `shell=False`), plus `hygiene.py` output redaction.
+- [ ] **F46 — Custom tool metrics & audit trail integration (`metrics.py`, `enterprise/audit.py`):**
+  - Emit structured execution duration, exit code, and byte-cap truncation metrics alongside enterprise audit records for every custom tool invocation.
+- [ ] **T44 — Unit & security tests for `custom_tools.py` (`tests/`):**
+  - Cover default-deny gates, `shell=False` enforcement, canonical `resolve_sandbox_path` containment, timeouts/byte caps, output redaction, and adversarial security tests (null bytes, `..\../`, symlink chains, flag/argument escapes, Windows device names).
+- [ ] **D68 — Document sandboxed custom tools (`SECURITY.md`, `docs/config.md`, `docs/tools.md`):**
+  - Document the three-gate opt-in architecture, allowlist configuration, and threat boundaries.
 
 ### `v1.10.0` — Enterprise Control Plane & Multi-Tenant Operations
-- [ ] **E13 — Per-tenant concurrency, token & VRAM quotas (`enterprise/quotas.py`):** Enforce per-tenant concurrency, token, and VRAM limits.
-- [ ] **E14 — Signed `bridge.ini` & `[custom_tools]` policy verification (`enterprise/policy.py`, `signing.py`):** Verify canonical/raw-byte cryptographic signatures on `bridge.ini` and `[custom_tools]` policies *before* parsing or loading any definitions into memory to prevent TOCTOU races.
-- [ ] **E15 — Fleet Prometheus exposition (`enterprise/probes.py`, `metrics.py`):** Expose `/metrics/prometheus` for fleet-wide observability.
-- [ ] **E16 — `llama-mcp-admin` CLI & `--enterprise` 1.x graduation (`enterprise/admin_cli.py`, `STABILITY.md`):** Add `llama-mcp-admin` CLI and graduate `--enterprise` from Pre-1.0 Provisional into the `1.x` SemVer contract.
-- [ ] **T45 — Enterprise quota, signed-policy & Prometheus tests (`tests/`):** Cover quota enforcement, pre-parse raw-byte signature verification failures (TOCTOU prevention), `/metrics/prometheus`, and `llama-mcp-admin`.
-- [ ] **D69 — Document enterprise control plane (`docs/enterprise.md`, `STABILITY.md`, `README.md`):** Document quotas, signed policies, Prometheus metrics, and `1.x` stability guarantees.
+- [ ] **E13 — Per-tenant concurrency, token & VRAM quotas (`enterprise/quotas.py`):**
+  - Enforce per-tenant concurrency, token budget, and VRAM quotas across active devices and `multi-server` backends.
+- [ ] **E14 — Policy-selectable anti-tamper, hash-chained file lifetime verification & anti-downgrade ratchet (`enterprise/policy.py`, `signing.py`, `enterprise/audit.py`):**
+  - Support `[enterprise] integrity_mode = none | static | chained` with out-of-band floor & anti-downgrade protection:
+    - `static`: Verify detached raw-byte cryptographic signatures on `bridge.ini` and `[custom_tools]` policies *before* parsing to prevent <Expansion term="TOCTOU">Time-of-check to time-of-use race conditions between verification and file loading.</Expansion> races.
+    - `chained`: Maintain a signed, append-only block-crypto hash ledger (`audit_chain.jsonl` with genesis/head anchoring) tracking full file lifetimes across config, policy, and canonical model mutations.
+    - **Anti-Downgrade Ratchet & External Floor:** Enforce `effective_mode = max(external_floor, bridge.ini[integrity_mode])` via `--min-integrity-mode` / `LLAMA_MCP_MIN_INTEGRITY_MODE` and a signed local high-water-mark anchor (or OS credential store) so editing `bridge.ini` to `integrity_mode = none` fails closed into `STANDBY` quarantine rather than bypassing checks.
+- [ ] **E15 — Fleet Prometheus exposition & chain-head witness (`enterprise/probes.py`, `metrics.py`):**
+  - Expose `/metrics/prometheus` for fleet-wide observability, including `llama_mcp_chain_head_info` (`seq` + `block_hash` prefix) and `llama_mcp_integrity_mode` as external witnesses against local ledger tail-truncation and unauthorized downgrade attacks.
+- [ ] **E16 — `llama-mcp-admin` CLI, transaction rollback, signed downgrade ceremony & `--enterprise` 1.x graduation (`enterprise/admin_cli.py`, `STABILITY.md`):**
+  - Add `llama-mcp-admin` CLI with `init-chain`, `verify-chain`, `audit-rewind` (reverse-walking block transactions to pinpoint out-of-band edits, mid-chain rewrites, or tail truncation), `set-integrity-mode <none|static|chained>` (requiring valid chain verification and appending a signed transition block + ratchet update so deliberate operator downgrades are non-brittle), and `--break-glass-reset-integrity` (interactive TTY / offline recovery token reset with persistent startup audit warnings).
+  - Graduate `--enterprise` from Pre-1.0 Provisional into the `1.x` SemVer contract.
+- [ ] **T45 — Enterprise quota, block-crypto ledger, anti-downgrade, rollback & Prometheus tests (`tests/`):**
+  - Cover quota enforcement, `static` vs. `chained` integrity modes, pre-parse raw-byte signature verification failures (TOCTOU prevention), anti-downgrade ratchet & external floor enforcement against `bridge.ini` tampering, signed `set-integrity-mode` transitions and break-glass resets, reverse-walk `audit-rewind` discrepancy detection, tail-truncation detection, `/metrics/prometheus`, and `llama-mcp-admin`.
+- [ ] **D69 — Document enterprise control plane (`docs/enterprise.md`, `STABILITY.md`, `README.md`):**
+  - Document quotas, `static` vs. `chained` anti-tamper policies, anti-downgrade floors & ratchet recovery, `audit-rewind` forensics, Prometheus metrics, and `1.x` stability guarantees.
 
 ---
 
