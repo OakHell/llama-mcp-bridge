@@ -1,0 +1,104 @@
+"""Unit and S13 security tests for sandboxed custom_tools.py runner (F45, S13)."""
+
+from __future__ import annotations
+
+import subprocess
+from pathlib import Path
+from unittest.mock import MagicMock
+
+import pytest
+
+from llama_mcp_bridge.custom_tools import (
+    CustomToolError,
+    CustomToolRegistry,
+    load_custom_tools,
+    resolve_sandbox_path,
+    sanitize_env,
+)
+
+
+def test_resolve_sandbox_path_blocks_traversal_symlinks_and_secrets(tmp_path: Path) -> None:
+    ws = tmp_path / "ws"
+    ws.mkdir()
+    ok_file = ws / "src" / "app.py"
+    ok_file.parent.mkdir(parents=True)
+    ok_file.write_text("print('ok')\n", encoding="utf-8")
+
+    assert resolve_sandbox_path("src/app.py", ws) == ok_file.resolve()
+
+    for bad in ("../outside.txt", "/etc/passwd", "a\x00b", ".env", ".git/hooks/pre-commit", "CON.txt"):
+        with pytest.raises(CustomToolError):
+            resolve_sandbox_path(bad, ws)
+
+    outside = tmp_path / "secret.txt"
+    outside.write_text("SECRET", encoding="utf-8")
+    link = ws / "escape_link"
+    link.symlink_to(outside)
+    with pytest.raises(CustomToolError, match="escapes"):
+        resolve_sandbox_path("escape_link", ws)
+
+
+def test_sanitize_env_strips_secrets() -> None:
+    env = sanitize_env(
+        {
+            "PATH": "/usr/bin",
+            "OPENAI_API_KEY": "sk-123",
+            "GITHUB_TOKEN": "ghp_abc",
+            "AWS_SECRET_ACCESS_KEY": "xyz",
+            "MY_PASSWORD": "pw",
+        }
+    )
+    assert env == {"PATH": "/usr/bin"}
+
+
+def test_custom_tool_registry_three_gates_validation_and_execution(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    tools_ini = tmp_path / "tools.ini"
+    tools_ini.write_text(
+        """
+[tool:linecount]
+command = wc
+args_template = -l {target}
+description = Count lines in a workspace file
+schema = {"type": "object", "required": ["target"], "properties": {"target": {"type": "string", "format": "path"}, "mode": {"type": "string", "enum": ["-l", "fast"]}}}
+enabled = true
+timeout_sec = 5
+max_output_bytes = 256
+""",
+        encoding="utf-8",
+    )
+    loaded = load_custom_tools(tools_ini)
+    assert "linecount" in loaded
+    reg = CustomToolRegistry(loaded)
+
+    target = tmp_path / "note.txt"
+    target.write_text("a\nb\n", encoding="utf-8")
+
+    # Gate 1: Default-deny unless all 3 gates are True
+    with pytest.raises(CustomToolError, match="disabled"):
+        reg.execute("linecount", {"target": "note.txt"}, workspace_root=tmp_path, global_enabled=False, runtime_opt_in=True)
+    with pytest.raises(CustomToolError, match="disabled"):
+        reg.execute("linecount", {"target": "note.txt"}, workspace_root=tmp_path, global_enabled=True, runtime_opt_in=False)
+
+    # Gate 3: Unknown key, flag injection, traversal
+    with pytest.raises(CustomToolError, match="Unknown argument"):
+        reg.execute("linecount", {"target": "note.txt", "extra": "1"}, workspace_root=tmp_path, global_enabled=True, runtime_opt_in=True)
+    with pytest.raises(CustomToolError, match="Flag-like"):
+        reg.execute("linecount", {"target": "--help"}, workspace_root=tmp_path, global_enabled=True, runtime_opt_in=True)
+
+    # Gate 2: shell=False execution + output truncation
+    mock_proc = MagicMock(returncode=0, stdout="2 " + ("x" * 400), stderr="")
+    mock_run = MagicMock(return_value=mock_proc)
+    monkeypatch.setattr("subprocess.run", mock_run)
+
+    res = reg.execute("linecount", {"target": "note.txt"}, workspace_root=tmp_path, global_enabled=True, runtime_opt_in=True)
+    assert res["exit_code"] == 0
+    assert res["truncated"] is True
+    assert len(res["output"].encode("utf-8")) <= 256
+    assert mock_run.call_args.kwargs["shell"] is False
+
+    # Timeout propagation
+    monkeypatch.setattr("subprocess.run", MagicMock(side_effect=subprocess.TimeoutExpired(cmd="wc", timeout=5)))
+    with pytest.raises(subprocess.TimeoutExpired):
+        reg.execute("linecount", {"target": "note.txt"}, workspace_root=tmp_path, global_enabled=True, runtime_opt_in=True)
