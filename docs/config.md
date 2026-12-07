@@ -53,3 +53,8 @@ Passing `idle_timeout_seconds` to `warmup_model` overrides `sleep_idle_seconds` 
 - `max_file_bytes`: Maximum file size in bytes (default `1048576` / 1 MB; `<= 0` disables) scanned during directory traversal and `read_slice`.
 - **Config Migration & Hot-Reload:** Run `llama-mcp-install --migrate-config` to backfill missing `system-prompt`, `fallback-preset`, `embeddings-preset`, and `modalities_*` keys non-destructively, or `llama-mcp-install --regenerate-config` to also recalculate GGUF `ctx-size` and `reasoning-budget` in place. Changes to `models.ini` are hot-reloaded automatically by `llama-mcp-bridge` on the next tool call.
 - `embeddings_preset` under `[search]` (`embed` for `Qwen3-Embedding-0.6B-Q8_0` or `embed-lite` for `nomic-embed-text-v1.5.Q8_0`) enables `POST /v1/embeddings` semantic RRF ranking when `use_embeddings = True` on `ask_preset` or `search_files`. `[embed]` and `[embed-lite]` are internal embedding-only presets and cannot be called directly.
+
+## Multi-GPU Preset Routing (`models.ini`)
+
+- Presets in `models.ini` support optional `execution_mode = isolated | combined | multi-server`, `backend` (`cuda` | `vulkan` | `rocm` | `sycl` | `metal` | `cpu`), `device` (e.g., `cuda:0`, `sycl:0`), and `tensor_split` (same-backend pooling only).
+- `llama-mcp-install` automatically invokes the multi-GPU setup wizard when `>= 2` GPUs are detected (re-run anytime via `llama-mcp-models --configure-devices [--no-prompt]`).

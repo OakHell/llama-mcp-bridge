@@ -90,6 +90,8 @@ Always run black-box CLI diagnostics before inspecting source code or logs:
    - *Missing GGUF files*: Run `llama-mcp-models add <preset>` or `llama-mcp-install --download-models`.
    - *`Preset '<name>' is not configured in models.ini`*: Run `llama-mcp-models add <name>`.
    - *VRAM OOM or cold-swap timeout*: Set `residency = stingy` (or explicit `models_max` / `sleep_idle_seconds` overrides) or `fallback_on_oom = true` in `bridge.ini`, or re-run `llama-mcp-models add` with `--tune-mode conservative`.
+   - *Multi-GPU routing*: `llama-mcp-install` automatically runs the multi-GPU routing wizard when `>= 2` GPUs are detected (re-run anytime with `llama-mcp-models --configure-devices`).
+   - *Chronic `CPU_Mapped` spillover*: Run `llama-mcp-models --profile` and `llama-mcp-models --tune` after `>= 3` completions for concrete `ngl` / `ctx-size` tuning adjustments.
 
 ### Audio, TTS & Ephemeral Rendering (`v1.3.0`)
 - Use `audio_paths` on `ask_preset` when a preset declares `modalities_in = text,audio` and `mmproj`.

@@ -38,6 +38,8 @@ All entrypoints support `--version`, `--log-level {DEBUG,INFO,WARNING,ERROR}`, a
 - `llama-mcp-models list [--no-prompt]`: Display two tables—configured/built-in **Presets** (`READY`, `MISSING`, `BROKEN LINK`, `NOT CONFIGURED`) and **Canonical Models** in `models/canonical/` (highlighting `UNASSIGNED` slugs and offering a guided TTY prompt unless `--no-prompt` is set).
 - `llama-mcp-models import <path> [--mmproj <path>] [--mode auto|symlink|hardlink|copy|move] [--name <slug>]`: Ingest a local GGUF (and optional `mmproj`) into `models/canonical/<slug>/` without creating a preset yet.
 - `llama-mcp-models add | remove | --prune`: Manage `models.ini` presets (`--hf`, `--file`, `--canonical <slug>`, `--tune-mode`, `--tool-name`).
+- `llama-mcp-models --configure-devices [--no-prompt]`: Run the multi-GPU routing wizard (auto-triggered during `llama-mcp-install` when `>= 2` GPUs are detected; supports `multi-server`, `combined` tensor-split, and `isolated` single-GPU pinning).
+- `llama-mcp-models --profile` / `--tune`: Inspect per-preset runtime offload & `CPU_Mapped` spillover telemetry (`telemetry.json`) and emit concrete `ngl`/`ctx-size` tuning recommendations (gated by `>= 3` completions).
 - `llama-mcp-config check <path>`: Validate `bridge.ini` / `models.ini` syntax and schema.
 - `llama-mcp-ps`: Standalone alias for `llama-mcp-install --ps`.
 

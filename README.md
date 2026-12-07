@@ -136,6 +136,9 @@ See [docs/tools.md](docs/tools.md) for `ask_preset` (routing to pre-made special
 ```bash
 llama-mcp-models add my-model --hf owner/repo:Q4_K_M
 llama-mcp-models remove my-model
+llama-mcp-models --configure-devices        # Multi-GPU routing wizard (auto-run by llama-mcp-install on >=2 GPUs)
+llama-mcp-models --profile                  # Per-preset offload & CPU_Mapped spillover telemetry
+llama-mcp-models --tune                     # Concrete ngl / ctx-size tuning advice (>=3 completions)
 llama-mcp-chat                              # Interactive session-switching TUI (see docs/chat-tui.md)
 llama-mcp-install --import-ollama   # --ollama-dir to override ~/.ollama/models
 llama-mcp-models --import-lmstudio  # --lmstudio-dir to override ~/.lmstudio/models

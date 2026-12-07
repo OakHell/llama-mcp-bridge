@@ -20,3 +20,6 @@ Re-run `llama-mcp-install --mode prebuilt -y` so companion CUDA runtime DLLs (`c
 
 ## 6. macOS Gatekeeper / `codesign` errors
 Run `codesign --force --deep -s - <workspace>/bin/llama-server` (or re-run `llama-mcp-install --mode prebuilt -y` to apply ad-hoc signing to extracted Mach-O binaries and `.dylib`/`.metallib` files).
+
+## 7. Chronic `CPU_Mapped` Spillover Alerts
+- When `telemetry.json` records `>= 3` completions with partial GPU layer offload or `CPU_Mapped` host RAM spillover, run `llama-mcp-models --profile` to inspect per-preset offload ratios and `llama-mcp-models --tune` for concrete `ngl` / `ctx-size` or multi-GPU routing adjustments (or re-run `llama-mcp-models --configure-devices` on multi-GPU hosts).
