@@ -1051,6 +1051,32 @@ def ask_preset(
         except ValueError as exc:
             return _fmt_err(f"Error: {exc}")
 
+    from llama_mcp_bridge.secrets import prepare_secret_request
+
+    _secret_vault, _secrets_block, file_paths, inspect_mode, _custom_tools_suspended, _secret_warnings = (
+        prepare_secret_request(
+            secret_slices=secret_slices,
+            file_paths=file_paths,
+            inspect_mode=inspect_mode,
+        )
+    )
+    if _secrets_block:
+        prompt = (
+            f"{_secrets_block}\n\n{prompt}"
+            if isinstance(prompt, str)
+            else [f"{_secrets_block}\n\n{p}" for p in prompt]
+        )
+
+    def _finalize_secret_output(text: str) -> str:
+        try:
+            redacted = _secret_vault.redact(text)
+            if _secret_warnings:
+                warn_prefix = "\n".join(f"[WARNING] {w}" for w in _secret_warnings)
+                redacted = f"{warn_prefix}\n\n{redacted}" if redacted else warn_prefix
+            return redacted
+        finally:
+            _secret_vault.clear()
+
     if inspect_mode:
         if isinstance(prompt, list):
             return json.dumps({"error": "inspect_mode=True is only supported for a single string prompt."})
@@ -1127,7 +1153,7 @@ def ask_preset(
             encoded_bytes = cleaned_insp.encode("utf-8")
             safe_out_path.write_bytes(encoded_bytes)
             return f"Saved output ({len(encoded_bytes)} bytes) to {safe_out_path}"
-        return cleaned_insp
+        return _finalize_secret_output(cleaned_insp)
 
     if isinstance(prompt, list):
         if not prompt or any(not isinstance(p, str) or not p.strip() for p in prompt):
@@ -1240,7 +1266,7 @@ def ask_preset(
             encoded_bytes = payload_json.encode("utf-8")
             safe_out_path.write_bytes(encoded_bytes)
             return f"Saved output ({len(encoded_bytes)} bytes) to {safe_out_path}"
-        return payload_json
+        return _finalize_secret_output(payload_json)
 
     if (search_query or file_paths) and overflow_strategy != "chunk":
         preset_ctx_size = _resolve_preset_ctx_size(cfg.models_ini, preset)
@@ -1293,7 +1319,7 @@ def ask_preset(
             encoded_bytes = cleaned.encode("utf-8")
             safe_out_path.write_bytes(encoded_bytes)
             return f"Saved output ({len(encoded_bytes)} bytes) to {safe_out_path}"
-        return cleaned
+        return _finalize_secret_output(cleaned)
 
     slice_prefix = ""
 
@@ -1367,10 +1393,13 @@ def ask_preset(
                 ctx=ctx,
                 show_thinking=effective_show_thinking,
             )
-            return clean_mcp_output(
-                raw,
-                include_audit_notice=(json_schema is None and getattr(cfg, "include_audit_notice", True)),
-                show_thinking=effective_show_thinking,
+            return _finalize_secret_output(
+                clean_mcp_output(
+                    raw,
+                    include_audit_notice=(json_schema is None and getattr(cfg, "include_audit_notice", True)),
+                    show_thinking=effective_show_thinking,
+                    secret_vault=_secret_vault,
+                )
             )
         full_prompt = chunk_prompts[0]
     else:
@@ -1407,13 +1436,14 @@ def ask_preset(
         raw,
         include_audit_notice=(json_schema is None and getattr(cfg, "include_audit_notice", True)),
         show_thinking=effective_show_thinking,
+        secret_vault=_secret_vault,
     )
     if safe_out_path is not None and not cleaned.startswith("Error:"):
         safe_out_path.parent.mkdir(parents=True, exist_ok=True)
         encoded_bytes = cleaned.encode("utf-8")
         safe_out_path.write_bytes(encoded_bytes)
         return f"Saved output ({len(encoded_bytes)} bytes) to {safe_out_path}"
-    return cleaned
+    return _finalize_secret_output(cleaned)
 
 
 @mcp.tool(annotations=_READONLY_ANNOTATIONS)

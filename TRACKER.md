@@ -29,11 +29,11 @@
   - Document how `[DICT]` symbol interning (`⟦F1⟧`/`⟦S1⟧`/`⟦Q1⟧`), revision-keyed slice interval coalescing, and `/ctx` combine with Ephemeral Slice Memory to keep multi-turn repository chats verifiably sub-linear.
 
 ### `v1.9.0` — Multi-GPU Topology, Setup Wizard, Runtime Profiling & Spillover Watchdog
-- [ ] **F41 — Multi-GPU & multi-architecture device topology (`hardware.py`):**
+- [x] **F41 — Multi-GPU & multi-architecture device topology (`hardware.py`):**
   - Upgrade `HardwareSnapshot` from a mono-architecture probe to a multi-device `DeviceInfo` inventory (`device_id`, `name`, `vendor`, `backend` [`cuda` | `vulkan` | `rocm` | `sycl` | `metal` | `cpu`], `device_type` [`discrete` | `integrated` | `cpu`], `vram_total_mb`, `vram_free_mb`, `compute_score`) with runtime re-probing (`refresh()`) for hot-plugged eGPUs or driver changes.
   - Probe NVIDIA (`nvidia-smi`), AMD (`rocm-smi` / sysfs), Intel (`sycl-ls` / DRM sysfs), Apple Silicon (`system_profiler`), and Vulkan (`vulkaninfo --summary`), deduplicating physical cards across native and Vulkan backends while preserving backend capability flags.
   - Detect multi-GPU asymmetry (`has_multi_gpu`, `is_asymmetric_multi_gpu`), e.g. high-VRAM/moderate-compute GPU (16 GB Intel Arc) paired with high-compute/lower-VRAM GPU (8 GB NVIDIA RTX) or dGPU + iGPU.
-- [ ] **F41b — Interactive & `--no-prompt` multi-GPU setup wizard (`installer.py`, `models_cli.py`):**
+- [x] **F41b — Interactive & `--no-prompt` multi-GPU setup wizard (`installer.py`, `models_cli.py`):**
   - Trigger automatically during `llama-mcp-install` (and on demand via `llama-mcp-models --configure-devices`) whenever `>= 2` GPUs are detected.
   - Present a hardware topology summary table (device index, vendor/model, backend, total/free VRAM, compute tier) and offer four routing profiles:
     1. **Role-Specialized `multi-server` Routing (Recommended for Asymmetric / Cross-Vendor Rigs):** Pin latency-sensitive presets (`coder`, `coder_fast`) to the high-compute GPU (`CUDA`) and large-context/heavyweight presets (`digest`, `reasoner`, `embed`) to the high-VRAM GPU (`Vulkan` / `SYCL`) on separate concurrent ports.
@@ -41,21 +41,21 @@
     3. **Single-GPU Pinning (`isolated`):** Pin all presets to a chosen primary GPU and leave secondary GPUs free for display/gaming/other workloads.
     4. **Custom Per-Preset Assignment:** Map individual presets to specific `backend` + `device` targets interactively.
   - Under `--no-prompt`, apply deterministic role-specialized assignment for asymmetric multi-GPU setups without blocking.
-- [ ] **F41c — Per-preset execution modes & multi-server backend routing (`config.py`, `supervisor.py`):**
+- [x] **F41c — Per-preset execution modes & multi-server backend routing (`config.py`, `supervisor.py`):**
   - Support per-preset `execution_mode = isolated | combined | multi-server`, `backend`, `device`, and `tensor_split` in `models.ini` and `PresetConfig`.
   - Translate `backend` + `device` into `llama-server` CLI flags and environment isolation (`--device`, `--tensor-split`, `CUDA_VISIBLE_DEVICES`, `GGML_VK_VISIBLE_DEVICES`, `ONEAPI_DEVICE_SELECTOR`), rejecting invalid cross-native-backend tensor splits with actionable guidance.
   - Support concurrent `multi-server` backend pools in `supervisor.py` (distinct local ports, independent health checks, per-device VRAM accounting, and clean shutdown).
-- [ ] **F42 — Runtime offload/spillover & `timings` telemetry parser (`profiler.py`):**
+- [x] **F42 — Runtime offload/spillover & `timings` telemetry parser (`profiler.py`):**
   - Parse `llama-server` stderr GPU layer offload / `CPU_Mapped` host RAM spillover lines (per-device) and `/v1/chat/completions` `timings` (`prompt_per_second`, `predicted_per_second`, `prompt_n`, `predicted_n`) into bounded, atomically written rolling `telemetry.json` stats (`os.replace`).
-- [ ] **F43 — Chronic spillover watchdog alerts (`bridge.py`, `diagnostics.py`, `enterprise/audit.py`):**
+- [x] **F43 — Chronic spillover watchdog alerts (`bridge.py`, `diagnostics.py`, `enterprise/audit.py`):**
   - Surface chronic spillover watchdog warnings in `get_bridge_status`, `llama-mcp-doctor` (`--doctor`), and `AuditLogger`.
   - Suppress false alarms on presets intentionally pinned to `cpu` or `integrated` devices (`execution_mode = isolated` with `backend = cpu` or `device_type = integrated`).
   - Gate alerts behind a minimum sample window / rolling-EMA hysteresis (`>= 3` completions) to prevent cold-start or transient VRAM spike false alarms.
-- [ ] **F44 — Concrete `models.ini` & multi-device tuning advisor (`models_cli.py`, `profiler.py`):**
+- [x] **F44 — Concrete `models.ini` & multi-device tuning advisor (`models_cli.py`, `profiler.py`):**
   - Add `llama-mcp-models --profile` and `--tune` to inspect rolling `telemetry.json` metrics and recommend concrete `models.ini` layer/context adjustments and cross-device preset offloading (e.g., moving `embed`/`digest` to a secondary high-VRAM GPU or iGPU), gated by the `>= 3` completion hysteresis window.
-- [ ] **T43 — Unit & workflow tests for multi-GPU discovery, setup wizard, `profiler.py` & watchdog (`tests/`):**
+- [x] **T43 — Unit & workflow tests for multi-GPU discovery, setup wizard, `profiler.py` & watchdog (`tests/`):**
   - Cover heterogeneous multi-GPU discovery (`discrete` CUDA + `discrete` Vulkan/SYCL + `integrated`), physical card deduplication, interactive & `--no-prompt` multi-GPU wizard routing, `isolated` / `combined` / `multi-server` supervisor dispatch, stderr offload parsing, `timings` aggregation, `>= 3` completion hysteresis, watchdog false-alarm suppression, and `--profile`/`--tune`.
-- [ ] **D67 — Document multi-GPU setups, wizard, runtime profiling & watchdog (`docs/cli.md`, `docs/config.md`, `docs/troubleshooting.md`):**
+- [x] **D67 — Document multi-GPU setups, wizard, runtime profiling & watchdog (`docs/cli.md`, `docs/config.md`, `docs/troubleshooting.md`):**
   - Document `--configure-devices`, `execution_mode`/`backend`/`device`/`tensor_split` routing, concurrent `multi-server` pools, `--profile`, `--tune`, and spillover remediation.
 
 ### `v1.10.0` — Sandboxed Arbitrary Local-Model Tooling
@@ -64,16 +64,18 @@
 - [x] **S13 — Default-deny policy, preset intersection narrowing, argument validation & redaction (`custom_tools.py`, `config.py`, `hygiene.py`):**
   - Enforce three-gate opt-in: `bridge.ini` `[custom_tools]` `enabled = false` master allowlist → `models.ini` `custom_tools` intersection narrowing → mandatory runtime `enable_custom_tools=True` parameter.
   - Enforce per-tool subcommand/flag allowlists and argument-level validation (blocking `../`, absolute path arguments, null bytes, Windows device names, and flag injection such as `git -C` or `find -exec` even with `shell=False`), plus `hygiene.py` output redaction.
-- [ ] **F46 — Custom tool metrics & audit trail integration (`metrics.py`, `enterprise/audit.py`):**
+- [x] **F46 — Custom tool metrics & audit trail integration (`metrics.py`, `enterprise/audit.py`):**
   - Emit structured execution duration, exit code, and byte-cap truncation metrics alongside enterprise audit records for every custom tool invocation.
 - [x] **T44 — Unit & security tests for `custom_tools.py` (`tests/`):**
   - Cover default-deny gates, `shell=False` enforcement, canonical `resolve_sandbox_path` containment, timeouts/byte caps, output redaction, and adversarial security tests (null bytes, `..\../`, symlink chains, flag/argument escapes, Windows device names).
 - [x] **D68 — Document sandboxed custom tools (`SECURITY.md`, `docs/config.md`, `docs/tools.md`):**
   - Document the three-gate opt-in architecture, allowlist configuration, and threat boundaries.
 
-### `v1.11.0` — Enterprise Control Plane & Multi-Tenant Operations
-- [ ] **S14 — Transparent Deterministic Secret Redaction (`[SECRETS]` / secret slices across `ask_preset`, `chat_lite.py`, `hygiene.py`, `AuditLogger`):**
+### `v1.11.0` — Transparent Deterministic Secret Redaction (`[SECRETS]`)
+- [x] **S14 — Transparent Deterministic Secret Redaction (`[SECRETS]` / secret slices across `ask_preset`, `chat_lite.py`, `hygiene.py`, `AuditLogger`):**
   - Keep secret slices strictly separate from `[DICT]` file slices, allowing `ask_preset` to inspect symlinked secret files on behalf of an orchestrator so raw secret bytes never enter the orchestrator's context window, and deterministically scrubbing all secret values/slices from outputs and logs.
+
+### `v1.12.0` — Enterprise Control Plane & Multi-Tenant Operations
 - [ ] **E13 — Per-tenant concurrency, token & VRAM quotas (`enterprise/quotas.py`):**
   - Enforce per-tenant concurrency, token budget, and VRAM quotas across active devices and `multi-server` backends.
 - [ ] **E14 — Policy-selectable anti-tamper, hash-chained file lifetime verification & anti-downgrade ratchet (`enterprise/policy.py`, `signing.py`, `enterprise/audit.py`):**

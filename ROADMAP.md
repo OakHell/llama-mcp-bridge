@@ -4,8 +4,8 @@ For shipped milestones (`v0.1.0`–`v1.2.1`), see [SHIPPED.md](SHIPPED.md) and [
 
 ## Current Release
 
-### `v1.10.0` — Sandboxed Arbitrary Local-Model Tooling (`F45`, `S13`, `T44`, `D68`)
-Added `custom_tools.py` enforcing three-gate default-deny (`global_enabled`, per-tool `enabled`, `runtime_opt_in`), `shell=False` execution locked inside `workspace_root` via canonical `resolve_sandbox_path()`, stripped secret env vars, flag-injection blocking, `AuditLogger.record_custom_tool()`, `/tools` TUI command, and consolidated `examples/` (`bridge.example.ini`, `models.example.ini`, `tools.example.ini`).
+### `v1.11.0` — Transparent Deterministic Secret Redaction (`S14`)
+Added in-memory `SecretVault` and `secret_slices` (`secrets.py`, `hygiene.py`, `bridge.py`, `chat_lite.py` `/secrets`) with out-of-sandbox/symlink single-file read isolation, key-preserving deterministic redaction (`⟦SEC:n⟧`), automatic `file_slices` secret eviction penalties, and enterprise `unsafe_secret_in_file_slice` audit flagging.
 - Active `1.x` stability contract ([STABILITY.md](STABILITY.md)) across CLI entrypoints, `--json` schemas, `bridge.ini` `schema_version = 3`, and the 5 static MCP tools (`--enterprise` / `enterprise_mode = true` remains **Pre-1.0 Provisional**).
 
 ## Upcoming

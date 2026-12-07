@@ -413,3 +413,22 @@ def test_tui_context_meter_compress_floor_and_autocompact_lifecycle(
     reloaded = ChatSession.load(tmp_path, "tui-meter", models_ini=models_ini)
     assert reloaded.autocompact_target is None
     assert any(m.role == "system" and "SYSTEM_FLOOR" in m.content for m in reloaded.messages)
+
+    # 3. SecretVault scrubs session.json on disk and redacts assistant replies
+    from llama_mcp_bridge.secrets import SecretVault
+
+    sec_session = ChatSession.load(tmp_path, "sec-sess", preset="coder", models_ini=models_ini)
+    vault = SecretVault()
+    vault.register_text("ADMIN_PASSWORD=bfdkbdshjf########\n")
+    sec_session._secret_vault = vault  # type: ignore[attr-defined]
+    sec_resp = MagicMock(status_code=200)
+    sec_resp.json.return_value = {"choices": [{"message": {"content": "ADMIN_PASSWORD=bfdkbdshjf########"}}]}
+    with (
+        patch("llama_mcp_bridge.chat_lite.LlamaSupervisor", return_value=mock_sup),
+        patch("requests.post", return_value=sec_resp),
+    ):
+        reply = sec_session.send("check secret")
+    assert reply == "ADMIN_PASSWORD=⟦SEC:1⟧"
+    disk_text = sec_session.session_path.read_text(encoding="utf-8")
+    assert "bfdkbdshjf" not in disk_text
+    assert "⟦SEC:1⟧" in disk_text

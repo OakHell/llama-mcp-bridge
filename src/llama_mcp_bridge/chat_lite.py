@@ -253,10 +253,11 @@ class ChatSession:
     def save(self) -> Path:
         """Redact secrets/PII via hygiene.py and atomically persist session JSON."""
         path = self.session_path
+        _vault = getattr(self, "_secret_vault", None)
         sanitised_msgs = [
             ChatMessage(
                 role=m.role,
-                content=clean_mcp_output(m.content, include_audit_notice=False),
+                content=clean_mcp_output(m.content, include_audit_notice=False, secret_vault=_vault),
                 pinned=m.pinned,
                 tool_call_id=m.tool_call_id,
             )
@@ -313,7 +314,11 @@ class ChatSession:
             raw_reply = body["choices"][0]["message"]["content"]
         except (ValueError, KeyError, IndexError, TypeError) as exc:
             return f"Error: malformed upstream JSON: {exc}"
-        return clean_mcp_output(str(raw_reply), include_audit_notice=False)
+        return clean_mcp_output(
+            str(raw_reply),
+            include_audit_notice=False,
+            secret_vault=getattr(self, "_secret_vault", None),
+        )
 
     def send(
         self,

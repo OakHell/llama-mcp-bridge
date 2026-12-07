@@ -356,6 +356,7 @@ def clean_mcp_output(
     raw_output: Any,
     include_audit_notice: bool = True,
     show_thinking: bool = False,
+    secret_vault: Any | None = None,
 ) -> str:
     """
     Primary hygiene engine function for local AI model outputs in MCP.
@@ -418,6 +419,8 @@ def clean_mcp_output(
 
     # Step 6: Restore code blocks and math formulas
     final_payload = protector.unmask(cleaned).strip()
+    if secret_vault is not None and final_payload:
+        final_payload = secret_vault.redact(final_payload)
     final_len = len(final_payload)
 
     # If payload is empty (e.g. cut off mid-thought), return empty without notices

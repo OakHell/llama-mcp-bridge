@@ -211,6 +211,53 @@ def looks_like_secret_file(path: str | Path, content: str = "") -> bool:
     return bool(content and _SECRET_CONTENT_RE.search(content))
 
 
+def prepare_secret_request(
+    *,
+    secret_slices: list[str] | None = None,
+    file_paths: list[str] | None = None,
+    inspect_mode: bool = False,
+) -> tuple[SecretVault, str, list[str] | None, bool, bool, list[str]]:
+    """Prepare an ephemeral :class:`SecretVault`, evicting any secret-bearing ``file_paths``.
+
+    Returns ``(vault, secrets_block, filtered_file_paths, effective_inspect_mode,
+    custom_tools_suspended, warnings)``.
+    """
+    vault = SecretVault()
+    loaded: list[tuple[str, str]] = []
+    for raw_spec in secret_slices or []:
+        spec = parse_secret_slice_spec(raw_spec)
+        content = load_secret_slice(spec.path, spec.start_line, spec.end_line)
+        loaded.append((str(spec.path), content))
+
+    filtered_files: list[str] | None = None
+    effective_inspect = inspect_mode
+    custom_tools_suspended = False
+    warnings: list[str] = []
+
+    if file_paths is not None:
+        kept: list[str] = []
+        for fp in file_paths:
+            if looks_like_secret_file(fp):
+                spec = parse_secret_slice_spec(fp)
+                try:
+                    content = load_secret_slice(spec.path, spec.start_line, spec.end_line)
+                except OSError:
+                    content = ""
+                loaded.append((str(spec.path), content))
+                effective_inspect = False
+                custom_tools_suspended = True
+                warnings.append(
+                    f"Security: '{fp}' matched secret-file heuristics and was evicted from file_slices into [SECRETS]; "
+                    "inspect_mode and custom_tools were temporarily disabled for this turn. Use secret_slices instead."
+                )
+            else:
+                kept.append(fp)
+        filtered_files = kept
+
+    secrets_block = format_secrets_context(vault, loaded)
+    return vault, secrets_block, filtered_files, effective_inspect, custom_tools_suspended, warnings
+
+
 def format_secrets_context(vault: SecretVault, slices: list[tuple[str, str]]) -> str:
     """Build a ``[SECRETS]`` prompt block for local model inference only."""
     if not slices:

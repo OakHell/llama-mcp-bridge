@@ -252,3 +252,104 @@ def test_wf_search_files_bm25_and_glob_modes(tmp_path: Path, monkeypatch: pytest
 
     res = json.loads(search_files("hello_world", str(tmp_path)))
     assert isinstance(res, dict)
+
+
+def test_wf_custom_tools_and_audit_e2e(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    """Exercise three-gate custom_tools containment and AuditLogger recording."""
+    from llama_mcp_bridge.custom_tools import (
+        CustomToolError,
+        CustomToolRegistry,
+        load_custom_tools,
+        resolve_sandbox_path,
+    )
+    from llama_mcp_bridge.enterprise.audit import AuditLogger
+
+    example_ini = Path(__file__).resolve().parents[2] / "examples" / "tools.example.ini"
+    specs = load_custom_tools(example_ini)
+    assert all(not s.enabled for s in specs.values())
+
+    with pytest.raises(CustomToolError):
+        resolve_sandbox_path("../escape.txt", tmp_path)
+
+    logger = AuditLogger(log_path=tmp_path / "audit.jsonl")
+    try:
+        ev = logger.record_custom_tool(tool_name="ruff_check", allowed=True, exit_code=0, duration_ms=5.0)
+        assert ev["event"] == "custom_tool_exec"
+    finally:
+        logger.close()
+
+    reg = CustomToolRegistry(specs)
+    with pytest.raises(CustomToolError, match="disabled"):
+        reg.execute("ruff_check", {"target": "src"}, workspace_root=tmp_path, global_enabled=True, runtime_opt_in=True)
+
+
+def test_wf_secret_slices_eviction_and_chat_lite_e2e(tmp_path: Path) -> None:
+    """Exercise secret_slices out-of-sandbox symlink redaction, file_paths eviction penalties, and ChatSession scrubbing."""
+    from unittest.mock import MagicMock, patch
+
+    from llama_mcp_bridge.chat_lite import ChatSession
+    from llama_mcp_bridge.enterprise.audit import AuditLogger
+    from llama_mcp_bridge.secrets import SecretVault, prepare_secret_request
+
+    outside = tmp_path / "outside"
+    outside.mkdir()
+    real_env = outside / ".env.prod"
+    real_env.write_text("ADMIN_PASSWORD=bfdkbdshjf########\n", encoding="utf-8")
+
+    ws = tmp_path / "ws"
+    ws.mkdir()
+    sym_env = ws / ".env"
+    sym_env.symlink_to(real_env)
+
+    # 1. Explicit secret_slices with out-of-sandbox symlink
+    vault1, block1, _, _, _, warns1 = prepare_secret_request(secret_slices=[str(sym_env)])
+    try:
+        assert warns1 == []
+        assert "[SECRETS]" in block1
+        redacted = vault1.redact("##### Heading\nADMIN_PASSWORD=bfdkbdshjf########")
+        assert "##### Heading" in redacted
+        assert "ADMIN_PASSWORD=⟦SEC:1⟧" in redacted
+        assert "bfdkbdshjf" not in redacted
+    finally:
+        vault1.clear()
+
+    # 2. Accidental .env in file_paths -> eviction + penalties + audit
+    vault2, _, filtered2, eff_inspect2, suspended2, warns2 = prepare_secret_request(
+        file_paths=[str(sym_env)],
+        inspect_mode=True,
+    )
+    try:
+        assert filtered2 == []
+        assert eff_inspect2 is False
+        assert suspended2 is True
+        assert len(warns2) == 1
+        assert "evicted" in warns2[0]
+        logger = AuditLogger(log_path=tmp_path / "audit.jsonl")
+        try:
+            ev = logger.record_unsafe_secret_usage(
+                evicted_tokens=vault2.tokens(),
+                penalties=["inspect_mode_disabled", "custom_tools_disabled"],
+                workspace=str(ws),
+            )
+            assert ev["event"] == "unsafe_secret_in_file_slice"
+        finally:
+            logger.close()
+    finally:
+        vault2.clear()
+
+    # 3. ChatSession with SecretVault scrubs session.json on disk
+    session = ChatSession.load(ws, "e2e-sec", preset="digest")
+    vault3 = SecretVault()
+    vault3.register_text("ADMIN_PASSWORD=bfdkbdshjf########\n")
+    session._secret_vault = vault3  # type: ignore[attr-defined]
+    mock_sup = MagicMock()
+    mock_sup.ensure_running.return_value = True
+    ok_resp = MagicMock(status_code=200)
+    ok_resp.json.return_value = {"choices": [{"message": {"content": "ADMIN_PASSWORD=bfdkbdshjf########"}}]}
+    with (
+        patch("llama_mcp_bridge.chat_lite.LlamaSupervisor", return_value=mock_sup),
+        patch("requests.post", return_value=ok_resp),
+    ):
+        reply = session.send("check")
+    assert reply == "ADMIN_PASSWORD=⟦SEC:1⟧"
+    assert "bfdkbdshjf" not in session.session_path.read_text(encoding="utf-8")

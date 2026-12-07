@@ -1,5 +1,9 @@
 # Changelog
 
+## [1.11.0] - 2026-12-07
+
+- **Added:** In-memory `SecretVault` and `secret_slices` (`secrets.py`, `hygiene.py`, `bridge.py`, `chat_lite.py` `/secrets`) with out-of-sandbox/symlink single-file read isolation, key-preserving deterministic redaction (`⟦SEC:n⟧`), automatic `file_slices` secret eviction with `inspect_mode`/`custom_tools` suspension penalties, and enterprise `unsafe_secret_in_file_slice` audit flagging.
+
 ## [1.10.0] - 2026-12-07
 
 - **Added:** Sandboxed declarative custom tool runner (`custom_tools.py`) with three-gate `S13` default-deny security, `shell=False` argv isolation, secret env stripping, canonical `resolve_sandbox_path()` containment, flag-injection blocking, `AuditLogger.record_custom_tool()`, `/tools` TUI command, and consolidated `examples/` (`examples/bridge.example.ini`, `examples/models.example.ini`, `examples/tools.example.ini`).

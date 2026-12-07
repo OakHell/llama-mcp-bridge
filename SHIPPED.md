@@ -2,6 +2,15 @@
 
 For upcoming milestones, see [ROADMAP.md](ROADMAP.md). For the full issue and feature checklist, see [TRACKER.md](TRACKER.md).
 
+### `v1.11.0` — Transparent Deterministic Secret Redaction (`[SECRETS]`) (Shipped)
+Added `secrets.py` (`SecretVault`, `prepare_secret_request`) for single-file, non-traversing `secret_slices` inspection (including out-of-sandbox and symlinked `.env`/`.pem`/`.key` files), deterministic `⟦SEC:n⟧` egress redaction with dictionary-free structural collision guards, automatic `file_paths` secret eviction penalties (forcing `inspect_mode=False`, suspending `custom_tools`, emitting penalty warnings, and logging `unsafe_secret_in_file_slice` in `AuditLogger`), and `llama-mcp-chat` `/secrets` + `session.json` disk scrubbing.
+
+### `v1.10.0` — Sandboxed Arbitrary Local-Model Tooling (Shipped)
+Added `custom_tools.py` with three-gate `S13` opt-in (`[custom_tools] enabled`, per-tool `enabled`, and explicit runtime opt-in), `shell=False` execution, stripped secret env vars, canonical `resolve_sandbox_path()` containment, flag-injection blocking, `examples/tools.example.ini` (optional uncurated `tools.ini`), `metrics.py` / `AuditLogger` instrumentation, and `llama-mcp-chat` `/tools`.
+
+### `v1.9.0` — Multi-GPU Topology, Setup Wizard, Runtime Profiling & Spillover Watchdog (Shipped)
+Added heterogeneous multi-GPU device discovery (`hardware.py`), interactive and `--no-prompt` multi-GPU routing wizard (`--configure-devices`), per-preset `execution_mode = isolated | combined | multi-server` backend routing (`supervisor.py`), runtime stderr offload/`timings` telemetry (`profiler.py`), chronic `CPU_Mapped` spillover watchdog alerts, and `llama-mcp-models --profile` / `--tune` recommendations.
+
 ### `v1.7.0` — Stateful `chat-lite` & Interactive `llama-mcp-chat` TUI (Shipped)
 Added pure-Python stateful session engine (`chat_lite.py`), 4-stage context shrinking pipeline, `session_id` traversal/symlink guards, `hygiene.py` redaction, bounded read-only `inspector.py` integration, and the `llama-mcp-chat` CLI & interactive session-switching TUI while preserving the strict 5-tool MCP surface.
 

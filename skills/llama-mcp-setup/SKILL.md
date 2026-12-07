@@ -108,5 +108,10 @@ Always run black-box CLI diagnostics before inspecting source code or logs:
 - Pass `use_embeddings = True` on `ask_preset` to fuse `/v1/embeddings` cosine ranks with BM25 via RRF, packed by the 3-tier `/tokenize` budgeter (Tier 1 `file_slices`, Tier 2 `search_query`, Tier 3 hybrid-ranked `file_paths`).
 - Run `llama-mcp-install --enable-embeddings` (or `--enable-embeddings=lite`) to add `[embed]` / `[embed-lite]` and set `[search] embeddings_preset` in `bridge.ini`; embedding-only presets are internal to `use_embeddings=True` and cannot be called directly via `ask_preset`.
 
+### Custom Tools & Secret Redaction (`v1.10.0`–`v1.11.0`)
+- Optional uncurated [`examples/tools.example.ini`](examples/tools.example.ini) (`tools.ini`) supports three-gate opt-in (`[custom_tools] enabled = true`, per-tool `enabled = true`, and explicit runtime opt-in), `shell=False`, stripped secret env vars, and canonical workspace containment.
+- Pass `secret_slices=["/path/to/.env:1-20"]` on `ask_preset` for single-file non-traversing (out-of-sandbox/symlinked) secret inspection with deterministic `⟦SEC:n⟧` egress redaction. Never pass `.env`/`.pem`/`.key` files in `file_paths` (doing so triggers automatic eviction, disables `inspect_mode` and `custom_tools` for that turn, and logs `unsafe_secret_in_file_slice`).
+- In `llama-mcp-chat`, use `/tools`, `/secrets`, and `/ctx`; `session.json` is automatically scrubbed of registered secrets on disk.
+
 ## Enterprise Extra (`--enterprise`)
 - Opt-in `[enterprise]` mode (`E3` audit log, `E7` `/livez` + `/readyz` + `sd_notify` watchdog, `E11` multi-tenant isolation). Verified in automated tests only; unvalidated in production.

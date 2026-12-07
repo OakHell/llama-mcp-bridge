@@ -164,6 +164,9 @@ The bridge reads `bridge.ini` (`[bridge]` with `schema_version = 1`) and `models
 
 All specialist models run strictly **agency-free**: they have zero function-calling, subprocess, or network-egress capabilities. File and image context is brokered by the bridge within `.gitignore` cascades, structural `DEFAULT_IGNORES` (`.git`, `.venv`, `node_modules`, `__pycache__`), and character budgets.
 
+- **Secret Redaction (`secret_slices` & `⟦SEC:n⟧`):** `ask_preset(..., secret_slices=[...])` reads single-file or line-slice secrets (including out-of-sandbox or symlinked `.env` / `.pem` / `.key` files) into an ephemeral `SecretVault`, injects `[SECRETS]...[/SECRETS]` for local inference only, and deterministically redacts all secret values/substrings from tool outputs with `⟦SEC:n⟧`. Passing secret-bearing files in `file_paths` automatically evicts them into `[SECRETS]`, forces `inspect_mode=False` and `custom_tools` off for that turn, emits an explicit penalty warning, and logs `unsafe_secret_in_file_slice` in `AuditLogger`.
+- **Chat TUI (`llama-mcp-chat`):** Supports `/tools`, `/secrets <path[:start[-end]]>`, and `/ctx` with automatic `session.json` secret scrubbing on disk.
+
 `llama-server` binds to `127.0.0.1` by default, archive extraction enforces Zip Slip / Tar traversal and size bounds, and release downloads support Sigstore/Cosign verification. See [SECURITY.md](SECURITY.md) for the full threat model and supported versions.
 
 ## Enterprise & Stability

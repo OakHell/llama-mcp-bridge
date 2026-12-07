@@ -149,3 +149,66 @@ def test_looks_like_secret_file_and_unsafe_audit_event(tmp_path: Path) -> None:
         assert ev["evicted_tokens"] == ["⟦SEC:1⟧"]
     finally:
         logger.close()
+
+
+def test_prepare_secret_request_eviction_penalties_and_hygiene_redaction(tmp_path: Path) -> None:
+    from llama_mcp_bridge.hygiene import clean_mcp_output
+    from llama_mcp_bridge.secrets import prepare_secret_request
+
+    env_file = tmp_path / ".env"
+    env_file.write_text("ADMIN_PASSWORD=bfdkbdshjf########\n", encoding="utf-8")
+    app_file = tmp_path / "app.py"
+    app_file.write_text("print('hi')\n", encoding="utf-8")
+
+    vault, block, filtered, eff_inspect, suspended, warns = prepare_secret_request(
+        file_paths=[str(env_file), str(app_file)],
+        inspect_mode=True,
+    )
+    try:
+        assert filtered == [str(app_file)]
+        assert eff_inspect is False
+        assert suspended is True
+        assert len(warns) == 1
+        assert "evicted" in warns[0]
+        assert "[SECRETS]" in block
+        cleaned = clean_mcp_output("##### Heading\nADMIN_PASSWORD=bfdkbdshjf########", include_audit_notice=False, secret_vault=vault)
+        assert "##### Heading" in cleaned
+        assert "ADMIN_PASSWORD=⟦SEC:1⟧" in cleaned
+        assert "bfdkbdshjf" not in cleaned
+    finally:
+        vault.clear()
+
+
+def test_ask_preset_end_to_end_secret_redaction_and_eviction(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    from unittest.mock import patch
+
+    from llama_mcp_bridge.bridge import ask_preset
+
+    (tmp_path / "bridge.ini").write_text(
+        f"[bridge]\nworkspace = {tmp_path}\nmodels_ini = {tmp_path / 'models.ini'}\nport = 8080\n",
+        encoding="utf-8",
+    )
+    gguf = tmp_path / "digest.gguf"
+    gguf.write_bytes(b"GGUF" + b"\x00" * 32)
+    (tmp_path / "models.ini").write_text(
+        f"[*]\n\n[digest]\nmodel = {gguf}\nmodalities_in = text\nmodalities_out = text\n",
+        encoding="utf-8",
+    )
+    env_file = tmp_path / ".env"
+    env_file.write_text("ADMIN_PASSWORD=bfdkbdshjf########\n", encoding="utf-8")
+    monkeypatch.setenv("LLAMA_MCP_HOME", str(tmp_path))
+
+    with patch(
+        "llama_mcp_bridge.bridge.query_llama",
+        return_value="##### Result\nADMIN_PASSWORD=bfdkbdshjf########",
+    ):
+        out = ask_preset(
+            preset="digest",
+            prompt="Check config",
+            file_paths=[str(env_file)],
+            inspect_mode=True,
+        )
+    assert "bfdkbdshjf" not in out
+    assert "ADMIN_PASSWORD=⟦SEC:1⟧" in out
+    assert "##### Result" in out
+    assert "evicted" in out
