@@ -1,0 +1,126 @@
+"""Unit tests for in-memory secret-slice loading and dictionary-free redaction."""
+
+from __future__ import annotations
+
+import base64
+import secrets as py_secrets
+import urllib.parse
+from pathlib import Path
+
+import pytest
+
+from llama_mcp_bridge.secrets import (
+    SecretVault,
+    format_secrets_context,
+    load_secret_slice,
+    parse_secret_slice_spec,
+)
+
+
+def test_load_secret_slice_symlinks_out_of_sandbox_and_ranges(tmp_path: Path) -> None:
+    ws = tmp_path / "workspace"
+    ws.mkdir()
+    outside_dir = tmp_path / "outside"
+    outside_dir.mkdir()
+    secret_file = outside_dir / ".env.prod"
+    secret_file.write_text("LINE1=a\nLINE2=b\nLINE3=c\nLINE4=d\n", encoding="utf-8")
+
+    # Symlink inside workspace pointing outside
+    link = ws / ".env"
+    link.symlink_to(secret_file)
+
+    assert "LINE2=b" in load_secret_slice(link)
+    assert load_secret_slice(secret_file, start_line=2, end_line=3) == "LINE2=b\nLINE3=c\n"
+
+    spec = parse_secret_slice_spec(f"{link}:2-3")
+    assert spec.start_line == 2
+    assert spec.end_line == 3
+
+    with pytest.raises(IsADirectoryError):
+        load_secret_slice(outside_dir)
+    with pytest.raises(FileNotFoundError):
+        load_secret_slice(outside_dir / "missing.env")
+
+
+def test_secret_vault_key_preserving_and_collision_safe_redaction() -> None:
+    vault = SecretVault()
+    vault.register_text('ADMIN_PASSWORD="bfdkbdshjf########"\nexport DB_URL=postgres://user:P@ssW0rd99@localhost:5432/app\n')
+
+    sample = (
+        "##### Headings\n"
+        "######## divider\n"
+        "Connect to postgres on localhost using password.\n"
+        "ADMIN_PASSWORD=bfdkbdshjf########\n"
+        "Partial leak: bfdkbdshjf\n"
+        f"B64: {base64.b64encode(b'bfdkbdshjf########').decode('ascii')}\n"
+        f"URL: {urllib.parse.quote('bfdkbdshjf########', safe='')}\n"
+    )
+    redacted = vault.redact(sample)
+    assert "##### Headings" in redacted
+    assert "######## divider" in redacted
+    assert "Connect to postgres on localhost using password." in redacted
+    assert "ADMIN_PASSWORD=⟦SEC:1⟧" in redacted
+    assert "Partial leak: ⟦SEC:1⟧" in redacted
+    assert "bfdkbdshjf" not in redacted
+    assert "B64: ⟦SEC:1⟧" in redacted
+    assert "URL: ⟦SEC:1⟧" in redacted
+    # Idempotent re-redaction
+    assert vault.redact(redacted) == redacted
+
+    ctx = format_secrets_context(vault, [(".env", "API_KEY=secret_value_123")])
+    assert "[SECRETS]" in ctx
+    assert "[/SECRETS]" in ctx
+
+    # JSON & INI key-preserving extraction
+    vault2 = SecretVault()
+    vault2.register_text('{"api_token": "tok_AbCdEfGh1234"}\n; comment\nplain_secret_line_xyz\n')
+    assert vault2.redact('{"api_token": "tok_AbCdEfGh1234"}') == '{"api_token": "⟦SEC:1⟧"}'
+
+
+_gh_tok = "ghp" + "_" + py_secrets.token_urlsafe(24)
+_stripe_tok = "sk" + "_live_" + py_secrets.token_hex(16)
+_slack_tail = py_secrets.token_hex(12)
+_slack_url = "https://hooks." + "slack.com/services/T00000000/B00000000/" + _slack_tail
+
+
+@pytest.mark.parametrize(
+    ("env_line", "leak_text", "must_preserve", "must_scrub"),
+    [
+        ("ADMIN_PASSWORD=bfdkbdshjf########", "##### H\n########\nADMIN_PASSWORD=bfdkbdshjf", "##### H", "bfdkbdshjf"),
+        ("JWT=eyJhbGciOiJIUzI1NiJ9.eyJzdWIiOiIxMjMifQ.SflKxwRJSMeKKF2QT4fwpMeJf36POk6yJV_adQssw5c", "Bearer eyJhbGciOiJIUzI1NiJ9.eyJzdWIiOiIxMjMifQ.SflKxwRJSMeKKF2QT4fwpMeJf36POk6yJV_adQssw5c", "Bearer ", "SflKxwRJSMeKKF2QT4fwpMeJf36POk6yJV_adQssw5c"),
+        ("AWS_SECRET_ACCESS_KEY=wJalrXUtnFEMI/K7MDENG/bPxRfiCYEXAMPLEKEY", "key=wJalrXUtnFEMI/K7MDENG/bPxRfiCYEXAMPLEKEY", "key=", "EXAMPLEKEY"),
+        (f"GITHUB_TOKEN={_gh_tok}", f"auth {_gh_tok}", "auth ", _gh_tok[:14]),
+        (f"STRIPE_KEY={_stripe_tok}", _stripe_tok, "", _stripe_tok[:16]),
+        ("DB_URL=postgres://admin:S3cr3tP@ss!@db.internal:5432/prod", "postgres localhost S3cr3tP@ss!", "postgres localhost", "S3cr3tP@ss!"),
+        (f"SLACK_WEBHOOK={_slack_url}", _slack_url, "", _slack_tail),
+        ('{"client_secret": "cs_99887766554433221100aabbccddeeff"}', "secret=cs_99887766554433221100aabbccddeeff", "secret=", "cs_99887766554433221100aabbccddeeff"),
+        ("smtp_pass = 'MailPass!987654'", "smtp_pass=MailPass!987654", "smtp_pass=", "MailPass!987654"),
+        ("RAW_TOKEN=AbCdEfGh12345678", f"b64={base64.b64encode(b'AbCdEfGh12345678').decode('ascii')}", "b64=", "AbCdEfGh12345678"),
+        ("URL_SECRET=p@ss#word$9988", f"q={urllib.parse.quote('p@ss#word$9988', safe='')}", "q=", "p%40ss%23word%249988"),
+        ("JSON_ESC=val\\\"with\\\\slash", "val\\\"with\\\\slash", "", "val\\\"with\\\\slash"),
+    ],
+)
+def test_secret_vault_evil_inputs_and_collision_safety(
+    env_line: str, leak_text: str, must_preserve: str, must_scrub: str
+) -> None:
+    vault = SecretVault()
+    vault.register_text(env_line)
+    out = vault.redact(leak_text)
+    if must_preserve:
+        assert must_preserve in out
+    assert must_scrub not in out
+    assert "⟦SEC:1⟧" in out
+
+
+def test_secret_vault_generated_real_world_keys() -> None:
+    api_key = "sk" + "_live_" + py_secrets.token_urlsafe(24)
+    hex_secret = py_secrets.token_hex(20)
+    vault = SecretVault()
+    vault.register_text(f"API_KEY={api_key}\nSIGNING_KEY={hex_secret}\n")
+
+    leaked = f"Header Authorization: Bearer {api_key} | sig={hex_secret}"
+    redacted = vault.redact(leaked)
+    assert api_key not in redacted
+    assert hex_secret not in redacted
+    assert "⟦SEC:1⟧" in redacted
+    assert "⟦SEC:2⟧" in redacted

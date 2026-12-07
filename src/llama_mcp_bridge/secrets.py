@@ -1,0 +1,197 @@
+"""In-memory secret-slice loader and dictionary-free deterministic redaction."""
+
+from __future__ import annotations
+
+import base64
+import json
+import os
+import re
+import urllib.parse
+from dataclasses import dataclass
+from pathlib import Path
+
+_SLICE_SPEC_RE = re.compile(r"^(?P<path>.+?):(?P<start>\d+)-(?P<end>\d+)$")
+_ENV_LINE_RE = re.compile(r"^\s*(?:export\s+)?([A-Za-z_][A-Za-z0-9_]*)\s*=\s*(.+?)\s*$")
+_INI_LINE_RE = re.compile(r"^\s*([A-Za-z0-9_.-]+)\s*=\s*(.+?)\s*$")
+_JSON_KV_RE = re.compile(r'"([^"]+)"\s*:\s*"((?:[^"\\]|\\.)*)"')
+_DELIM_SPLIT_RE = re.compile(r"[:/@.\-_?&=]+")
+
+
+@dataclass(frozen=True)
+class SecretSliceSpec:
+    """Parsed secret-slice specification (1-based inclusive line numbers)."""
+
+    path: Path
+    start_line: int | None = None
+    end_line: int | None = None
+
+
+def parse_secret_slice_spec(spec: str) -> SecretSliceSpec:
+    """Parse ``path`` or ``path:start-end`` into a :class:`SecretSliceSpec`."""
+    raw = spec.strip()
+    if not raw:
+        raise ValueError("Secret slice spec cannot be empty.")
+    m = _SLICE_SPEC_RE.match(raw)
+    if m:
+        start = int(m.group("start"))
+        end = int(m.group("end"))
+        if start < 1 or end < start:
+            raise ValueError(f"Invalid line range {start}-{end} in '{spec}'.")
+        return SecretSliceSpec(path=Path(m.group("path")), start_line=start, end_line=end)
+    return SecretSliceSpec(path=Path(raw))
+
+
+def load_secret_slice(
+    raw_path: str | Path,
+    start_line: int | None = None,
+    end_line: int | None = None,
+) -> str:
+    """Read a single secret file (allowing symlinks and out-of-sandbox paths) without traversal."""
+    p = Path(raw_path).expanduser()
+    resolved = p.resolve()
+    if not resolved.exists():
+        raise FileNotFoundError(f"Secret file not found: {raw_path}")
+    if resolved.is_dir():
+        raise IsADirectoryError(f"Secret path is a directory, expected regular file: {raw_path}")
+    if not resolved.is_file():
+        raise FileNotFoundError(f"Secret path is not a regular file: {raw_path}")
+    if not os.access(resolved, os.R_OK):
+        raise PermissionError(f"Secret file is not readable: {raw_path}")
+
+    content = resolved.read_text(encoding="utf-8", errors="replace")
+    if start_line is None and end_line is None:
+        return content
+    lines = content.splitlines(keepends=True)
+    s_idx = max(0, (start_line or 1) - 1)
+    e_idx = len(lines) if end_line is None else min(len(lines), end_line)
+    return "".join(lines[s_idx:e_idx])
+
+
+def _strip_outer_quotes(val: str) -> str:
+    if len(val) >= 2 and ((val[0] == val[-1] == '"') or (val[0] == val[-1] == "'")):
+        return val[1:-1]
+    return val
+
+
+def _char_classes(text: str) -> int:
+    has_upper = any(c.isupper() for c in text)
+    has_lower = any(c.islower() for c in text)
+    has_digit = any(c.isdigit() for c in text)
+    has_sym = any(not c.isalnum() for c in text)
+    return int(has_upper) + int(has_lower) + int(has_digit) + int(has_sym)
+
+
+def _derive_variants(secret: str) -> list[str]:
+    """Derive exact encodings and structurally-safe sub-patterns for *secret*."""
+    variants: set[str] = {secret}
+    raw_bytes = secret.encode("utf-8", errors="ignore")
+    if raw_bytes:
+        variants.add(base64.b64encode(raw_bytes).decode("ascii"))
+        variants.add(base64.urlsafe_b64encode(raw_bytes).decode("ascii"))
+    url_q = urllib.parse.quote(secret, safe="")
+    if url_q != secret:
+        variants.add(url_q)
+    json_esc = json.dumps(secret)[1:-1]
+    if json_esc != secret:
+        variants.add(json_esc)
+
+    # 1. Exact prefix/suffix slices of length >= 8 with len(set(slice)) >= 3 (for non-URL/single-token secrets)
+    if len(secret) >= 8 and not _DELIM_SPLIT_RE.search(secret):
+        for length in range(len(secret) - 1, 7, -1):
+            pref = secret[:length]
+            if len(set(pref)) >= 3:
+                variants.add(pref)
+            suff = secret[-length:]
+            if len(set(suff)) >= 3:
+                variants.add(suff)
+
+    # 2. URL/connection-string credential password extraction (handles unescaped '@' in password)
+    if "://" in secret:
+        after_scheme = secret.split("://", 1)[1]
+        authority = after_scheme.split("/", 1)[0]
+        if "@" in authority:
+            userinfo = authority.rsplit("@", 1)[0]
+            if ":" in userinfo:
+                pw = userinfo.split(":", 1)[1]
+                if len(pw) >= 8 and len(set(pw)) >= 3:
+                    variants.add(pw)
+
+    # 3. Delimiter-split segments of length >= 8 with >= 3 unique chars and >= 2 char classes
+    for seg in _DELIM_SPLIT_RE.split(secret):
+        if len(seg) >= 8 and len(set(seg)) >= 3 and _char_classes(seg) >= 2:
+            variants.add(seg)
+
+    return sorted((v for v in variants if v), key=len, reverse=True)
+
+
+class SecretVault:
+    """In-memory-only secret registry and deterministic redactor."""
+
+    def __init__(self) -> None:
+        self._value_to_token: dict[str, str] = {}
+        self._token_to_value: dict[str, str] = {}
+
+    def register_value(self, value: str) -> str:
+        """Register a single secret value and return its deterministic ``⟦SEC:N⟧`` token."""
+        if value in self._value_to_token:
+            return self._value_to_token[value]
+        token = f"⟦SEC:{len(self._value_to_token) + 1}⟧"
+        self._value_to_token[value] = token
+        self._token_to_value[token] = value
+        return token
+
+    def register_text(self, text: str) -> list[str]:
+        """Extract and register only secret values (never key names) from *text*."""
+        tokens: list[str] = []
+        for line in text.splitlines():
+            stripped = line.strip()
+            if not stripped or stripped.startswith(("#", ";")):
+                continue
+            m_json = _JSON_KV_RE.search(stripped)
+            if m_json:
+                val = m_json.group(2)
+                if val:
+                    tokens.append(self.register_value(val))
+                continue
+            m_env = _ENV_LINE_RE.match(stripped)
+            if m_env:
+                val = _strip_outer_quotes(m_env.group(2).strip())
+                if val:
+                    tokens.append(self.register_value(val))
+                continue
+            m_ini = _INI_LINE_RE.match(stripped)
+            if m_ini:
+                val = _strip_outer_quotes(m_ini.group(2).strip())
+                if val:
+                    tokens.append(self.register_value(val))
+                continue
+            tokens.append(self.register_value(stripped))
+        return tokens
+
+    def redact(self, text: str) -> str:
+        """Deterministically scrub all registered secret values and safe structural variants."""
+        if not text or not self._value_to_token:
+            return text
+        pairs: list[tuple[str, str]] = []
+        for val, tok in self._value_to_token.items():
+            for variant in _derive_variants(val):
+                pairs.append((variant, tok))
+        pairs.sort(key=lambda kv: len(kv[0]), reverse=True)
+        out = text
+        for variant, tok in pairs:
+            if variant in out:
+                out = out.replace(variant, tok)
+        return out
+
+
+def format_secrets_context(vault: SecretVault, slices: list[tuple[str, str]]) -> str:
+    """Build a ``[SECRETS]`` prompt block for local model inference only."""
+    if not slices:
+        return ""
+    lines = ["[SECRETS]"]
+    for label, content in slices:
+        vault.register_text(content)
+        lines.append(f"--- {label} ---")
+        lines.append(content.rstrip("\n"))
+    lines.append("[/SECRETS]")
+    return "\n".join(lines)
