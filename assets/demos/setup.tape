@@ -25,7 +25,12 @@ Type "clear"
 Enter
 Wait+Line /➜/
 
-Type "uv run llama-mcp-models list"
+Hide
+Type "source .venv/bin/activate"
+Enter
+Sleep 500ms
+Show
+Type "llama-mcp-models list"
 Enter
 Wait+Line@15s /➜/
 Sleep 3.5s

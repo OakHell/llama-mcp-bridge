@@ -1,0 +1,39 @@
+# `llama-mcp-bridge` — Complete Feature Reference
+
+A source-verified breakdown of all capabilities across `llama-mcp-bridge` (`v1.11.0`).
+
+---
+
+## 1. Hardware, GGUF Sizing & Multi-GPU Routing
+- **GGUF v2/v3 Header Geometry (`gguf_header.py`, `presets.py`):** Inspects GGUF binary headers to compute conservative `ctx-size` and `n-gpu-layers` across **6 attention/SSM architectures**: `MHA`, `GQA`, `SWA`, `Hybrid SSM/Attention`, `DeepSeek MLA`, and `KV-Shared Layers`.
+- **Multi-GPU Topology & Routing (`hardware.py`, `models_cli.py`, `supervisor.py`):** Probes NVIDIA (`nvidia-smi`), AMD (`rocm-smi`/sysfs), Intel (`sycl-ls`/sysfs), Apple Silicon (`system_profiler`), and Vulkan (`vulkaninfo --summary`), deduplicating physical cards across native and Vulkan backends. Auto-launches the routing wizard on `>= 2` GPUs (or via `llama-mcp-models --configure-devices [--no-prompt]`) supporting `multi-server`, `combined` (`--tensor-split`), `isolated`, and custom per-preset `backend`/`device` assignment.
+- **Spillover Telemetry & Advisor (`profiler.py`, `diagnostics.py`):** Parses `llama-server` stderr GPU offload / `CPU_Mapped` host RAM spillover and `/v1/chat/completions` `timings` into atomic `telemetry.json`. Gates chronic spillover watchdog alerts behind `>= 3` completions (suppressing CPU/iGPU false alarms) and powers `llama-mcp-models --profile` and `--tune`.
+
+## 2. Residency & VRAM Lifecycle
+- **Residency Profiles (`config.py`, `supervisor.py`):** `stingy` (`15s` idle sleep, `models_max=1`), `moderate` (`120s`, `models_max=1`), and `snappy` (`600s`, `models_max=2`), with explicit `models_max` and `sleep_idle_seconds` overrides.
+- **LRU Eviction & OOM Fallback (`http_resilience.py`, `bridge.py`):** Tracks active model leases, unloads idle models, classifies `server_log` OOM vs. cold-swap timeouts, and retries on `fallback_preset` (e.g. `digest`) when `fallback_on_oom = true`.
+- **Live Session Overrides (`chat_lite.py`):** `/ctx <tokens|reset>` adjusts `session.ctx_size` mid-session without editing `models.ini`.
+
+## 3. Cross-Platform Parity & Diagnostics
+- **OS & Service Support (`installer.py`, `service_install.py`):**
+  - **Linux:** `systemd --user` service.
+  - **macOS:** `launchd` (`~/Library/LaunchAgents`) + ad-hoc `codesign` / Gatekeeper guidance.
+  - **Windows:** Task Scheduler / background service + companion CUDA runtime DLL co-location.
+  - **FreeBSD:** `pkg install llama.cpp`, `--mode system-bin`, and `@reboot` crontab entry.
+- **Diagnostics (`diagnostics.py`):** `llama-mcp-install --doctor [--verify-sha]` and `--selftest [--fix]` validate `bridge.ini`/`models.ini`, binaries, GGUF headers, and live server health.
+
+## 4. Canonical Storage & Zero-Copy Imports
+- **Canonical Deduplication (`paths.py`, `models_cli.py`):** Stores GGUFs under `models/canonical/<slug>/` with per-preset symlinks (or hardlinks/copies on Windows) under `models/<preset>/`, plus `migrate-layout` and `--prune-links`.
+- **Non-Destructive Imports (`ollama_import.py`, `lmstudio_import.py`):** Zero-copy import from Ollama (`--import-ollama`) and LM Studio (`--import-lmstudio`).
+- **Verified Downloads (`model_download.py`, `signing.py`):** Resumable `.part` Hugging Face pulls with SHA-256 verification and Sigstore/Cosign release signature checks.
+
+## 5. Configuration & Agent Bootstrapping
+- **Plain-Text INIs (`config.py`, `examples/`):** `bridge.ini` (`[bridge]`, `[search]`, `[custom_tools]`), `models.ini` (`[*]`, `[<preset>]`, `[embed]`/`[embed-lite]`), and optional uncurated `tools.ini` (`examples/tools.example.ini`).
+- **MCP Client Wiring & Skill (`client_config.py`, `skill_install.py`):** `llama-mcp-install --configure-client <client> --apply` and `--install-skill` for agent self-bootstrapping.
+
+## 6. MCP Context Pipeline, Secret Redaction & Chat TUI
+- **5 Static MCP Tools (`bridge.py`):** `get_bridge_status`, `ask_preset` (single/multi-prompt, `file_paths` slices, `search_query`, `use_embeddings`, `image_paths`, `audio_paths`, `render_paths`, `output_path`, `json_schema`, `inspect_mode`, `enable_custom_tools`, `sandbox_root`, `secret_slices`), `search_files`, `warmup_model`, and `unload_model`.
+- **Hygiene & Discovery (`hygiene.py`, `discovery.py`, `sandbox.py`):** Deterministic `<think>` / `reasoning_content` stripping (`show_thinking = false`), `.gitignore`-cascade file brokering, and `S11` `sandbox_root` containment.
+- **Agency-Free Defaults & Three-Gate `tools.ini` (`custom_tools.py`):** Models have zero built-in shell/function-calling; optional `tools.ini` enforces `[custom_tools] enabled = true` → per-tool `enabled = true` → `enable_custom_tools=True`, `shell=False`, stripped secret env vars, and canonical `resolve_sandbox_path()`.
+- **Secret Redaction (`secrets.py`, `enterprise/audit.py`):** `secret_slices` reads single-file/line-slice secrets (including out-of-sandbox/symlinked `.env`/`.pem`/`.key`) into an ephemeral `SecretVault` and redacts outputs with `⟦SEC:n⟧`. Secret-bearing `file_paths` trigger automatic eviction, `inspect_mode=False`, `custom_tools` suspension, penalty warnings, and `unsafe_secret_in_file_slice` audit events.
+- **Chat TUI (`chat_lite.py`, `dict_interner.py`):** Ephemeral `@file`/`/file` slices, lossless append-only `[DICT]` interning (`⟦F1⟧`/`⟦S1⟧`/`⟦Q1⟧`), `RevisionSliceTracker` interval coalescing, `/ctx`, `/tools`, `/secrets`, and automatic `session.json` secret scrubbing on disk.

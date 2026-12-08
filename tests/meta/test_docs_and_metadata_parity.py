@@ -48,3 +48,38 @@ def test_no_stale_dynamic_per_preset_tool_references_in_docs() -> None:
     for path in doc_paths:
         text = path.read_text(encoding="utf-8")
         assert not stale_pattern.search(text), f"Stale per-preset tool reference in {path.name}"
+
+
+def test_console_scripts_documented_in_docs() -> None:
+    pyproject = tomllib.loads((ROOT / "pyproject.toml").read_text(encoding="utf-8"))
+    scripts = list(pyproject["project"]["scripts"].keys())
+    all_docs = "\n".join(p.read_text(encoding="utf-8") for p in (ROOT / "docs").glob("*.md"))
+    for script in scripts:
+        assert script in all_docs, f"Console script {script!r} not documented in docs/"
+
+
+def test_mcp_tools_and_ask_preset_params_documented() -> None:
+    import inspect
+
+    from llama_mcp_bridge.bridge import ask_preset
+
+    tools_doc = (ROOT / "docs" / "tools-and-chat.md").read_text(encoding="utf-8")
+    for tool_name in ("get_bridge_status", "ask_preset", "search_files", "warmup_model", "unload_model"):
+        assert tool_name in tools_doc, f"MCP tool {tool_name!r} missing from docs/tools-and-chat.md"
+
+    sig = inspect.signature(ask_preset)
+    for param_name in sig.parameters:
+        if param_name == "ctx":
+            continue
+        assert param_name in tools_doc, f"ask_preset parameter {param_name!r} missing from docs/tools-and-chat.md"
+
+
+def test_presets_and_ini_sections_documented() -> None:
+    from llama_mcp_bridge.presets import _VALID_PRESETS
+
+    readme = (ROOT / "README.md").read_text(encoding="utf-8")
+    config_doc = (ROOT / "docs" / "configuration.md").read_text(encoding="utf-8")
+    for preset in _VALID_PRESETS:
+        assert preset in readme, f"Built-in preset {preset!r} missing from README.md"
+    for section in ("[bridge]", "[custom_tools]", "[*]"):
+        assert section in config_doc, f"INI section {section!r} missing from docs/configuration.md"

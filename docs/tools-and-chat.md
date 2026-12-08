@@ -12,11 +12,11 @@
 | `warmup_model(preset)` | Pre-load a preset into VRAM |
 | `unload_model(preset)` | Unload a preset from VRAM |
 
-### Key `ask_preset` Capabilities
-- **Context & Search:** `file_paths` (supports `path:start-end` slices), `search_query`, `use_embeddings=True` (3-tier `/tokenize` budgeter), `sandbox_root`.
-- **Parallel & Structured:** `prompt: str | list[str]` (with `parallel=N`), `json_schema`, `output_path`.
+### Key `ask_preset` Parameters & Capabilities
+- **Core:** `preset`, `prompt: str | list[str]` (with `parallel=N`), `system_prompt`, `show_thinking`, `max_tokens`, `timeout_s`, `stream`, `json_schema`, `output_path`.
+- **Context & Search:** `file_paths` (supports `path:start-end` slices), `search_query`, `use_embeddings=True` (3-tier `/tokenize` budgeter), `overflow_strategy` (`truncate | chunk | error`), `sandbox_root`, `ignore`, `include`, `use_gitignore`, `gitignore_paths`.
 - **Multimodal:** `image_paths`, `audio_paths`, `render_paths` (ephemeral `.pdf`/`.svg` rendering).
-- **Inspection & Tools:** `inspect_mode=True` (`max_inspect_steps=1..6`), `enable_custom_tools=True`.
+- **Inspection & Secrets:** `inspect_mode=True` (`max_inspect_steps=1..6`), `secret_slices` (single-file/line-slice `SecretVault`), and `enable_custom_tools=True` (three-gate `tools.ini` opt-in).
 
 ### Reasoning Management (`reasoning-format` & `hygiene.py`)
 Thinking-capable presets use `reasoning-format = deepseek` and `reasoning-budget` in `models.ini`. By default (`show_thinking = false`), `hygiene.py` strips `<think>...</think>` blocks and `reasoning_content` from tool outputs. Set `show_thinking = true` (per-preset or per-call) to preserve them.

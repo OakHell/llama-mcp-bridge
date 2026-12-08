@@ -18,7 +18,12 @@ Enter
 Wait+Line /➜/
 Show
 
-Type "uv run llama-mcp-chat --session demo --preset digest"
+Hide
+Type "source .venv/bin/activate"
+Enter
+Sleep 500ms
+Show
+Type "llama-mcp-chat --session demo --preset digest"
 Enter
 Wait+Line@20s /^\[demo \|.*\]>/
 Sleep 400ms
