@@ -10,72 +10,29 @@
 
 ---
 
-## Active Backlog (`v1.8.0` – `v1.11.0`)
+## Active Backlog (`v1.12.0` – `v1.13.0`)
 
-### `v1.8.0` — Lossless Session Dictionary Interning & Interval Coalescing (Sub-Linear Chat Compression)
-- [x] **F44b — Interactive `/ctx <tokens>` session budget override (`chat_lite.py`):**
-  - Add `/ctx <tokens>` (and `/ctx reset`) slash command in `llama-mcp-chat` so users can inspect or dynamically tighten/restore `session.ctx_size` mid-session for compaction or VRAM relief without editing `models.ini`.
-- [x] **F47 — Append-only session `[DICT]` symbol interner (`chat_lite.py`):**
-  - Implement a deterministic, lossless pre-flight serializer over session history that interns repeated file paths (`⟦F1⟧`), slice coordinates (`⟦S1⟧`), and repeated prompt/task stems (`⟦Q1⟧`) into an append-only `[DICT]...[/DICT]` header block while keeping on-disk `session.json` human-readable.
-  - Gate symbol promotion behind a strict net-savings threshold (`uses >= 2` and `saved_tokens >= 6`) verified via `/tokenize` so dictionary overhead never increases prompt token count, and preserve append-only symbol IDs across turns to protect `llama.cpp` KV-cache prefix reuse.
-  - Strictly bypass fenced code blocks (` ``` `) and inline code spans so source code literals and identifiers are never altered.
-  - Guarantee bijective round-trip encoding: skip any symbol ID whose literal (`⟦F<n>⟧` / `⟦S<n>⟧` / `⟦Q<n>⟧`) already exists in prior un-interned text, and escape any post-allocation literal collision in subsequent turns (`\⟦F1⟧`, declared in `[DICT]` header) without mutating earlier KV-cached turns.
-- [x] **F48 — Revision-keyed slice interval coalescing & pointer deduplication (`chat_lite.py`, `discovery.py`):**
-  - Key slice intervals by `(canonical_path, file_revision_fingerprint)` (`st_mtime_ns` + `st_size` / SHA-256 prefix) so overlapping or adjacent line ranges (e.g., `100-145` + `130-175` -> `100-175`) coalesce only within the same file revision and never merge across mid-session edits.
-  - Tag or prune superseded slice pointers when a file's revision fingerprint changes, and surface lossless dictionary savings (`dict_saved_tok`) in the persistent `llama-mcp-chat` TUI context meter alongside active token count and per-turn delta.
-- [x] **T46 — Unit & KV-prefix stability tests for `[DICT]` interning, interval coalescing & `/ctx` (`tests/`):**
-  - Cover `/ctx <tokens>` / `/ctx reset` session overrides, net-savings break-even gating (`uses < 2` untouched), append-only ID stability across multi-turn sessions, fenced/inline code exclusion (ensuring `⟦F1⟧` never leaks into code snippets), pre- and post-allocation `⟦F1⟧`/`⟦S1⟧`/`⟦Q1⟧` literal collision handling (bijective round-trip + KV-prefix invariance), revision-keyed interval merging vs. post-edit invalidation, and verifiable sub-linear token growth across multi-turn repository traversals.
-- [x] **D70 — Document lossless `[DICT]` compression, `/ctx` & sub-linear context growth (`docs/chat-tui.md`, `docs/cli.md`, `README.md`):**
-  - Document how `[DICT]` symbol interning (`⟦F1⟧`/`⟦S1⟧`/`⟦Q1⟧`), revision-keyed slice interval coalescing, and `/ctx` combine with Ephemeral Slice Memory to keep multi-turn repository chats verifiably sub-linear.
+### `v1.12.0` — Stateful Slice Integrity, TUI Folder Picker, Multi-GPU Tiering, 5-Pass Modality-Permutative Profiling/Benchmarks, Draft-Model Pairing & `--ipc`
+- [ ] **B27 — 5-pass modality-permutative profiling, cold-load separation, thermal cool-down & TUI variance bars (`diagnostics.py`, `installer.py`, `profiler.py`):**
+  - Replace single-pass cold HTTP wall-clock `tok/s` with a 5-pass per-cell sequence (Pass 1 cold-load warm-up reporting `cold_load_s` separately + Passes 2–5 steady-state measured runs with cache-busting nonces) comparing `llama.cpp` `timings.predicted_per_second` vs. detected HTTP `tok/s`.
+  - Expand multimodal presets across their `modalities_in × modalities_out` Cartesian product (`text->text`, `image->text` with synthetic stdlib PNG, `audio->text` with synthetic stdlib WAV, `text/audio->audio` TTS/audio-out, `text->embedding` chunks/s), displaying an up-front runtime estimate warning before starting and configurable inter-preset thermal cool-down windows (`--cooldown`, `--presets`, `--quick`).
+  - Render live `rich` progress + dual horizontal comparison bars (`llama.cpp` vs. detected) and per-pass sparklines (`▁▃▆█`), followed in interactive TTY mode by a post-profile tuning assistant with an idle auto-close countdown cancelled by **any** keypress/navigation event.
+- [ ] **F47 — Multi-GPU / multi-architecture `effective_preset_tier` resolution (`hardware.py`, `presets.py`):**
+  - Compute rig-level and per-preset effective VRAM tiers across heterogeneous multi-GPU setups (`isolated`, `combined`, `multi-server`) rather than only `devices[0]`, gating curated draft-model eligibility on the assigned device's effective tier (`>= 12gb`).
+- [ ] **F48 — Per-snippet mini-hash `[STALE]` / `[BROKEN]` slice lifecycle (`chat_lite.py`, `dict_interner.py`):**
+  - Store a BLAKE2b mini-hash (`blake2b(digest_size=6)`) of each slice's exact line range alongside `(canonical_path, start, end)`; mark missing/unreadable targets `[BROKEN]` and line-range hash mismatches `[STALE]` while keeping unchanged slices valid when edits occur elsewhere in the file.
+- [ ] **F49 — TUI folder selection & `.gitignore`-filtered expansion (`chat_lite.py`, `discovery.py`):**
+  - Add `/folder <path[:start-end]>` (and `@dir/` completion) in `llama-mcp-chat` reusing `ask_preset`'s sandboxed, `.gitignore`-filtered traversal and token budget.
+- [ ] **F50 — Optional family-matched + BYO speculative `draft-model` pairing & `--verify-draft` (`presets.py`, `config.py`, `supervisor.py`, `models_cli.py`):**
+  - Store draft GGUFs in `models/canonical/<slug>/` with `models/<preset>/` symlinks (`draft-model = ...` in `models.ini`, deduplicated and pruned alongside `model` and `mmproj`), offer optional curated drafts only on `>= 12gb` family-matched presets (e.g. `Qwen2.5-Coder-0.5B` for `coder-fast`), and support BYO `draft-model` on any preset with static GGUF vocab/tokenizer parity + combined VRAM headroom checks and live `--verify-draft <preset>` acceptance-rate benchmarking.
+- [ ] **F51 — Pre-work empirical KV-cache & context-rot benchmark (`models_cli.py`, `profiler.py`):**
+  - Add `llama-mcp-models --bench` running a fast pre-work stress/recall suite (near-target-context spillover check + 5-probe needle/symbol/round-trip recall across `f16` vs. `q8_0` vs. `q4_0` KV-cache settings and `[DICT]` compression) before real work begins, persisting results to `telemetry.json` for `--tune`.
+- [ ] **F52 — Headless `--ipc` JSON-lines & SSE streaming hook for `llama-mcp-gui` (`chat_lite.py`):**
+  - Add `on_token` SSE streaming callback to `ChatSession._complete()` and `--ipc` JSON-lines stdin/stdout mode so the sibling native Dear ImGui wrapper (`llama-mcp-gui`) can drive `ChatSession` with zero duplicated Python logic.
+- [ ] **T47 — Unit & workflow tests for 5-pass modality-permutative `--profile`, multi-GPU `effective_preset_tier`, `[STALE]`/`[BROKEN]` slices, TUI `/folder`, `draft-model` + `--verify-draft`, `--bench`, and `--ipc` (`tests/`).**
+- [ ] **D71 — Document 5-pass profiling/`--bench`, multi-GPU tiering, slice staleness badges, TUI `/folder`, opt-in/BYO `draft-model`, `--ipc`, and redaction demo (`docs/`, `examples/`, `README.md`).**
 
-### `v1.9.0` — Multi-GPU Topology, Setup Wizard, Runtime Profiling & Spillover Watchdog
-- [x] **F41 — Multi-GPU & multi-architecture device topology (`hardware.py`):**
-  - Upgrade `HardwareSnapshot` from a mono-architecture probe to a multi-device `DeviceInfo` inventory (`device_id`, `name`, `vendor`, `backend` [`cuda` | `vulkan` | `rocm` | `sycl` | `metal` | `cpu`], `device_type` [`discrete` | `integrated` | `cpu`], `vram_total_mb`, `vram_free_mb`, `compute_score`) with runtime re-probing (`refresh()`) for hot-plugged eGPUs or driver changes.
-  - Probe NVIDIA (`nvidia-smi`), AMD (`rocm-smi` / sysfs), Intel (`sycl-ls` / DRM sysfs), Apple Silicon (`system_profiler`), and Vulkan (`vulkaninfo --summary`), deduplicating physical cards across native and Vulkan backends while preserving backend capability flags.
-  - Detect multi-GPU asymmetry (`has_multi_gpu`, `is_asymmetric_multi_gpu`), e.g. high-VRAM/moderate-compute GPU (16 GB Intel Arc) paired with high-compute/lower-VRAM GPU (8 GB NVIDIA RTX) or dGPU + iGPU.
-- [x] **F41b — Interactive & `--no-prompt` multi-GPU setup wizard (`installer.py`, `models_cli.py`):**
-  - Trigger automatically during `llama-mcp-install` (and on demand via `llama-mcp-models --configure-devices`) whenever `>= 2` GPUs are detected.
-  - Present a hardware topology summary table (device index, vendor/model, backend, total/free VRAM, compute tier) and offer four routing profiles:
-    1. **Role-Specialized `multi-server` Routing (Recommended for Asymmetric / Cross-Vendor Rigs):** Pin latency-sensitive presets (`coder`, `coder_fast`) to the high-compute GPU (`CUDA`) and large-context/heavyweight presets (`digest`, `reasoner`, `embed`) to the high-VRAM GPU (`Vulkan` / `SYCL`) on separate concurrent ports.
-    2. **Same-Backend Tensor-Split Pooling (`combined`):** Pool VRAM across homogeneous/same-backend GPUs via `--tensor-split` so a single large model spans multiple cards.
-    3. **Single-GPU Pinning (`isolated`):** Pin all presets to a chosen primary GPU and leave secondary GPUs free for display/gaming/other workloads.
-    4. **Custom Per-Preset Assignment:** Map individual presets to specific `backend` + `device` targets interactively.
-  - Under `--no-prompt`, apply deterministic role-specialized assignment for asymmetric multi-GPU setups without blocking.
-- [x] **F41c — Per-preset execution modes & multi-server backend routing (`config.py`, `supervisor.py`):**
-  - Support per-preset `execution_mode = isolated | combined | multi-server`, `backend`, `device`, and `tensor_split` in `models.ini` and `PresetConfig`.
-  - Translate `backend` + `device` into `llama-server` CLI flags and environment isolation (`--device`, `--tensor-split`, `CUDA_VISIBLE_DEVICES`, `GGML_VK_VISIBLE_DEVICES`, `ONEAPI_DEVICE_SELECTOR`), rejecting invalid cross-native-backend tensor splits with actionable guidance.
-  - Support concurrent `multi-server` backend pools in `supervisor.py` (distinct local ports, independent health checks, per-device VRAM accounting, and clean shutdown).
-- [x] **F42 — Runtime offload/spillover & `timings` telemetry parser (`profiler.py`):**
-  - Parse `llama-server` stderr GPU layer offload / `CPU_Mapped` host RAM spillover lines (per-device) and `/v1/chat/completions` `timings` (`prompt_per_second`, `predicted_per_second`, `prompt_n`, `predicted_n`) into bounded, atomically written rolling `telemetry.json` stats (`os.replace`).
-- [x] **F43 — Chronic spillover watchdog alerts (`bridge.py`, `diagnostics.py`, `enterprise/audit.py`):**
-  - Surface chronic spillover watchdog warnings in `get_bridge_status`, `llama-mcp-doctor` (`--doctor`), and `AuditLogger`.
-  - Suppress false alarms on presets intentionally pinned to `cpu` or `integrated` devices (`execution_mode = isolated` with `backend = cpu` or `device_type = integrated`).
-  - Gate alerts behind a minimum sample window / rolling-EMA hysteresis (`>= 3` completions) to prevent cold-start or transient VRAM spike false alarms.
-- [x] **F44 — Concrete `models.ini` & multi-device tuning advisor (`models_cli.py`, `profiler.py`):**
-  - Add `llama-mcp-models --profile` and `--tune` to inspect rolling `telemetry.json` metrics and recommend concrete `models.ini` layer/context adjustments and cross-device preset offloading (e.g., moving `embed`/`digest` to a secondary high-VRAM GPU or iGPU), gated by the `>= 3` completion hysteresis window.
-- [x] **T43 — Unit & workflow tests for multi-GPU discovery, setup wizard, `profiler.py` & watchdog (`tests/`):**
-  - Cover heterogeneous multi-GPU discovery (`discrete` CUDA + `discrete` Vulkan/SYCL + `integrated`), physical card deduplication, interactive & `--no-prompt` multi-GPU wizard routing, `isolated` / `combined` / `multi-server` supervisor dispatch, stderr offload parsing, `timings` aggregation, `>= 3` completion hysteresis, watchdog false-alarm suppression, and `--profile`/`--tune`.
-- [x] **D67 — Document multi-GPU setups, wizard, runtime profiling & watchdog (`docs/cli.md`, `docs/config.md`, `docs/troubleshooting.md`):**
-  - Document `--configure-devices`, `execution_mode`/`backend`/`device`/`tensor_split` routing, concurrent `multi-server` pools, `--profile`, `--tune`, and spillover remediation.
-
-### `v1.10.0` — Sandboxed Arbitrary Local-Model Tooling
-- [x] **F45 — Three-gate `custom_tools.py` runner (`custom_tools.py`):**
-  - Implement `shell=False` tool execution locked inside `sandbox_root` via a single canonical `resolve_sandbox_path` helper (`target.resolve()` containment, shared across `custom_tools.py`, `chat_lite.py` `@ref`, and `discovery.py`), with per-command timeouts and stdout/stderr byte caps.
-- [x] **S13 — Default-deny policy, preset intersection narrowing, argument validation & redaction (`custom_tools.py`, `config.py`, `hygiene.py`):**
-  - Enforce three-gate opt-in: `bridge.ini` `[custom_tools]` `enabled = false` master allowlist → `models.ini` `custom_tools` intersection narrowing → mandatory runtime `enable_custom_tools=True` parameter.
-  - Enforce per-tool subcommand/flag allowlists and argument-level validation (blocking `../`, absolute path arguments, null bytes, Windows device names, and flag injection such as `git -C` or `find -exec` even with `shell=False`), plus `hygiene.py` output redaction.
-- [x] **F46 — Custom tool metrics & audit trail integration (`metrics.py`, `enterprise/audit.py`):**
-  - Emit structured execution duration, exit code, and byte-cap truncation metrics alongside enterprise audit records for every custom tool invocation.
-- [x] **T44 — Unit & security tests for `custom_tools.py` (`tests/`):**
-  - Cover default-deny gates, `shell=False` enforcement, canonical `resolve_sandbox_path` containment, timeouts/byte caps, output redaction, and adversarial security tests (null bytes, `..\../`, symlink chains, flag/argument escapes, Windows device names).
-- [x] **D68 — Document sandboxed custom tools (`SECURITY.md`, `docs/config.md`, `docs/tools.md`):**
-  - Document the three-gate opt-in architecture, allowlist configuration, and threat boundaries.
-
-### `v1.11.0` — Transparent Deterministic Secret Redaction (`[SECRETS]`)
-- [x] **S14 — Transparent Deterministic Secret Redaction (`[SECRETS]` / secret slices across `ask_preset`, `chat_lite.py`, `hygiene.py`, `AuditLogger`):**
-  - Keep secret slices strictly separate from `[DICT]` file slices, allowing `ask_preset` to inspect symlinked secret files on behalf of an orchestrator so raw secret bytes never enter the orchestrator's context window, and deterministically scrubbing all secret values/slices from outputs and logs.
-
-### `v1.12.0` — Enterprise Control Plane & Multi-Tenant Operations
+### `v1.13.0` — Enterprise Control Plane & Multi-Tenant Operations
 - [ ] **E13 — Per-tenant concurrency, token & VRAM quotas (`enterprise/quotas.py`):**
   - Enforce per-tenant concurrency, token budget, and VRAM quotas across active devices and `multi-server` backends.
 - [ ] **E14 — Policy-selectable anti-tamper, hash-chained file lifetime verification & anti-downgrade ratchet (`enterprise/policy.py`, `signing.py`, `enterprise/audit.py`):**
@@ -107,21 +64,71 @@
 
 ## ID Registry & Next Available Codes
 
-| Prefix | Category | Shipped (`v1.0.x`–`v1.6.1`) | Active (`v1.7.0`–`v1.10.0`) | Next Free ID |
+| Prefix | Category | Shipped (`v1.0.0`–`v1.11.0`) | Active (`v1.12.0`–`v1.13.0`) | Next Free ID |
 | :--- | :--- | :--- | :--- | :--- |
-| **B** | Bugs | `B0`–`B26` *(B5 retracted)* | — | **`B27`** |
-| **S** | Security | `S1`–`S11` | `S12`–`S13` | **`S14`** |
+| **B** | Bugs | `B0`–`B26` *(B5 retracted)* | `B27` | **`B28`** |
+| **S** | Security | `S1`–`S14` | — | **`S15`** |
 | **M** | Medium Edge Cases | `M1`–`M28` | — | **`M29`** |
 | **N** | Nits & Audits | `N1`–`N20` *(N18 open)* | — | **`N21`** |
-| **F** | Features | `F1`–`F38` | `F39`–`F46` | **`F47`** |
+| **F** | Features | `F1`–`F46` | `F47`–`F52` | **`F53`** |
 | **C** | Chores & CI | `C1`–`C25` *(C22 retracted)* | — | **`C26`** |
-| **T** | Testing Gaps | `T0`–`T41` | `T42`–`T45` | **`T46`** |
-| **D** | Documentation | `D1`–`D65` *(D43 open)* | `D66`–`D69` | **`D70`** |
+| **T** | Testing Gaps | `T0`–`T44` | `T45`, `T47` | **`T48`** |
+| **D** | Documentation | `D1`–`D68` *(D43 open)* | `D69`, `D71` | **`D72`** |
 | **E** | Enterprise | `E1`–`E12` | `E13`–`E16` | **`E17`** |
 
 ---
 
-## Completed Archive (`v1.0.0` – `v1.6.1`)
+## Completed Archive (`v1.0.0` – `v1.11.0`)
+
+<details>
+<summary><strong>v1.11.0 Transparent Deterministic Secret Redaction (<code>S14</code>)</strong> — 1 completed</summary>
+
+- [x] **S14 — Transparent Deterministic Secret Redaction (`secrets.py`, `bridge.py`, `chat_lite.py`, `hygiene.py`, `enterprise/audit.py`):** Added `SecretVault` / `prepare_secret_request()` for single-file non-traversing `secret_slices` (including out-of-sandbox and symlinked `.env`/`.pem`/`.key` files), deterministic `⟦SEC:n⟧` egress redaction with dictionary-free structural collision guards, automatic `file_paths` secret eviction penalties (`inspect_mode=False`, `custom_tools` suspended, penalty warnings, `unsafe_secret_in_file_slice` audit event), and `llama-mcp-chat` `/secrets` + `session.json` disk scrubbing.
+
+</details>
+
+<details>
+<summary><strong>v1.10.0 Sandboxed Arbitrary Local-Model Tooling (<code>F45</code>, <code>S13</code>, <code>F46</code>, <code>T44</code>, <code>D68</code>)</strong> — 5 completed</summary>
+
+- [x] **F45 — Three-gate `custom_tools.py` runner (`custom_tools.py`):** Implemented `shell=False` tool execution locked inside `sandbox_root` via canonical `resolve_sandbox_path()`, with per-command timeouts and stdout/stderr byte caps.
+- [x] **S13 — Default-deny policy, preset intersection narrowing, argument validation &amp; redaction (`custom_tools.py`, `config.py`, `hygiene.py`):** Enforced three-gate opt-in, per-tool subcommand/flag allowlists, flag-injection blocking, and `hygiene.py` output redaction.
+- [x] **F46 — Custom tool metrics &amp; audit trail integration (`metrics.py`, `enterprise/audit.py`):** Emitted structured execution duration, exit code, and byte-cap truncation metrics alongside enterprise audit records.
+- [x] **T44 — Unit &amp; security tests for `custom_tools.py` (`tests/`):** Covered default-deny gates, `shell=False`, canonical containment, timeouts/byte caps, and adversarial escape vectors.
+- [x] **D68 — Document sandboxed custom tools (`SECURITY.md`, `docs/config.md`, `docs/tools.md`):** Documented three-gate opt-in architecture, optional uncurated `examples/tools.example.ini`, and threat boundaries.
+
+</details>
+
+<details>
+<summary><strong>v1.9.0 Multi-GPU Topology, Setup Wizard, Runtime Profiling &amp; Spillover Watchdog (<code>F41</code>–<code>F44</code>, <code>T43</code>, <code>D67</code>)</strong> — 8 completed</summary>
+
+- [x] **F41 — Multi-GPU &amp; multi-architecture device topology (`hardware.py`):** Upgraded `HardwareSnapshot` to multi-device `DeviceInfo` inventory across NVIDIA, AMD, Intel, Apple Silicon, and Vulkan with physical card deduplication and asymmetry detection.
+- [x] **F41b — Interactive &amp; `--no-prompt` multi-GPU setup wizard (`installer.py`, `models_cli.py`):** Auto-triggered on `&gt;= 2` GPUs (and via `--configure-devices`) with `multi-server`, `combined`, `isolated`, and custom per-preset routing.
+- [x] **F41c — Per-preset execution modes &amp; multi-server backend routing (`config.py`, `supervisor.py`):** Added `execution_mode`, `backend`, `device`, `tensor_split`, and concurrent `multi-server` backend pools.
+- [x] **F42 — Runtime offload/spillover &amp; `timings` telemetry parser (`profiler.py`):** Parsed `llama-server` stderr offload/`CPU_Mapped` lines and `/v1/chat/completions` `timings` into atomic `telemetry.json`.
+- [x] **F43 — Chronic spillover watchdog alerts (`bridge.py`, `diagnostics.py`, `enterprise/audit.py`):** Surfaced chronic spillover warnings gated by `&gt;= 3` completion hysteresis with CPU/iGPU suppression.
+- [x] **F44 — Concrete `models.ini` &amp; multi-device tuning advisor (`models_cli.py`, `profiler.py`):** Added `llama-mcp-models --profile` and `--tune` recommendations.
+- [x] **T43 — Unit &amp; workflow tests (`tests/`):** Covered multi-GPU discovery, wizard routing, supervisor dispatch, `profiler.py`, watchdog hysteresis, and `--profile`/`--tune`.
+- [x] **D67 — Document multi-GPU setups, wizard, runtime profiling &amp; watchdog (`docs/cli.md`, `docs/config.md`, `docs/troubleshooting.md`):** Documented `--configure-devices`, routing modes, `--profile`, `--tune`, and spillover remediation.
+
+</details>
+
+<details>
+<summary><strong>v1.8.0 Lossless Session Dictionary Interning &amp; Interval Coalescing (<code>F44b</code>, <code>F47</code>–<code>F48</code>, <code>T46</code>, <code>D70</code>)</strong> — 5 completed</summary>
+
+- [x] **F44b — Interactive `/ctx &lt;tokens&gt;` session budget override (`chat_lite.py`):** Added `/ctx &lt;tokens&gt;` and `/ctx reset` slash commands.
+- [x] **F47 — Append-only session `[DICT]` symbol interner (`chat_lite.py`, `dict_interner.py`):** Implemented deterministic lossless pre-flight `[DICT]` interning (`⟦F1⟧`, `⟦S1⟧`, `⟦Q1⟧`) with fenced/inline code exclusion and bijective round-trip collision escaping.
+- [x] **F48 — Revision-keyed slice interval coalescing (`chat_lite.py`, `discovery.py`):** Keyed slice intervals by `(canonical_path, file_revision_fingerprint)` and surfaced `dict_saved_tok` in the TUI footer.
+- [x] **T46 — Unit &amp; KV-prefix stability tests (`tests/`):** Covered `/ctx`, net-savings gating, append-only ID stability, collision handling, and sub-linear token growth.
+- [x] **D70 — Document lossless `[DICT]` compression &amp; `/ctx` (`docs/chat-tui.md`, `docs/cli.md`, `README.md`):** Documented `[DICT]` interning, interval coalescing, and `/ctx`.
+
+</details>
+
+<details>
+<summary><strong>v1.7.0 Stateful <code>chat-lite</code> &amp; Interactive <code>llama-mcp-chat</code> TUI</strong> — 1 completed</summary>
+
+- [x] **v1.7.0 — Stateful `chat-lite` &amp; `llama-mcp-chat` TUI (`chat_lite.py`, `bridge.py`):** Added pure-Python stateful session engine, 4-stage context shrinking pipeline, `session_id` traversal/symlink guards, `hygiene.py` redaction, bounded `inspector.py` integration, and interactive `rich`/`prompt_toolkit` TUI.
+
+</details>
 
 <details>
 <summary><strong>v1.6.0 – v1.6.1 DOD Consolidation, Layout Migration &amp; 3-Tier Test Suite (<code>T41</code>)</strong> — 3 completed</summary>
