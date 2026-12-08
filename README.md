@@ -74,7 +74,7 @@ llama-mcp-install          # interactive TUI setup (choose "download models" ins
 llama-mcp-install -y --download-models
 ```
 
-For agent self-bootstrap, run `llama-mcp-install --install-skill` (see [docs/install.md](docs/install.md) and [SKILL.md](skills/llama-mcp-setup/SKILL.md)). See [docs/install-wheel.md](docs/install-wheel.md) for pinned/offline release wheels.
+For agent self-bootstrap, run `llama-mcp-install --install-skill` (see [docs/installation.md](docs/installation.md) and [SKILL.md](skills/llama-mcp-setup/SKILL.md)). See [docs/installation.md](docs/installation.md) for pinned/offline release wheels.
 
 Verify your setup and wire it into your MCP client:
 
@@ -84,7 +84,7 @@ llama-mcp-install --selftest        # Live end-to-end text-preset check (pre-fli
 llama-mcp-install --selftest --fix  # Auto-repair/migrate missing, damaged, or outdated INIs before selftest
 ```
 
-Add to your MCP client's `mcpServers` config (then reload/restart the client; see [docs/config.md](docs/config.md) for `LLAMA_MCP_HOME` details):
+Add to your MCP client's `mcpServers` config (then reload/restart the client; see [docs/configuration.md](docs/configuration.md) for `LLAMA_MCP_HOME` details):
 
 ```json
 {
@@ -99,7 +99,7 @@ Add to your MCP client's `mcpServers` config (then reload/restart the client; se
 }
 ```
 
-Hit an issue? Jump to [Troubleshooting](docs/troubleshooting.md).
+Hit an issue? Jump to [Troubleshooting](docs/cli-and-troubleshooting.md).
 
 ## Specialist Tools
 
@@ -117,7 +117,7 @@ Hit an issue? Jump to [Troubleshooting](docs/troubleshooting.md).
 | `analyst` (`ask_preset`) | Deep technical auditing and edge-case analysis | Mistral / Ministral 3 |
 | `generalist` (`ask_preset`) | General technical writing and synthesis | Google Gemma 4 |
 
-See [docs/tools.md](docs/tools.md) for `ask_preset` (routing to pre-made specialist presets like `digest`, `coder`, `coder-long`, `vision`, `reasoner`, and `analyst`, with single & multi-prompt `prompt=[...]`, inline `file_paths` slices, and `inspect_mode`), `search_files` (standalone hybrid BM25 + `/v1/embeddings` search), `get_bridge_status`, `json_schema` grammar constraints, and the Reasoning Management stack.
+See [docs/tools-and-chat.md](docs/tools-and-chat.md) for `ask_preset` (routing to pre-made specialist presets like `digest`, `coder`, `coder-long`, `vision`, `reasoner`, and `analyst`, with single & multi-prompt `prompt=[...]`, inline `file_paths` slices, and `inspect_mode`), `search_files` (standalone hybrid BM25 + `/v1/embeddings` search), `get_bridge_status`, `json_schema` grammar constraints, and the Reasoning Management stack.
 
 ## Hardware Tiers
 
@@ -139,7 +139,7 @@ llama-mcp-models remove my-model
 llama-mcp-models --configure-devices        # Multi-GPU routing wizard (auto-run by llama-mcp-install on >=2 GPUs)
 llama-mcp-models --profile                  # Per-preset offload & CPU_Mapped spillover telemetry
 llama-mcp-models --tune                     # Concrete ngl / ctx-size tuning advice (>=3 completions)
-llama-mcp-chat                              # Interactive session-switching TUI (see docs/chat-tui.md)
+llama-mcp-chat                              # Interactive session-switching TUI (see docs/tools-and-chat.md)
 llama-mcp-install --import-ollama   # --ollama-dir to override ~/.ollama/models
 llama-mcp-models --import-lmstudio  # --lmstudio-dir to override ~/.lmstudio/models
 llama-mcp-install --doctor
@@ -154,11 +154,11 @@ llama-mcp-install --check-update
 - **2-INI Core:** `bridge.ini` and `models.ini` (see [`examples/bridge.example.ini`](examples/bridge.example.ini) and [`examples/models.example.ini`](examples/models.example.ini)) configure curated bridge settings and model presets.
 - **Optional 3rd INI (`tools.ini`):** [`examples/tools.example.ini`](examples/tools.example.ini) defines user-supplied external CLI tools. `tools.ini` is **optional and uncurated—carrying no "no-damage" guarantee, only damage-minimising containment** via the three-gate `S13` opt-in model, `shell=False` execution, stripped secret env vars, and canonical workspace path containment.
 
-See [docs/models.md](docs/models.md) and [docs/cli.md](docs/cli.md) for the full command reference.
+See [docs/models-and-hardware.md](docs/models-and-hardware.md) and [docs/cli-and-troubleshooting.md](docs/cli-and-troubleshooting.md) for the full command reference.
 
 ## Configuration
 
-The bridge reads `bridge.ini` (`[bridge]` with `schema_version = 1`) and `models.ini` from `LLAMA_MCP_HOME` (defaulting to `~/.llama-mcp-bridge` on POSIX or `%LOCALAPPDATA%\llama-mcp-bridge` on Windows). See [docs/config.md](docs/config.md) for all keys, residency profiles, and cross-platform path examples.
+The bridge reads `bridge.ini` (`[bridge]` with `schema_version = 1`) and `models.ini` from `LLAMA_MCP_HOME` (defaulting to `~/.llama-mcp-bridge` on POSIX or `%LOCALAPPDATA%\llama-mcp-bridge` on Windows). See [docs/configuration.md](docs/configuration.md) for all keys, residency profiles, and cross-platform path examples.
 
 ## Security Model
 
@@ -183,13 +183,12 @@ Core `llama-mcp-bridge` (`v1.0.0+`) is covered by Semantic Versioning in [STABIL
 4. **Windows `llama-server.exe` missing DLLs (`cudart64_*.dll`, `cublas64_*.dll`, `cublasLt64_*.dll`):** Re-run `llama-mcp-install --mode prebuilt -y` to co-locate companion CUDA runtime DLLs.
 5. **macOS Gatekeeper / `codesign` errors:** Run `codesign --force --deep -s - <workspace>/bin/llama-server` (or re-run `llama-mcp-install --mode prebuilt -y`).
 
-See [docs/troubleshooting.md](docs/troubleshooting.md) for detailed diagnostics.
+See [docs/cli-and-troubleshooting.md](docs/cli-and-troubleshooting.md) for detailed diagnostics.
 
 ## Documentation & License
 
-- [docs/cli.md](docs/cli.md) · [docs/config.md](docs/config.md) · [docs/tools.md](docs/tools.md) · [docs/models.md](docs/models.md)
-- [docs/install.md](docs/install.md) · [docs/install-wheel.md](docs/install-wheel.md) · [docs/install-bsd.md](docs/install-bsd.md)
-- [docs/advanced.md](docs/advanced.md) · [docs/services.md](docs/services.md) · [docs/enterprise.md](docs/enterprise.md) · [docs/troubleshooting.md](docs/troubleshooting.md)
+- [docs/index.md](docs/index.md) · [docs/installation.md](docs/installation.md) · [docs/models-and-hardware.md](docs/models-and-hardware.md) · [docs/configuration.md](docs/configuration.md)
+- [docs/tools-and-chat.md](docs/tools-and-chat.md) · [docs/cli-and-troubleshooting.md](docs/cli-and-troubleshooting.md) · [docs/enterprise.md](docs/enterprise.md)
 - [ARCHITECTURE.md](ARCHITECTURE.md) · [STABILITY.md](STABILITY.md) · [ROADMAP.md](ROADMAP.md) · [TRACKER.md](TRACKER.md) · [SHIPPED.md](SHIPPED.md) · [SKILL.md](skills/llama-mcp-setup/SKILL.md) · [CONTRIBUTING.md](CONTRIBUTING.md) · [SECURITY.md](SECURITY.md)
 
 MIT License — see [LICENSE](LICENSE).

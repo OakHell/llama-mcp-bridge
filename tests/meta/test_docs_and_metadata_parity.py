@@ -31,7 +31,7 @@ def test_version_parity_across_server_json_roadmap_and_wheel_docs() -> None:
     assert f"### `v{version}`" in roadmap
     assert "### `v1.1.0`" not in roadmap
 
-    wheel_doc = (ROOT / "docs" / "install-wheel.md").read_text(encoding="utf-8")
+    wheel_doc = (ROOT / "docs" / "installation.md").read_text(encoding="utf-8")
     assert "1.1.0" not in wheel_doc
     for match in re.findall(r"llama_mcp_bridge-([0-9]+\.[0-9]+\.[0-9]+)-py3-none-any\.whl", wheel_doc):
         assert match == version

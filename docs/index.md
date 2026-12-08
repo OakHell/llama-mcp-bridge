@@ -1,17 +1,20 @@
-# Documentation Index
+# `llama-mcp-bridge` Documentation
 
-- [install.md](install.md) — Parallel installation paths (TUI wizard, non-interactive CLI, agent bootstrap).
-- [install-wheel.md](install-wheel.md) — Pinned and offline/air-gapped release wheel installation.
-- [install-bsd.md](install-bsd.md) — FreeBSD/BSD `system-bin` setup and GPU notes.
-- [cli.md](cli.md) — Full CLI flag reference (`llama-mcp-install`, `llama-mcp-bridge`, `llama-mcp-models`, `llama-mcp-config`, `llama-mcp-chat`, `Makefile`).
-- [chat-tui.md](chat-tui.md) — Interactive session-switching Chat TUI (`llama-mcp-chat`) and slash commands.
-- [config.md](config.md) — `LLAMA_MCP_HOME`, `bridge.ini` (`schema_version = 1`), `models.ini`, and residency profiles.
-- [tools.md](tools.md) — Specialist (`ask_preset`), Search (`search_files`), Lifecycle (`warmup_model`, `unload_model`), and Diagnostics (`get_bridge_status`) tools.
-- [models.md](models.md) — Model management (`add`, `remove`, `--import-ollama`, `--import-lmstudio`, `--prune-links`, `--prune`, `--verify-models`).
-- [advanced.md](advanced.md) — Bearer auth, named workspaces, `--warmup`, `--profile`, and signature verification.
-- [services.md](services.md) — OS-native autostart (`systemd`, `launchd`, Windows `schtasks`, `@reboot` `crontab`).
-- [enterprise.md](enterprise.md) — Opt-in `--enterprise` features (`E3` audit logs, `E7` probes, `E11` multi-tenant isolation).
-- [troubleshooting.md](troubleshooting.md) — Common issues, macOS `codesign`, Windows CUDA DLLs, and OOM recovery.
-- [gguf-auto-tuning.md](gguf-auto-tuning.md) — GGUF v2/v3 binary header inspection and KV-cache sizing.
-- [reasoning-management.md](reasoning-management.md) — `reasoning-format = deepseek` budgets and `hygiene.py` tag stripping.
-- [failure-classification.md](failure-classification.md) — Server-log tail OOM vs. timeout classification and `fallback_on_oom`.
+`llama-mcp-bridge` is a local-first MCP server and stateful chat TUI that brokers bounded context, multimodal rendering, hybrid search, and sandboxed tooling to local `llama-server` (`llama.cpp`) instances.
+
+## Guides
+
+1. **[Installation & Services](installation.md)** — Cross-platform setup (Linux, macOS, Windows, FreeBSD), wheel installation, and `systemd` / `launchd` / `rc.d` / Windows service management.
+2. **[Models & Hardware](models-and-hardware.md)** — Canonical `models/canonical/<slug>/` storage, Ollama/LM Studio zero-copy import, multi-GPU topology & `--configure-devices`, GGUF header sizing, and `--profile` / `--tune`.
+3. **[Configuration Reference](configuration.md)** — Complete `bridge.ini`, `models.ini`, and optional uncurated `tools.ini` reference verified against `config.py` and `examples/*.ini`.
+4. **[MCP Tools & Chat TUI](tools-and-chat.md)** — The 5 static MCP tools (`get_bridge_status`, `ask_preset`, `search_files`, `warmup_model`, `unload_model`), `secret_slices` (`⟦SEC:n⟧`), `file_paths` eviction penalties, `custom_tools`, and `llama-mcp-chat` (`[DICT]`, `/ctx`, `/tools`, `/secrets`).
+5. **[CLI & Troubleshooting](cli-and-troubleshooting.md)** — Complete CLI reference (`llama-mcp-bridge`, `llama-mcp-install`, `llama-mcp-ps`, `llama-mcp-models`, `llama-mcp-config`, `llama-mcp-chat`), `--doctor`, `--selftest`, spillover watchdog, and error classification.
+6. **[Enterprise Mode](enterprise.md)** — Opt-in `E1`–`E12` enterprise features (`AuditLogger`, `unsafe_secret_in_file_slice`, `/livez`/`/readyz`, multi-tenant isolation) and `v1.13.0` control-plane roadmap preview.
+
+## Quickstart
+
+```bash
+uv tool install llama-mcp-bridge
+llama-mcp-install --mode prebuilt -y
+llama-mcp-install --doctor
+```
