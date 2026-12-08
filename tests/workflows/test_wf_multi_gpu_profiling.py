@@ -125,3 +125,90 @@ def test_five_pass_modality_permutative_profile(tmp_path: Path, capsys: object) 
     txt_out = capsys.readouterr().out  # type: ignore[attr-defined]
     assert "llama.cpp" in txt_out
     assert "detected" in txt_out
+
+
+def test_draft_model_compatibility_verify_and_pruning(tmp_path: Path, capsys: object) -> None:
+    import json
+    from unittest.mock import MagicMock, patch
+
+    from llama_mcp_bridge.config import get_models_ini_snapshot, load_config
+    from llama_mcp_bridge.gguf_header import validate_draft_compatibility
+    from llama_mcp_bridge.models_cli import run_verify_draft
+    from llama_mcp_bridge.presets import prune_unreferenced_models
+
+    models_dir = tmp_path / "models"
+    canon_t = models_dir / "canonical" / "coder-7b"
+    canon_d = models_dir / "canonical" / "coder-0.5b"
+    canon_t.mkdir(parents=True)
+    canon_d.mkdir(parents=True)
+    t_file = canon_t / "coder-7b.gguf"
+    d_file = canon_d / "coder-0.5b.gguf"
+    t_file.write_bytes(b"GGUF" + b"\x00" * 64)
+    d_file.write_bytes(b"GGUF" + b"\x00" * 32)
+
+    models_ini = tmp_path / "models.ini"
+    models_ini.write_text(
+        f"[*]\n\n[coder]\nmodel = {t_file}\ndraft-model = {d_file}\ndraft-max = 8\n",
+        encoding="utf-8",
+    )
+    bridge_ini = tmp_path / "bridge.ini"
+    bridge_ini.write_text(f"[bridge]\nworkspace = {tmp_path}\nmodels_dir = {models_dir}\nmodels_ini = {models_ini}\nport = 8080\n", encoding="utf-8")
+
+    snap = get_models_ini_snapshot(models_ini)
+    assert snap.presets["coder"].draft_model == str(d_file)
+    assert snap.presets["coder"].draft_max == 8
+
+    # Pruning keeps referenced draft-model
+    pruned = prune_unreferenced_models(models_dir, models_ini)
+    assert str(d_file) not in pruned
+
+    t_meta = MagicMock(file_size_bytes=4_000_000_000, raw_kv={"tokenizer.ggml.model": "gpt2", "tokenizer.ggml.tokens": ["a", "b"]})
+    d_meta_ok = MagicMock(file_size_bytes=400_000_000, raw_kv={"tokenizer.ggml.model": "gpt2", "tokenizer.ggml.tokens": ["a", "b"]})
+    d_meta_bad = MagicMock(file_size_bytes=400_000_000, raw_kv={"tokenizer.ggml.model": "llama", "tokenizer.ggml.tokens": ["a", "b"]})
+
+    with patch("llama_mcp_bridge.gguf_header.parse_gguf_header", side_effect=[t_meta, d_meta_bad]):
+        ok, msg = validate_draft_compatibility(t_file, d_file)
+        assert ok is False
+        assert "Tokenizer mismatch" in msg
+
+    cfg = load_config(tmp_path)
+    ok_resp = MagicMock(status_code=200)
+    ok_resp.json.return_value = {"timings": {"draft_n": 20, "draft_n_accepted": 15, "predicted_per_second": 88.5}}
+    with (
+        patch("llama_mcp_bridge.gguf_header.parse_gguf_header", side_effect=[t_meta, d_meta_ok]),
+        patch("requests.post", return_value=ok_resp),
+    ):
+        rc = run_verify_draft(cfg, "coder", json_output=True)
+    assert rc == 0
+    payload = json.loads(capsys.readouterr().out)  # type: ignore[attr-defined]
+    assert payload["acceptance_pct"] == 75.0
+
+
+def test_prework_kv_cache_and_recall_bench(tmp_path: Path, capsys: object) -> None:
+    import json
+    from unittest.mock import MagicMock, patch
+
+    from llama_mcp_bridge.config import load_config
+    from llama_mcp_bridge.models_cli import run_bench
+
+    models_ini = tmp_path / "models.ini"
+    models_ini.write_text("[*]\n\n[digest]\nmodel = /tmp/digest.gguf\n", encoding="utf-8")
+    bridge_ini = tmp_path / "bridge.ini"
+    bridge_ini.write_text(f"[bridge]\nworkspace = {tmp_path}\nmodels_ini = {models_ini}\nport = 8080\n", encoding="utf-8")
+    cfg = load_config(tmp_path)
+
+    def _fake_post(url: str, **kwargs: object) -> MagicMock:
+        msg = kwargs["json"]["messages"][0]["content"]  # type: ignore[index]
+        resp = MagicMock(status_code=200)
+        resp.json.return_value = {
+            "choices": [{"message": {"content": f"Ack {msg}"}}],
+            "timings": {"predicted_per_second": 64.0},
+        }
+        return resp
+
+    with patch("requests.post", side_effect=_fake_post):
+        rc = run_bench(cfg, preset="digest", json_output=True)
+    assert rc == 0
+    payload = json.loads(capsys.readouterr().out)  # type: ignore[attr-defined]
+    assert payload["results"][0]["recall_pct"] == 100.0
+    assert (tmp_path / "telemetry.json").is_file()

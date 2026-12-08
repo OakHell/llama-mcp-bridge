@@ -363,6 +363,10 @@ class PresetSpec:
     backend: str = ""
     device: str = ""
     tensor_split: str = ""
+    draft_model: str = ""
+    draft_max: int = 0
+    draft_min: int = 0
+    draft_p_min: float = 0.0
 
 
 @dataclass(frozen=True)
@@ -454,6 +458,10 @@ def _build_ini_snapshot(models_ini: Path, mtime_ns: int, size: int) -> IniSnapsh
             backend=merged.get("backend", "").strip().lower(),
             device=merged.get("device", "").strip(),
             tensor_split=merged.get("tensor_split", "").strip(),
+            draft_model=(merged.get("draft-model") or merged.get("draft_model") or "").strip(),
+            draft_max=int((merged.get("draft-max") or merged.get("draft_max") or "0").strip() or "0"),
+            draft_min=int((merged.get("draft-min") or merged.get("draft_min") or "0").strip() or "0"),
+            draft_p_min=float((merged.get("draft-p-min") or merged.get("draft_p_min") or "0.0").strip() or "0.0"),
         )
 
     return IniSnapshot(

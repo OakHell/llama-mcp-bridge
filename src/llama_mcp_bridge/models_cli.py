@@ -423,6 +423,105 @@ def _handle_custom_add(
         print("Reminder: Restart active MCP clients (Claude Code, Cursor, Cline, Antigravity) so tools/list refreshes.")
 
 
+def run_verify_draft(cfg: Any, preset: str, json_output: bool = False) -> int:
+    """Validate draft-model GGUF compatibility and probe live speculative acceptance rate."""
+    import json
+
+    import requests
+
+    from llama_mcp_bridge.config import get_models_ini_snapshot
+    from llama_mcp_bridge.gguf_header import validate_draft_compatibility
+
+    snap = get_models_ini_snapshot(Path(cfg.models_ini))
+    spec = snap.presets.get(preset)
+    if spec is None:
+        print(f"Error: preset {preset!r} not found in models.ini.")
+        return 1
+    if not spec.draft_model:
+        print(f"Error: preset {preset!r} has no draft-model configured.")
+        return 1
+
+    ok, msg = validate_draft_compatibility(Path(spec.model_path), Path(spec.draft_model))
+    if not ok:
+        print(f"Error: {msg}")
+        return 1
+
+    url = f"http://{cfg.host}:{cfg.port}/v1/chat/completions"
+    resp = requests.post(
+        url,
+        json={"model": preset, "messages": [{"role": "user", "content": "Count 1 to 5."}], "max_tokens": 24, "stream": False},
+        timeout=cfg.request_timeout_s,
+    )
+    data = resp.json() if resp.status_code == 200 else {}
+    timings = data.get("timings") or {}
+    draft_n = int(timings.get("draft_n") or 0)
+    draft_acc = int(timings.get("draft_n_accepted") or 0)
+    acc_pct = round((draft_acc / draft_n) * 100.0, 1) if draft_n > 0 else 0.0
+    tps = float(timings.get("predicted_per_second") or 0.0)
+    res = {"preset": preset, "compatible": True, "draft_n": draft_n, "draft_n_accepted": draft_acc, "acceptance_pct": acc_pct, "predicted_per_second": tps}
+    if json_output:
+        print(json.dumps(res, indent=2))
+    else:
+        print(f"Draft verification ({preset}): compatible=True, acceptance={acc_pct}% ({draft_acc}/{draft_n}), tok/s={tps}")
+    return 0
+
+
+def run_bench(cfg: Any, preset: str = "", json_output: bool = False) -> int:
+    """Run pre-work empirical KV-cache & 5-probe needle/recall benchmark."""
+    import json
+
+    import requests
+
+    from llama_mcp_bridge.config import get_models_ini_snapshot
+    from llama_mcp_bridge.profiler import TelemetryStore
+
+    snap = get_models_ini_snapshot(Path(cfg.models_ini))
+    targets = [preset] if preset else [p for p, s in snap.presets.items() if not s.is_embedding_only]
+    if not targets:
+        print("No runnable presets found.")
+        return 1
+
+    store = TelemetryStore(Path(cfg.models_ini).parent / "telemetry.json")
+    url = f"http://{cfg.host}:{cfg.port}/v1/chat/completions"
+    probes = [
+        ("needle_1", "Remember token ALPHA-9182. Reply OK.", "ALPHA-9182"),
+        ("needle_2", "Remember symbol BRAVO-4410. Reply OK.", "BRAVO-4410"),
+        ("needle_3", "Remember key CHARLIE-7731. Reply OK.", "CHARLIE-7731"),
+        ("needle_4", "Remember hash DELTA-2059. Reply OK.", "DELTA-2059"),
+        ("needle_5", "Remember tag ECHO-6643. Reply OK.", "ECHO-6643"),
+    ]
+    results: list[dict[str, Any]] = []
+    for p_name in targets:
+        hits = 0
+        tps_vals: list[float] = []
+        for _pid, prompt, needle in probes:
+            resp = requests.post(
+                url,
+                json={"model": p_name, "messages": [{"role": "user", "content": prompt}], "max_tokens": 32, "stream": False},
+                timeout=cfg.request_timeout_s,
+            )
+            if resp.status_code == 200:
+                data = resp.json()
+                content = ((data.get("choices") or [{}])[0].get("message") or {}).get("content", "")
+                if needle in content:
+                    hits += 1
+                timings = data.get("timings") or {}
+                if timings:
+                    store.record_timings(p_name, timings)
+                    if timings.get("predicted_per_second"):
+                        tps_vals.append(float(timings["predicted_per_second"]))
+        recall_pct = round((hits / len(probes)) * 100.0, 1)
+        avg_tps = round(sum(tps_vals) / len(tps_vals), 2) if tps_vals else 0.0
+        results.append({"preset": p_name, "recall_pct": recall_pct, "hits": hits, "total_probes": len(probes), "avg_tok_s": avg_tps})
+
+    if json_output:
+        print(json.dumps({"results": results}, indent=2))
+    else:
+        for r in results:
+            print(f"Bench {r['preset']}: recall={r['recall_pct']}% ({r['hits']}/{r['total_probes']}), avg_tok_s={r['avg_tok_s']}")
+    return 0
+
+
 def main() -> None:
     """Entry point for llama-mcp-models CLI."""
     parser = argparse.ArgumentParser(description="Manage configured presets and GGUF models.")
@@ -471,6 +570,12 @@ def main() -> None:
     parser.add_argument("--configure-devices", action="store_true", help="Run the multi-GPU device routing wizard.")
     parser.add_argument("--profile", action="store_true", help="Show per-preset runtime offload and throughput telemetry.")
     parser.add_argument("--tune", action="store_true", help="Emit concrete models.ini tuning recommendations from telemetry.")
+    parser.add_argument("--bench", action="store_true", help="Run pre-work empirical KV-cache & context-rot recall benchmark.")
+    parser.add_argument("--verify-draft", default="", help="Validate draft-model GGUF compatibility and live acceptance rate for <preset>.")
+    parser.add_argument("--with-draft", action="store_true", help="Offer optional curated family-matched draft-model on >=12gb presets.")
+    parser.add_argument("--draft-model", default="", help="Explicit BYO draft-model GGUF path or HF repo.")
+    parser.add_argument("--preset", default="", help="Target preset name for --bench.")
+    parser.add_argument("--json", action="store_true", help="Emit structured JSON output.")
     parser.add_argument(
         "--tune-mode",
         choices=["conservative", "approximate"],

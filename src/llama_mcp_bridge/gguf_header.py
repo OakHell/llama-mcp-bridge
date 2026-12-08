@@ -362,3 +362,35 @@ def recommend_gguf_tuning(
         tune_mode=mode,
         notes=note,
     )
+
+
+def validate_draft_compatibility(
+    target_gguf: Path,
+    draft_gguf: Path,
+    free_vram_mb: float | None = None,
+) -> tuple[bool, str]:
+    """Validate tokenizer parity and combined VRAM headroom between target and draft GGUFs."""
+    try:
+        t_meta = parse_gguf_header(target_gguf)
+        d_meta = parse_gguf_header(draft_gguf)
+    except (OSError, ValueError) as exc:
+        return False, f"Failed to parse GGUF header: {exc}"
+
+    t_kv = getattr(t_meta, "raw_kv", {}) or {}
+    d_kv = getattr(d_meta, "raw_kv", {}) or {}
+    t_tok = t_kv.get("tokenizer.ggml.model")
+    d_tok = d_kv.get("tokenizer.ggml.model")
+    if t_tok and d_tok and t_tok != d_tok:
+        return False, f"Tokenizer mismatch: target={t_tok!r} != draft={d_tok!r}"
+
+    t_tokens = t_kv.get("tokenizer.ggml.tokens")
+    d_tokens = d_kv.get("tokenizer.ggml.tokens")
+    if isinstance(t_tokens, list) and isinstance(d_tokens, list) and len(t_tokens) != len(d_tokens):
+        return False, f"Vocab size mismatch: target={len(t_tokens)} != draft={len(d_tokens)}"
+
+    if free_vram_mb is not None and free_vram_mb > 0:
+        combined_mb = (t_meta.file_size_bytes + d_meta.file_size_bytes) / (1024 * 1024)
+        if combined_mb > free_vram_mb:
+            return False, f"Combined weights ({combined_mb:.0f} MiB) exceed free VRAM ({free_vram_mb:.0f} MiB)"
+
+    return True, "Compatible"

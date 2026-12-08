@@ -860,7 +860,7 @@ def remove_models_from_ini(
     candidate_canonicals: set[Path] = set()
     for preset in presets_to_remove:
         if cp.has_section(preset):
-            for key in ("model", "mmproj"):
+            for key in ("model", "mmproj", "draft-model", "draft_model"):
                 if cp.has_option(preset, key):
                     raw_p = Path(cp.get(preset, key)).expanduser()
                     p = raw_p if raw_p.is_absolute() else (models_dir / raw_p)
@@ -875,7 +875,7 @@ def remove_models_from_ini(
 
     still_referenced_resolved: set[Path] = set()
     for sec in cp.sections():
-        for key in ("model", "mmproj"):
+        for key in ("model", "mmproj", "draft-model", "draft_model"):
             if cp.has_option(sec, key):
                 raw_p = Path(cp.get(sec, key)).expanduser()
                 p = raw_p if raw_p.is_absolute() else (models_dir / raw_p)
@@ -938,7 +938,7 @@ def prune_unreferenced_models(
         cp = configparser.ConfigParser(interpolation=None)
         cp.read(existing_path, encoding="utf-8")
         for sec in cp.sections():
-            for key in ("model", "mmproj"):
+            for key in ("model", "mmproj", "draft-model", "draft_model"):
                 if cp.has_option(sec, key):
                     raw_p = Path(cp.get(sec, key)).expanduser()
                     p = raw_p if raw_p.is_absolute() else (models_dir / raw_p)
@@ -1327,7 +1327,7 @@ def migrate_models_layout(
         if cp.has_option(sec, "model"):
             m_raw = Path(cp.get(sec, "model")).expanduser()
             model_stem_slug = _slug(m_raw.stem.lower())
-        for key in ("model", "mmproj"):
+        for key in ("model", "mmproj", "draft-model", "draft_model"):
             if not cp.has_option(sec, key):
                 continue
             raw_val = cp.get(sec, key)

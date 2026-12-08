@@ -7,14 +7,14 @@
    - `--mode {prebuilt|source-hermetic|source-system|system-bin}`, `--install-service`, `--configure-client <client> --apply`
    - `--download-models`, `--verify-models`, `--verify-all`, `--tier`, `--residency {stingy|moderate|snappy}`
    - `--migrate-config`, `--regenerate-config`, `--enable-embeddings {default|lite}`, `--enterprise`
-   - `--doctor [--verify-sha]`, `--selftest [--fix]`, `--profile`, `--ps`, `--json`
+   - `--doctor [--verify-sha]`, `--selftest [--fix]`, `--profile [--cooldown 3.0] [--quick] [--no-prompt]`, `--ps`, `--json`
    - `--export-config`, `--diff-config`, `--model-info`, `--check-update`, `--uninstall`
 3. **`llama-mcp-ps`** — Lists running `llama-server` processes and ports.
 4. **`llama-mcp-models`** — Model & device manager:
    - `list | add | remove | migrate-layout | import`
    - `--hf REPO[:QUANT]`, `--file PATH`, `--mmproj PATH`, `--tune-mode {conservative|approximate}`
    - `--import-ollama`, `--import-lmstudio <dir>`, `--prune-links`
-   - `--configure-devices [--no-prompt]`, `--profile`, `--tune`
+   - `--configure-devices [--no-prompt]`, `--profile`, `--tune`, `--bench [--preset <name>]`, `--verify-draft <preset>`, `--with-draft`, `--draft-model <path>`
 5. **`llama-mcp-config check <path> --type {auto|bridge|models}`** — Validates INI syntax and schema.
 6. **`llama-mcp-chat`** — Stateful CLI & interactive TUI (`--session`, `--preset`, `--workspace`, `--sandbox-root`, `--inspect {on|off}`, `--file`, `--list`, `--reset`, `--delete`, `--json`).
 

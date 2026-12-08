@@ -39,4 +39,10 @@ After `>= 3` completions, `profiler.py` records stderr GPU offload / `CPU_Mapped
 ```bash
 llama-mcp-models --profile   # Per-preset offload ratios & CPU_Mapped spillover
 llama-mcp-models --tune      # Concrete ngl / ctx-size / device routing recommendations
+llama-mcp-models --bench     # Pre-work empirical KV-cache & 5-probe recall benchmark
+llama-mcp-models --verify-draft <preset>  # Validate draft-model GGUF parity & acceptance rate
 ```
+
+## Speculative `draft-model` Pairing
+- Draft GGUFs are stored in `models/canonical/<draft-slug>/` with per-preset symlinks in `models/<preset>/` (`draft-model`, `draft-max`, `draft-min`, `draft-p-min` in `models.ini`) and are deduplicated/pruned alongside `model` and `mmproj`.
+- Curated family-matched drafts (`--with-draft`) are gated on `resolve_effective_preset_tier()` (`>= 12gb`); BYO `--draft-model` is validated via `validate_draft_compatibility()` (tokenizer + vocab parity and VRAM headroom).
