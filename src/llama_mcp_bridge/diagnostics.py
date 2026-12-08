@@ -357,13 +357,129 @@ def run_selftest(json_output: bool = False, fix: bool = False) -> int:
     return 0 if passed else 1
 
 
-def run_profile_benchmark(cfg: BridgeConfig, json_output: bool = False) -> int:
-    """Benchmark configured presets against a live llama-server and report tokens/s & latency."""
+def _make_synthetic_png_b64() -> str:
+    """Generate a minimal 16x16 RGB PNG encoded as base64 using stdlib struct + zlib."""
+    import base64
+    import struct
+    import zlib
+
+    width, height = 16, 16
+    raw = b"".join(b"\x00" + (b"\x20\x80\xc0" * width) for _ in range(height))
+
+    def _chunk(tag: bytes, data: bytes) -> bytes:
+        crc = zlib.crc32(tag + data) & 0xFFFFFFFF
+        return struct.pack(">I", len(data)) + tag + data + struct.pack(">I", crc)
+
+    ihdr = struct.pack(">IIBBBBB", width, height, 8, 2, 0, 0, 0)
+    png = b"\x89PNG\r\n\x1a\n" + _chunk(b"IHDR", ihdr) + _chunk(b"IDAT", zlib.compress(raw)) + _chunk(b"IEND", b"")
+    return base64.b64encode(png).decode("ascii")
+
+
+def _make_synthetic_wav_b64() -> str:
+    """Generate a 1.0 s 16 kHz mono WAV encoded as base64 using stdlib wave + struct + math."""
+    import base64
+    import io
+    import math
+    import struct
+    import wave
+
+    sample_rate = 16000
+    buf = io.BytesIO()
+    with wave.open(buf, "wb") as wf:
+        wf.setnchannels(1)
+        wf.setsampwidth(2)
+        wf.setframerate(sample_rate)
+        frames = bytearray()
+        for i in range(sample_rate):
+            val = int(16000 * math.sin(2.0 * math.pi * 440.0 * i / sample_rate))
+            frames.extend(struct.pack("<h", val))
+        wf.writeframes(bytes(frames))
+    return base64.b64encode(buf.getvalue()).decode("ascii")
+
+
+def expand_modality_permutations(modalities_in: list[str], modalities_out: list[str]) -> list[tuple[str, str]]:
+    """Return the Cartesian product of supported (mod_in, mod_out) pairs."""
+    ins = [m.strip().lower() for m in modalities_in if m.strip()] or ["text"]
+    outs = [m.strip().lower() for m in modalities_out if m.strip()] or ["text"]
+    return [(mi, mo) for mi in ins for mo in outs]
+
+
+def _render_sparkline(values: list[float]) -> str:
+    """Render a compact Unicode sparkline for pass-to-pass throughput."""
+    if not values:
+        return ""
+    blocks = "▁▂▃▄▅▆▇█"
+    lo, hi = min(values), max(values)
+    span = hi - lo
+    if span <= 1e-9:
+        return blocks[3] * len(values)
+    return "".join(blocks[min(7, max(0, int((v - lo) / span * 7)))] for v in values)
+
+
+def _render_bar(value: float, max_val: float, width: int = 16) -> str:
+    """Render a horizontal Unicode bar."""
+    if max_val <= 0:
+        return "░" * width
+    filled = min(width, max(0, round((value / max_val) * width)))
+    return "█" * filled + "░" * (width - filled)
+
+
+def _wait_with_idle_countdown(timeout_s: float = 15.0) -> bool:
+    """Wait up to ``timeout_s`` for any keypress; returns True if cancelled by keypress, False on timeout."""
+    import os
+    import sys
+
+    if not sys.stdin.isatty():
+        return False
+    if os.name == "nt":
+        import msvcrt
+
+        deadline = time.monotonic() + timeout_s
+        while time.monotonic() < deadline:
+            if msvcrt.kbhit():  # type: ignore[attr-defined]
+                msvcrt.getch()  # type: ignore[attr-defined]
+                return True
+            time.sleep(0.1)
+        return False
+
+    import select
+    import termios
+    import tty
+
+    fd = sys.stdin.fileno()
+    old_attrs = termios.tcgetattr(fd)
+    try:
+        tty.setcbreak(fd)
+        rlist, _, _ = select.select([fd], [], [], max(0.0, timeout_s))
+        if rlist:
+            os.read(fd, 32)
+            return True
+        return False
+    finally:
+        termios.tcsetattr(fd, termios.TCSADRAIN, old_attrs)
+
+
+def run_profile_benchmark(
+    cfg: BridgeConfig,
+    json_output: bool = False,
+    cooldown_s: float = 3.0,
+    presets_filter: list[str] | None = None,
+    quick: bool = False,
+    no_prompt: bool = False,
+) -> int:
+    """Benchmark configured presets across modality permutations with 5-pass cold-load isolation."""
+    import sys
+
+    from llama_mcp_bridge.profiler import TelemetryStore
+
     models_ini = Path(cfg.models_ini)
     if not models_ini.is_file():
         raise FileNotFoundError(f"models.ini not found at {models_ini}")
     cp = load_ini(models_ini)
     presets = [s for s in cp.sections() if s != "*"]
+    if presets_filter:
+        allowed = {p.strip() for p in presets_filter if p.strip()}
+        presets = [p for p in presets if p in allowed]
     if not presets:
         print("No presets configured in models.ini.")
         return 1
@@ -374,66 +490,163 @@ def run_profile_benchmark(cfg: BridgeConfig, json_output: bool = False) -> int:
         print("Error: llama-server is not running and failed to start.")
         return 1
 
-    url = f"http://{cfg.host}:{cfg.port}/v1/chat/completions"
+    passes = 3 if quick else 5
+    eff_cooldown = 0.0 if (no_prompt or json_output) else max(0.0, float(cooldown_s))
+
+    cells: list[tuple[str, str, str]] = []
+    for preset in presets:
+        m_in = [x.strip() for x in cp.get(preset, "modalities_in", fallback="text").split(",") if x.strip()]
+        m_out = [x.strip() for x in cp.get(preset, "modalities_out", fallback="text").split(",") if x.strip()]
+        for mi, mo in expand_modality_permutations(m_in, m_out):
+            cells.append((preset, mi, mo))
+
+    if not json_output:
+        total_passes = len(cells) * passes
+        est_min = round(total_passes * 0.5 + max(0, len(presets) - 1) * eff_cooldown, 1)
+        est_max = round(total_passes * 2.5 + max(0, len(presets) - 1) * eff_cooldown, 1)
+        print(
+            f"Profiling {len(presets)} preset(s), {len(cells)} permutation cell(s), "
+            f"{total_passes} total passes (cooldown={eff_cooldown:.1f}s, est. {est_min}s–{est_max}s)..."
+        )
+
+    chat_url = f"http://{cfg.host}:{cfg.port}/v1/chat/completions"
+    embed_url = f"http://{cfg.host}:{cfg.port}/v1/embeddings"
+    speech_url = f"http://{cfg.host}:{cfg.port}/v1/audio/speech"
     req_headers: dict[str, str] = {}
     if cfg.api_key:
         req_headers["Authorization"] = f"Bearer {cfg.api_key}"
+
+    store = TelemetryStore(models_ini.parent / "telemetry.json")
     results: list[dict[str, Any]] = []
-    for preset in presets:
-        payload = {
-            "model": preset,
-            "messages": [{"role": "user", "content": "Reply with exactly three words: local benchmark ready."}],
-            "max_tokens": 32,
-            "stream": False,
-        }
-        t0 = time.perf_counter()
-        try:
-            resp = requests.post(
-                url,
-                json=payload,
-                headers=req_headers or None,
-                timeout=cfg.request_timeout_s,
-            )
-            elapsed = max(1e-6, time.perf_counter() - t0)
-            if resp.status_code != 200:
-                results.append(
-                    {"preset": preset, "ok": False, "latency_s": round(elapsed, 3), "tokens_per_s": 0.0, "error": f"HTTP {resp.status_code}"}
-                )
-                continue
-            data = resp.json()
-            usage = data.get("usage") or {}
-            comp_tokens = int(usage.get("completion_tokens") or 0)
-            if comp_tokens <= 0:
-                text = (data.get("choices") or [{}])[0].get("message", {}).get("content", "")
-                comp_tokens = max(1, len(text.split()))
-            tps = comp_tokens / elapsed
-            results.append(
-                {
-                    "preset": preset,
-                    "ok": True,
-                    "latency_s": round(elapsed, 3),
-                    "completion_tokens": comp_tokens,
-                    "tokens_per_s": round(tps, 2),
-                }
-            )
-        except (requests.RequestException, ValueError) as exc:
-            elapsed = max(1e-6, time.perf_counter() - t0)
-            results.append(
-                {"preset": preset, "ok": False, "latency_s": round(elapsed, 3), "tokens_per_s": 0.0, "error": str(exc)}
-            )
+    png_b64: str | None = None
+    wav_b64: str | None = None
+    prev_preset: str | None = None
+
+    for preset, mod_in, mod_out in cells:
+        if prev_preset is not None and prev_preset != preset and eff_cooldown > 0:
+            time.sleep(eff_cooldown)
+        prev_preset = preset
+
+        cold_load_s = 0.0
+        detected_runs: list[float] = []
+        engine_runs: list[float] = []
+        last_err = ""
+
+        for pass_idx in range(passes):
+            nonce = f"[{preset}:{mod_in}->{mod_out}:p{pass_idx}:{time.monotonic_ns()}]"
+            t0 = time.perf_counter()
+            try:
+                if mod_out == "embedding":
+                    resp = requests.post(
+                        embed_url,
+                        json={"model": preset, "input": f"{nonce} benchmark embedding chunk"},
+                        headers=req_headers or None,
+                        timeout=cfg.request_timeout_s,
+                    )
+                    elapsed = max(1e-6, time.perf_counter() - t0)
+                    if resp.status_code != 200:
+                        last_err = f"HTTP {resp.status_code}"
+                        continue
+                    rate = 1.0 / elapsed
+                    eng_rate = rate
+                elif mod_out == "audio":
+                    resp = requests.post(
+                        speech_url,
+                        json={"model": preset, "input": f"{nonce} ready"},
+                        headers=req_headers or None,
+                        timeout=cfg.request_timeout_s,
+                    )
+                    elapsed = max(1e-6, time.perf_counter() - t0)
+                    if resp.status_code != 200:
+                        last_err = f"HTTP {resp.status_code}"
+                        continue
+                    rate = max(1.0, len(resp.content) / 1024.0) / elapsed
+                    eng_rate = rate
+                else:
+                    content: Any = f"{nonce} Reply with exactly three words: local benchmark ready."
+                    if mod_in == "image":
+                        if png_b64 is None:
+                            png_b64 = _make_synthetic_png_b64()
+                        content = [
+                            {"type": "text", "text": f"{nonce} Describe this image in three words."},
+                            {"type": "image_url", "image_url": {"url": f"data:image/png;base64,{png_b64}"}},
+                        ]
+                    elif mod_in == "audio":
+                        if wav_b64 is None:
+                            wav_b64 = _make_synthetic_wav_b64()
+                        content = [
+                            {"type": "text", "text": f"{nonce} Transcribe this audio."},
+                            {"type": "input_audio", "input_audio": {"data": wav_b64, "format": "wav"}},
+                        ]
+                    resp = requests.post(
+                        chat_url,
+                        json={"model": preset, "messages": [{"role": "user", "content": content}], "max_tokens": 32, "stream": False},
+                        headers=req_headers or None,
+                        timeout=cfg.request_timeout_s,
+                    )
+                    elapsed = max(1e-6, time.perf_counter() - t0)
+                    if resp.status_code != 200:
+                        last_err = f"HTTP {resp.status_code}"
+                        continue
+                    data = resp.json()
+                    usage = data.get("usage") or {}
+                    comp_tokens = int(usage.get("completion_tokens") or 0)
+                    if comp_tokens <= 0:
+                        text = (data.get("choices") or [{}])[0].get("message", {}).get("content", "")
+                        comp_tokens = max(1, len(text.split()))
+                    rate = comp_tokens / elapsed
+                    timings = data.get("timings") or {}
+                    eng_rate = float(timings.get("predicted_per_second") or rate)
+                    if pass_idx > 0 and timings:
+                        store.record_timings(preset, timings)
+
+                if pass_idx == 0:
+                    cold_load_s = round(elapsed, 3)
+                else:
+                    detected_runs.append(rate)
+                    engine_runs.append(eng_rate)
+            except (requests.RequestException, ValueError) as exc:
+                last_err = str(exc)
+
+        ok = len(detected_runs) > 0
+        avg_det = round(sum(detected_runs) / len(detected_runs), 2) if detected_runs else 0.0
+        avg_eng = round(sum(engine_runs) / len(engine_runs), 2) if engine_runs else 0.0
+        spark = _render_sparkline(detected_runs)
+        results.append(
+            {
+                "preset": preset,
+                "modality": f"{mod_in}->{mod_out}",
+                "ok": ok,
+                "cold_load_s": cold_load_s,
+                "tokens_per_s": avg_det,
+                "llama_cpp_tok_s": avg_eng,
+                "sparkline": spark,
+                "error": "" if ok else (last_err or "no steady-state passes"),
+            }
+        )
 
     if json_output:
-        print(
-            json.dumps(
-                {"tier": profile.tier, "vram_gb": profile.vram_gb, "results": results},
-                indent=2,
-            )
-        )
+        print(json.dumps({"tier": profile.tier, "vram_gb": profile.vram_gb, "passes": passes, "results": results}, indent=2))
     else:
-        print(f"Benchmark (tier={profile.tier}, vram={profile.vram_gb:.1f} GB):")
+        print(f"Benchmark (tier={profile.tier}, vram={profile.vram_gb:.1f} GB, passes={passes}):")
+        max_rate = max([max(r["tokens_per_s"], r["llama_cpp_tok_s"]) for r in results] or [1.0])
         for r in results:
             if r["ok"]:
-                print(f"  {r['preset']}: {r['tokens_per_s']} tok/s ({r['latency_s']}s)")
+                bar_eng = _render_bar(r["llama_cpp_tok_s"], max_rate)
+                bar_det = _render_bar(r["tokens_per_s"], max_rate)
+                print(
+                    f"  {r['preset']} [{r['modality']}] cold={r['cold_load_s']}s | "
+                    f"llama.cpp {bar_eng} {r['llama_cpp_tok_s']} | detected {bar_det} {r['tokens_per_s']} {r['sparkline']}"
+                )
             else:
-                print(f"  {r['preset']}: FAIL ({r.get('error', 'unknown')})")
+                print(f"  {r['preset']} [{r['modality']}]: FAIL ({r.get('error', 'unknown')})")
+
+        if sys.stdin.isatty() and not no_prompt:
+            alerts = store.evaluate_spillover_alerts()
+            if alerts:
+                print(f"\nSpillover detected ({len(alerts)} preset(s)). Press any key within 15s to open tuning advice...")
+                if _wait_with_idle_countdown(15.0):
+                    for rec in store.generate_tuning_recommendations():
+                        print(f"  -> {rec.get('preset')}: suggested_ngl={rec.get('suggested_ngl')} ({rec.get('reason')})")
+
     return 0 if any(r["ok"] for r in results) else 1

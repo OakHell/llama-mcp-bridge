@@ -826,6 +826,9 @@ def main() -> None:
     parser.add_argument("--verify-sha", action="store_true", help="Re-verify on-disk GGUFs against HF SHA-256 in --doctor.")
     parser.add_argument("--json", action="store_true", help="Emit machine-parseable JSON output.")
     parser.add_argument("--profile", action="store_true", help="Benchmark configured presets against a live llama-server.")
+    parser.add_argument("--cooldown", type=float, default=3.0, help="Cool-down seconds between presets during --profile.")
+    parser.add_argument("--quick", action="store_true", help="Run 3 passes instead of 5 during --profile.")
+    parser.add_argument("--no-prompt", action="store_true", help="Disable interactive prompts during --profile or setup.")
     parser.add_argument("--selftest", action="store_true", help="Run live ask_digest('ping') end-to-end smoke test.")
     parser.add_argument("--fix", action="store_true", help="Auto-repair missing, damaged, or outdated configs during --selftest.")
     parser.add_argument("--check-update", action="store_true", help="Check Git tags for a newer release.")
@@ -956,7 +959,17 @@ def main() -> None:
     if args.selftest:
         sys.exit(run_selftest(json_output=args.json, fix=args.fix))
     if args.profile:
-        sys.exit(run_profile_benchmark(load_config(), json_output=args.json))
+        presets_filter = [p.strip() for p in (getattr(args, "presets", "") or "").split(",") if p.strip()] or None
+        sys.exit(
+            run_profile_benchmark(
+                load_config(),
+                json_output=args.json,
+                cooldown_s=float(getattr(args, "cooldown", 3.0)),
+                presets_filter=presets_filter,
+                quick=bool(getattr(args, "quick", False)),
+                no_prompt=bool(getattr(args, "no_prompt", False)),
+            )
+        )
     if args.check_update:
         current, latest, has_update = check_for_update()
         if args.json:

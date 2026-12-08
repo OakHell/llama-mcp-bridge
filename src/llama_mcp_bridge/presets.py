@@ -1600,3 +1600,45 @@ def get_selftest_preset(models_ini: Path) -> str | None:
         if name == "digest":
             return "digest"
     return min(candidates, key=lambda item: item[1])[0]
+
+
+_TIER_ORDER: dict[str, int] = {"6gb": 0, "8gb": 1, "12gb": 2, "16gb": 3, "24gb+": 4}
+
+
+def resolve_effective_preset_tier(
+    preset_cfg: dict[str, Any],
+    profile: Any,
+    devices: list[Any] | None = None,
+) -> tuple[str, bool]:
+    """Resolve ``(effective_tier, draft_eligible)`` for a preset across multi-GPU topologies."""
+    from llama_mcp_bridge.hardware import classify_vram_tier
+
+    devs = list(devices) if devices is not None else list(getattr(profile, "devices", []) or [])
+    exec_mode = str(preset_cfg.get("execution_mode") or "isolated").strip().lower()
+    backend = str(preset_cfg.get("backend") or "").strip().lower()
+    device_id = str(preset_cfg.get("device") or "").strip().lower()
+
+    vram_gb = float(getattr(profile, "vram_gb", 0.0) or 0.0)
+    if devs:
+        if exec_mode == "combined":
+            pool = [
+                d for d in devs
+                if (not backend or str(getattr(d, "backend", "")).lower() == backend)
+                and str(getattr(d, "device_type", "")) != "cpu"
+            ]
+            if pool:
+                vram_gb = sum(float(getattr(d, "vram_total_mb", 0) or 0) for d in pool) / 1024.0
+        else:
+            matched = [
+                d for d in devs
+                if (device_id and str(getattr(d, "device_id", "")).lower() == device_id)
+                or (not device_id and backend and str(getattr(d, "backend", "")).lower() == backend)
+            ]
+            target = matched[0] if matched else devs[0]
+            target_mb = float(getattr(target, "vram_total_mb", 0) or 0)
+            if target_mb > 0:
+                vram_gb = target_mb / 1024.0
+
+    effective_tier = classify_vram_tier(vram_gb)
+    draft_eligible = _TIER_ORDER.get(effective_tier, 0) >= _TIER_ORDER["12gb"]
+    return effective_tier, draft_eligible

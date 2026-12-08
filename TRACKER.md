@@ -13,11 +13,11 @@
 ## Active Backlog (`v1.12.0` – `v1.13.0`)
 
 ### `v1.12.0` — Stateful Slice Integrity, TUI Folder Picker, Multi-GPU Tiering, 5-Pass Modality-Permutative Profiling/Benchmarks, Draft-Model Pairing & `--ipc`
-- [ ] **B27 — 5-pass modality-permutative profiling, cold-load separation, thermal cool-down & TUI variance bars (`diagnostics.py`, `installer.py`, `profiler.py`):**
+- [x] **B27 — 5-pass modality-permutative profiling, cold-load separation, thermal cool-down & TUI variance bars (`diagnostics.py`, `installer.py`, `profiler.py`):**
   - Replace single-pass cold HTTP wall-clock `tok/s` with a 5-pass per-cell sequence (Pass 1 cold-load warm-up reporting `cold_load_s` separately + Passes 2–5 steady-state measured runs with cache-busting nonces) comparing `llama.cpp` `timings.predicted_per_second` vs. detected HTTP `tok/s`.
   - Expand multimodal presets across their `modalities_in × modalities_out` Cartesian product (`text->text`, `image->text` with synthetic stdlib PNG, `audio->text` with synthetic stdlib WAV, `text/audio->audio` TTS/audio-out, `text->embedding` chunks/s), displaying an up-front runtime estimate warning before starting and configurable inter-preset thermal cool-down windows (`--cooldown`, `--presets`, `--quick`).
   - Render live `rich` progress + dual horizontal comparison bars (`llama.cpp` vs. detected) and per-pass sparklines (`▁▃▆█`), followed in interactive TTY mode by a post-profile tuning assistant with an idle auto-close countdown cancelled by **any** keypress/navigation event.
-- [ ] **F47 — Multi-GPU / multi-architecture `effective_preset_tier` resolution (`hardware.py`, `presets.py`):**
+- [x] **F47 — Multi-GPU / multi-architecture `effective_preset_tier` resolution (`hardware.py`, `presets.py`):**
   - Compute rig-level and per-preset effective VRAM tiers across heterogeneous multi-GPU setups (`isolated`, `combined`, `multi-server`) rather than only `devices[0]`, gating curated draft-model eligibility on the assigned device's effective tier (`>= 12gb`).
 - [ ] **F48 — Per-snippet mini-hash `[STALE]` / `[BROKEN]` slice lifecycle (`chat_lite.py`, `dict_interner.py`):**
   - Store a BLAKE2b mini-hash (`blake2b(digest_size=6)`) of each slice's exact line range alongside `(canonical_path, start, end)`; mark missing/unreadable targets `[BROKEN]` and line-range hash mismatches `[STALE]` while keeping unchanged slices valid when edits occur elsewhere in the file.

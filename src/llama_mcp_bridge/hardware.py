@@ -420,6 +420,21 @@ def detect_devices() -> list[DeviceInfo]:
     return deduplicate_devices(found)
 
 
+def compute_effective_rig_tier(
+    devices: list[DeviceInfo],
+    fallback_vram_gb: float = 0.0,
+) -> tuple[str, float]:
+    """Compute rig-level (tier, vram_gb) across all detected devices."""
+    gpu_devs = [d for d in devices if d.device_type == "discrete" and d.vram_total_mb > 0]
+    if not gpu_devs:
+        gpu_devs = [d for d in devices if d.device_type != "cpu" and d.vram_total_mb > 0]
+    if not gpu_devs:
+        return classify_vram_tier(fallback_vram_gb), round(fallback_vram_gb, 2)
+    max_single_gb = max(d.vram_total_mb for d in gpu_devs) / 1024.0
+    effective_gb = max(max_single_gb, fallback_vram_gb)
+    return classify_vram_tier(effective_gb), round(effective_gb, 2)
+
+
 def get_hardware_snapshot(
     residency: str = "moderate",
     profile: SystemProfile | None = None,
@@ -429,11 +444,12 @@ def get_hardware_snapshot(
     from llama_mcp_bridge.presets import resolve_residency_settings
 
     prof = profile or detect_hardware()
-    idle_s, models_max = resolve_residency_settings(prof.tier, residency)
     devs = list(devices) if devices is not None else detect_devices()
+    eff_tier, eff_vram_gb = compute_effective_rig_tier(devs, fallback_vram_gb=prof.vram_gb)
+    idle_s, models_max = resolve_residency_settings(eff_tier, residency)
     return HardwareSnapshot(
-        tier=prof.tier,
-        vram_gb=prof.vram_gb,
+        tier=eff_tier,
+        vram_gb=eff_vram_gb,
         gpu_vendor=prof.gpu_vendor,
         residency_idle_s=float(idle_s),
         residency_models_max=int(models_max),
