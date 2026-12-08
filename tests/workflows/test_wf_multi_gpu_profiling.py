@@ -32,7 +32,7 @@ def test_wf_multi_gpu_profiler_and_tuning_e2e(tmp_path: Path) -> None:
     assert recs[0]["suggested_ngl"] == 18
 
 
-def test_f47_multi_gpu_effective_rig_and_preset_tier() -> None:
+def test_multi_gpu_effective_rig_and_preset_tier() -> None:
     from llama_mcp_bridge.presets import resolve_effective_preset_tier
 
     rtx = DeviceInfo("cuda:0", "RTX 4060", "nvidia", "cuda", "discrete", 8192, 7800, 2.0)
@@ -55,7 +55,7 @@ def test_f47_multi_gpu_effective_rig_and_preset_tier() -> None:
     assert draft_comb is True
 
 
-def test_b27_five_pass_modality_permutative_profile(tmp_path: Path, capsys: object) -> None:
+def test_five_pass_modality_permutative_profile(tmp_path: Path, capsys: object) -> None:
     import json
     from unittest.mock import MagicMock, patch
 

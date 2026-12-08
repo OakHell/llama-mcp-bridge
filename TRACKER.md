@@ -19,15 +19,15 @@
   - Render live `rich` progress + dual horizontal comparison bars (`llama.cpp` vs. detected) and per-pass sparklines (`▁▃▆█`), followed in interactive TTY mode by a post-profile tuning assistant with an idle auto-close countdown cancelled by **any** keypress/navigation event.
 - [x] **F47 — Multi-GPU / multi-architecture `effective_preset_tier` resolution (`hardware.py`, `presets.py`):**
   - Compute rig-level and per-preset effective VRAM tiers across heterogeneous multi-GPU setups (`isolated`, `combined`, `multi-server`) rather than only `devices[0]`, gating curated draft-model eligibility on the assigned device's effective tier (`>= 12gb`).
-- [ ] **F48 — Per-snippet mini-hash `[STALE]` / `[BROKEN]` slice lifecycle (`chat_lite.py`, `dict_interner.py`):**
+- [x] **F48 — Per-snippet mini-hash `[STALE]` / `[BROKEN]` slice lifecycle (`chat_lite.py`, `dict_interner.py`):**
   - Store a BLAKE2b mini-hash (`blake2b(digest_size=6)`) of each slice's exact line range alongside `(canonical_path, start, end)`; mark missing/unreadable targets `[BROKEN]` and line-range hash mismatches `[STALE]` while keeping unchanged slices valid when edits occur elsewhere in the file.
-- [ ] **F49 — TUI folder selection & `.gitignore`-filtered expansion (`chat_lite.py`, `discovery.py`):**
+- [x] **F49 — TUI folder selection & `.gitignore`-filtered expansion (`chat_lite.py`, `discovery.py`):**
   - Add `/folder <path[:start-end]>` (and `@dir/` completion) in `llama-mcp-chat` reusing `ask_preset`'s sandboxed, `.gitignore`-filtered traversal and token budget.
 - [ ] **F50 — Optional family-matched + BYO speculative `draft-model` pairing & `--verify-draft` (`presets.py`, `config.py`, `supervisor.py`, `models_cli.py`):**
   - Store draft GGUFs in `models/canonical/<slug>/` with `models/<preset>/` symlinks (`draft-model = ...` in `models.ini`, deduplicated and pruned alongside `model` and `mmproj`), offer optional curated drafts only on `>= 12gb` family-matched presets (e.g. `Qwen2.5-Coder-0.5B` for `coder-fast`), and support BYO `draft-model` on any preset with static GGUF vocab/tokenizer parity + combined VRAM headroom checks and live `--verify-draft <preset>` acceptance-rate benchmarking.
 - [ ] **F51 — Pre-work empirical KV-cache & context-rot benchmark (`models_cli.py`, `profiler.py`):**
   - Add `llama-mcp-models --bench` running a fast pre-work stress/recall suite (near-target-context spillover check + 5-probe needle/symbol/round-trip recall across `f16` vs. `q8_0` vs. `q4_0` KV-cache settings and `[DICT]` compression) before real work begins, persisting results to `telemetry.json` for `--tune`.
-- [ ] **F52 — Headless `--ipc` JSON-lines & SSE streaming hook for `llama-mcp-gui` (`chat_lite.py`):**
+- [x] **F52 — Headless `--ipc` JSON-lines & SSE streaming hook for `llama-mcp-gui` (`chat_lite.py`):**
   - Add `on_token` SSE streaming callback to `ChatSession._complete()` and `--ipc` JSON-lines stdin/stdout mode so the sibling native Dear ImGui wrapper (`llama-mcp-gui`) can drive `ChatSession` with zero duplicated Python logic.
 - [ ] **T47 — Unit & workflow tests for 5-pass modality-permutative `--profile`, multi-GPU `effective_preset_tier`, `[STALE]`/`[BROKEN]` slices, TUI `/folder`, `draft-model` + `--verify-draft`, `--bench`, and `--ipc` (`tests/`).**
 - [ ] **D71 — Document 5-pass profiling/`--bench`, multi-GPU tiering, slice staleness badges, TUI `/folder`, opt-in/BYO `draft-model`, `--ipc`, and redaction demo (`docs/`, `examples/`, `README.md`).**

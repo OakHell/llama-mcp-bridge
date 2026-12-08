@@ -135,3 +135,92 @@ def test_wf_chat_cli_and_interactive_tui(tmp_path: Path, monkeypatch: pytest.Mon
     capsys.readouterr()
     assert chat_main(["--workspace", str(tmp_path), "--session", "cli-1", "--delete", "--json"]) == 0
     capsys.readouterr()
+
+
+def test_slice_minihash_stale_and_broken(tmp_path: Path) -> None:
+    from llama_mcp_bridge.dict_interner import check_slice_status, compute_snippet_minihash
+
+    target = tmp_path / "app.py"
+    target.write_text("line1\nline2\nline3\nline4\n", encoding="utf-8")
+    h = compute_snippet_minihash(target, 2, 3)
+    assert check_slice_status(target, 2, 3, h) == "OK"
+
+    # Edit outside range (line 4) -> still OK
+    target.write_text("line1\nline2\nline3\nline4_edited\n", encoding="utf-8")
+    assert check_slice_status(target, 2, 3, h) == "OK"
+
+    # Edit inside range (line 2) -> STALE
+    target.write_text("line1\nline2_changed\nline3\nline4_edited\n", encoding="utf-8")
+    assert check_slice_status(target, 2, 3, h) == "STALE"
+
+    # Delete file -> BROKEN
+    target.unlink()
+    assert check_slice_status(target, 2, 3, h) == "BROKEN"
+
+
+def test_expand_folder_slices_and_sandbox(tmp_path: Path) -> None:
+    from llama_mcp_bridge.chat_lite import expand_folder_slices
+    from llama_mcp_bridge.sandbox import SandboxViolationError
+
+    sub = tmp_path / "src"
+    sub.mkdir()
+    (tmp_path / ".gitignore").write_text("*.log\n", encoding="utf-8")
+    (sub / "a.py").write_text("def a():\n    return 1\n", encoding="utf-8")
+    (sub / "ignore.log").write_text("secret\n", encoding="utf-8")
+
+    res = expand_folder_slices("src:1-2", tmp_path)
+    assert len(res) == 1
+    assert res[0][0].endswith("a.py")
+    assert res[0][1] == 1 and res[0][2] == 2
+
+    with pytest.raises(SandboxViolationError):
+        expand_folder_slices("../outside", tmp_path)
+
+
+def test_sse_on_token_and_ipc_loop(tmp_path: Path) -> None:
+    import io
+    import json
+    from unittest.mock import MagicMock, patch
+
+    from llama_mcp_bridge.chat_lite import ChatMessage, ChatSession, run_ipc_loop
+
+    session = ChatSession.load(tmp_path, "ipc-1", preset="digest")
+    sse_resp = MagicMock(status_code=200)
+    sse_resp.iter_lines.return_value = [
+        'data: {"choices": [{"delta": {"content": "hello "}}]}',
+        'data: {"choices": [{"delta": {"content": "world"}}]}',
+        "data: [DONE]",
+    ]
+    tokens: list[str] = []
+    with patch("requests.post", return_value=sse_resp):
+        out = session._complete(
+            [ChatMessage(role="user", content="hi")],
+            active_preset="digest",
+            server_url="http://127.0.0.1:8080",
+            api_key="",
+            timeout_s=5.0,
+            on_token=tokens.append,
+        )
+    assert out == "hello world"
+    assert tokens == ["hello ", "world"]
+
+    stdin = io.StringIO(
+        json.dumps({"cmd": "status"})
+        + "\n"
+        + json.dumps({"cmd": "prompt", "text": "ping"})
+        + "\n"
+        + json.dumps({"cmd": "unknown"})
+        + "\n"
+        + json.dumps({"cmd": "quit"})
+        + "\n"
+    )
+    stdout = io.StringIO()
+    with patch.object(session, "send", return_value="pong"):
+        rc = run_ipc_loop(session, stdin=stdin, stdout=stdout)
+    assert rc == 0
+    events = [json.loads(line) for line in stdout.getvalue().strip().splitlines()]
+    types = [e["type"] for e in events]
+    assert "status" in types
+    assert "token" in types
+    assert "error" in types
+    assert "done" in types

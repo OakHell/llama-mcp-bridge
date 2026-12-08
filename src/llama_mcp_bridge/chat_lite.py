@@ -173,6 +173,56 @@ def shrink_messages_to_budget(
     return hard_truncate_latest(cur, max_tokens=max_tokens)
 
 
+def expand_folder_slices(
+    raw_spec: str,
+    sandbox_root: Path,
+    max_total_chars: int = 24000,
+) -> list[tuple[str, int, int, str]]:
+    """Expand ``<folder[:start-end]>`` using sandboxed ``.gitignore``-filtered discovery, smallest-first."""
+    from llama_mcp_bridge.dict_interner import compute_snippet_minihash
+    from llama_mcp_bridge.discovery import _expand_target_files
+    from llama_mcp_bridge.sandbox import resolve_sandbox_path
+
+    folder_part, _, range_part = raw_spec.strip().partition(":")
+    if not folder_part:
+        raise ValueError("Folder path must not be empty.")
+    resolved_dir = resolve_sandbox_path(folder_part, sandbox_root)
+    if not resolved_dir.is_dir():
+        raise FileNotFoundError(f"Not a directory: {resolved_dir}")
+
+    start_line: int | None = None
+    end_line: int | None = None
+    if range_part:
+        s_str, _, e_str = range_part.partition("-")
+        start_line = max(1, int(s_str))
+        end_line = max(start_line, int(e_str)) if e_str else start_line
+
+    files, err = _expand_target_files([str(resolved_dir)], use_gitignore=True)
+    if err or not files:
+        return []
+    files_sorted = sorted(files, key=lambda p: p.stat().st_size if p.is_file() else 0)
+    results: list[tuple[str, int, int, str]] = []
+    used_chars = 0
+    for fp in files_sorted:
+        try:
+            text = fp.read_text(encoding="utf-8", errors="replace")
+        except OSError:
+            continue
+        lines = text.splitlines()
+        lo = start_line if start_line is not None else 1
+        hi = min(len(lines), end_line) if end_line is not None else max(1, len(lines))
+        if lo > max(1, len(lines)):
+            continue
+        snippet_chars = sum(len(lines[i]) + 1 for i in range(lo - 1, min(hi, len(lines))))
+        if used_chars > 0 and used_chars + snippet_chars > max_total_chars:
+            break
+        used_chars += snippet_chars
+        rel = str(fp.relative_to(sandbox_root.resolve())) if fp.resolve().is_relative_to(sandbox_root.resolve()) else str(fp)
+        mhash = compute_snippet_minihash(fp, lo, hi)
+        results.append((rel, lo, hi, mhash))
+    return results
+
+
 @dataclass
 class ChatSession:
     """Stateful chat-lite session persisted atomically under <workspace>/sessions/."""
@@ -285,6 +335,7 @@ class ChatSession:
         server_url: str,
         api_key: str,
         timeout_s: float,
+        on_token: Any = None,
     ) -> str:
         from llama_mcp_bridge.dict_interner import SessionDictInterner
 
@@ -292,6 +343,50 @@ class ChatSession:
         dict_res = interner.intern_messages([{"role": m.role, "content": m.content} for m in messages])
         self.dict_table = dict_res.dict_table
         self.last_dict_saved_tokens = dict_res.saved_tokens
+        if on_token is not None:
+            import requests
+
+            payload_stream = {
+                "model": active_preset,
+                "messages": dict_res.messages,
+                "stream": True,
+            }
+            try:
+                resp_stream = requests.post(
+                    f"{server_url.rstrip('/')}/v1/chat/completions",
+                    json=payload_stream,
+                    headers=build_auth_headers(api_key),
+                    timeout=timeout_s,
+                    stream=True,
+                )
+            except requests.RequestException as exc:
+                return f"Error: {exc}"
+            if getattr(resp_stream, "status_code", 500) >= 400:
+                return f"Error: HTTP {getattr(resp_stream, 'status_code', 'unknown')}: {getattr(resp_stream, 'text', '')}"
+            chunks: list[str] = []
+            for raw_line in resp_stream.iter_lines(decode_unicode=True):
+                if not raw_line:
+                    continue
+                line = raw_line.strip()
+                if not line.startswith("data:"):
+                    continue
+                data_str = line[5:].strip()
+                if data_str == "[DONE]":
+                    break
+                try:
+                    ev = json.loads(data_str)
+                    delta = ((ev.get("choices") or [{}])[0].get("delta") or {}).get("content") or ""
+                except (ValueError, KeyError, IndexError, TypeError):
+                    continue
+                if delta:
+                    chunks.append(str(delta))
+                    on_token(str(delta))
+            return clean_mcp_output(
+                "".join(chunks),
+                include_audit_notice=False,
+                secret_vault=getattr(self, "_secret_vault", None),
+            )
+
         payload = {
             "model": active_preset,
             "messages": dict_res.messages,
@@ -1203,6 +1298,21 @@ def run_interactive_tui(
                     else:
                         for f in matches[:25]:
                             console.print(f"  {f}")
+                elif cmd == "/folder":
+                    from llama_mcp_bridge.sandbox import SandboxViolationError
+
+                    try:
+                        expanded = expand_folder_slices(arg, active_sandbox)
+                    except (ValueError, FileNotFoundError, SandboxViolationError) as exc:
+                        console.print(f"[red]Error: {exc}[/red]")
+                        continue
+                    if not expanded:
+                        console.print(f"[yellow]No readable files found in '{arg}'.[/yellow]")
+                        continue
+                    for rel, lo, hi, _mhash in expanded:
+                        pending_inline_refs.append(f"@{rel}:{lo}-{hi}")
+                    console.print(f"[magenta]Queued {len(expanded)} file slice(s) from '{arg}'.[/magenta]")
+                    continue
                 elif cmd == "/file":
                     if arg.lower() in ("clear", "-"):
                         pending_inline_refs.clear()
@@ -1464,6 +1574,48 @@ def run_interactive_tui(
         console.print(Markdown(reply))
 
 
+def run_ipc_loop(session: ChatSession, stdin: Any = None, stdout: Any = None) -> int:
+    """Run headless JSON-lines stdin/stdout IPC loop for ``llama-mcp-gui``."""
+    in_stream = stdin if stdin is not None else sys.stdin
+    out_stream = stdout if stdout is not None else sys.stdout
+
+    def _emit(ev: dict[str, Any]) -> None:
+        out_stream.write(json.dumps(ev) + "\n")
+        out_stream.flush()
+
+    _emit({"type": "status", "session_id": session.session_id, "preset": session.preset, "ctx_size": session.ctx_size})
+    for raw_line in in_stream:
+        line = raw_line.strip()
+        if not line:
+            continue
+        try:
+            cmd_obj = json.loads(line)
+        except ValueError as exc:
+            _emit({"type": "error", "error": f"Invalid JSON: {exc}"})
+            continue
+        op = str(cmd_obj.get("cmd") or "").strip().lower()
+        if op == "quit":
+            _emit({"type": "done", "quit": True})
+            return 0
+        if op == "status":
+            _emit({"type": "status", "session_id": session.session_id, "preset": session.preset, "ctx_size": session.ctx_size})
+        elif op == "preset":
+            session.preset = str(cmd_obj.get("preset") or session.preset)
+            _emit({"type": "status", "preset": session.preset})
+        elif op == "ctx":
+            val = cmd_obj.get("ctx_size")
+            session.ctx_size = int(val) if val is not None else session.ctx_size
+            _emit({"type": "status", "ctx_size": session.ctx_size})
+        elif op == "prompt":
+            text = str(cmd_obj.get("text") or "")
+            reply = session.send(text)
+            _emit({"type": "token", "text": reply})
+            _emit({"type": "done", "reply": reply})
+        else:
+            _emit({"type": "error", "error": f"Unknown IPC command: {op}"})
+    return 0
+
+
 def main(argv: list[str] | None = None) -> int:
     """CLI entrypoint for llama-mcp-chat."""
     import argparse
@@ -1481,6 +1633,7 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--reset", action="store_true", help="Reset the target session.")
     parser.add_argument("--delete", action="store_true", help="Delete the target session.")
     parser.add_argument("--json", action="store_true", help="Emit JSON output.")
+    parser.add_argument("--ipc", action="store_true", help="Run headless JSON-lines stdin/stdout IPC loop for llama-mcp-gui.")
     args = parser.parse_args(argv)
 
     cfg = load_config()

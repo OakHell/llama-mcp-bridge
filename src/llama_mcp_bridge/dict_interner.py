@@ -285,3 +285,31 @@ class RevisionSliceTracker:
     def get_intervals(self, canonical_path: str, revision_fingerprint: str) -> list[tuple[int, int]]:
         """Return coalesced intervals for *(canonical_path, revision_fingerprint)*."""
         return list(self._intervals.get((canonical_path, revision_fingerprint), []))
+
+
+def compute_snippet_minihash(path: str | Path, start: int, end: int) -> str:
+    """Compute a 6-byte BLAKE2b hex digest over lines ``start..end`` (1-based inclusive)."""
+    import hashlib
+
+    p = Path(path)
+    lines = p.read_text(encoding="utf-8", errors="replace").splitlines(keepends=True)
+    lo = max(1, start)
+    hi = max(lo, end)
+    snippet = "".join(lines[lo - 1 : hi]).encode("utf-8")
+    return hashlib.blake2b(snippet, digest_size=6).hexdigest()
+
+
+def check_slice_status(path: str | Path, start: int, end: int, expected_hash: str) -> str:
+    """Return ``'OK'``, ``'STALE'``, or ``'BROKEN'`` for a tracked ``(path, start, end)`` slice."""
+
+    p = Path(path)
+    try:
+        if not p.is_file():
+            return "BROKEN"
+        lines = p.read_text(encoding="utf-8", errors="replace").splitlines(keepends=True)
+    except OSError:
+        return "BROKEN"
+    if start < 1 or len(lines) < end:
+        return "STALE"
+    current = compute_snippet_minihash(p, start, end)
+    return "OK" if current == expected_hash else "STALE"
