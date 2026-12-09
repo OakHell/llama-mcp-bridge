@@ -429,7 +429,12 @@ def test_secret_smuggling_detection_and_egress_variants(tmp_path: Path) -> None:
     vault.register_value("SecondSecret99!")
     assert "SecondSecret99!" not in vault.redact("SecondSecret99!")
 
-    # PEM block concatenation
-    pem = "-----BEGIN PRIVATE KEY-----\nAAAA1111BBBB2222\nCCCC3333DDDD4444\n-----END PRIVATE KEY-----\n"
+    # PEM block concatenation + header/footer/short-padding exclusion
+    pem = "-----BEGIN PRIVATE KEY-----\nAAAA1111BBBB2222\nCCCC3333DDDD4444\nab==\n-----END PRIVATE KEY-----\n"
     vault.register_text(pem)
-    assert "AAAA1111BBBB2222CCCC3333DDDD4444" not in vault.redact("AAAA1111BBBB2222CCCC3333DDDD4444")
+    assert "AAAA1111BBBB2222CCCC3333DDDD4444ab==" not in vault.redact("AAAA1111BBBB2222CCCC3333DDDD4444ab==")
+    assert "AAAA1111BBBB2222" not in vault.redact("AAAA1111BBBB2222")
+    preserved = vault.redact("-----BEGIN PRIVATE KEY----- if x == y: pass -----END PRIVATE KEY-----")
+    assert "-----BEGIN PRIVATE KEY-----" in preserved
+    assert "-----END PRIVATE KEY-----" in preserved
+    assert "x == y" in preserved

@@ -223,12 +223,15 @@ class SecretVault:
         tokens: list[str] = []
         for m_pem in _PEM_BLOCK_RE.finditer(text):
             body = "".join(ln.strip() for ln in m_pem.group(1).splitlines() if ln.strip())
-            if body:
+            if len(body) >= 8:
                 tokens.append(self.register_value(body))
         for line in text.splitlines():
             code_part, comment_part = self._split_inline_comment(line)
             if code_part:
-                tokens.extend(self._extract_segment(code_part, allow_raw_fallback=True))
+                if code_part.startswith(("-----BEGIN ", "-----END ")) and code_part.endswith("-----"):
+                    continue
+                if len(code_part) >= 8 or ("=" in code_part and not code_part.endswith("=")):
+                    tokens.extend(self._extract_segment(code_part, allow_raw_fallback=True))
             if comment_part:
                 tokens.extend(self._extract_segment(comment_part, allow_raw_fallback=False))
         return tokens
