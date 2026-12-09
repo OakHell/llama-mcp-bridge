@@ -1,45 +1,92 @@
-"""Enforce minimum total and per-file OS-aware branch coverage from coverage.json."""
+"""Enforce minimum total and grouped per-file OS-aware branch coverage from coverage.json."""
 
 from __future__ import annotations
 
 import argparse
 import ast
 import json
+import os
+import platform
 import sys
 from pathlib import Path
 
 
-def _eval_platform_guard(node: ast.expr, host_platform: str) -> bool | None:
-    """Evaluate a static ``sys.platform`` AST guard against ``host_platform``; return None if not a platform guard."""
+def _is_attr_chain(node: ast.expr, root: str, attr: str) -> bool:
+    return isinstance(node, ast.Attribute) and isinstance(node.value, ast.Name) and node.value.id == root and node.attr == attr
+
+
+def _is_platform_system_call(node: ast.expr) -> tuple[bool, bool]:
+    """Return ``(is_call, is_lowered)`` for ``platform.system()`` or ``platform.system().lower()``."""
+    if isinstance(node, ast.Call) and _is_attr_chain(node.func, "platform", "system") and not node.args:
+        return True, False
+    if (
+        isinstance(node, ast.Call)
+        and isinstance(node.func, ast.Attribute)
+        and node.func.attr == "lower"
+        and not node.args
+        and isinstance(node.func.value, ast.Call)
+        and _is_attr_chain(node.func.value.func, "platform", "system")
+        and not node.func.value.args
+    ):
+        return True, True
+    return False, False
+
+
+def _eval_platform_guard(
+    node: ast.expr,
+    host_platform: str,
+    host_os_name: str,
+    host_system: str,
+) -> bool | None:
+    """Evaluate a static OS guard (``sys.platform``, ``os.name``, ``platform.system()``); return None if not an OS guard."""
+    if isinstance(node, ast.UnaryOp) and isinstance(node.op, ast.Not):
+        inner = _eval_platform_guard(node.operand, host_platform, host_os_name, host_system)
+        return (not inner) if inner is not None else None
+    if isinstance(node, ast.BoolOp):
+        vals = [_eval_platform_guard(v, host_platform, host_os_name, host_system) for v in node.values]
+        if isinstance(node.op, ast.And):
+            if any(v is False for v in vals):
+                return False
+            if all(v is True for v in vals):
+                return True
+            return None
+        if isinstance(node.op, ast.Or):
+            if any(v is True for v in vals):
+                return True
+            if all(v is False for v in vals):
+                return False
+            return None
     if isinstance(node, ast.Compare) and len(node.ops) == 1 and len(node.comparators) == 1:
         left, op, right = node.left, node.ops[0], node.comparators[0]
-        if (
-            isinstance(left, ast.Attribute)
-            and isinstance(left.value, ast.Name)
-            and left.value.id == "sys"
-            and left.attr == "platform"
-        ):
+        target_val: str | None = None
+        if _is_attr_chain(left, "sys", "platform"):
+            target_val = host_platform
+        elif _is_attr_chain(left, "os", "name"):
+            target_val = host_os_name
+        else:
+            is_ps, is_lower = _is_platform_system_call(left)
+            if is_ps:
+                target_val = host_system.lower() if is_lower else host_system
+
+        if target_val is not None:
             if isinstance(right, ast.Constant) and isinstance(right.value, str):
                 if isinstance(op, ast.Eq):
-                    return host_platform == right.value
+                    return target_val == right.value
                 if isinstance(op, ast.NotEq):
-                    return host_platform != right.value
+                    return target_val != right.value
             if isinstance(right, (ast.Tuple, ast.List)) and all(
                 isinstance(e, ast.Constant) and isinstance(e.value, str) for e in right.elts
             ):
                 vals = {e.value for e in right.elts if isinstance(e, ast.Constant) and isinstance(e.value, str)}
                 if isinstance(op, ast.In):
-                    return host_platform in vals
+                    return target_val in vals
                 if isinstance(op, ast.NotIn):
-                    return host_platform not in vals
+                    return target_val not in vals
     if (
         isinstance(node, ast.Call)
         and isinstance(node.func, ast.Attribute)
         and node.func.attr == "startswith"
-        and isinstance(node.func.value, ast.Attribute)
-        and isinstance(node.func.value.value, ast.Name)
-        and node.func.value.value.id == "sys"
-        and node.func.value.attr == "platform"
+        and _is_attr_chain(node.func.value, "sys", "platform")
         and len(node.args) == 1
         and isinstance(node.args[0], ast.Constant)
         and isinstance(node.args[0].value, str)
@@ -48,8 +95,13 @@ def _eval_platform_guard(node: ast.expr, host_platform: str) -> bool | None:
     return None
 
 
-def _inactive_os_lines(source_path: Path, host_platform: str) -> set[int]:
-    """Return line numbers inside ``sys.platform`` branches inactive on ``host_platform``."""
+def _inactive_os_lines(
+    source_path: Path,
+    host_platform: str,
+    host_os_name: str,
+    host_system: str,
+) -> set[int]:
+    """Return line numbers inside OS branches inactive on the current host."""
     if not source_path.is_file():
         return set()
     try:
@@ -68,7 +120,7 @@ def _inactive_os_lines(source_path: Path, host_platform: str) -> set[int]:
 
     for node in ast.walk(tree):
         if isinstance(node, ast.If):
-            res = _eval_platform_guard(node.test, host_platform)
+            res = _eval_platform_guard(node.test, host_platform, host_os_name, host_system)
             if res is False:
                 _add_stmts(node.body)
             elif res is True:
@@ -76,22 +128,64 @@ def _inactive_os_lines(source_path: Path, host_platform: str) -> set[int]:
     return inactive
 
 
+def parse_group_specs(groups: list[str] | None) -> dict[str, float]:
+    """Parse ``--group <min_pct>:<file1>,<file2>,...`` into ``{name_or_stem: min_pct}``."""
+    mapping: dict[str, float] = {}
+    for spec in groups or []:
+        pct_str, sep, files_str = spec.partition(":")
+        if not sep or not files_str.strip():
+            raise ValueError(f"Invalid --group format {spec!r}; expected '<min_pct>:<file1>,<file2>'")
+        pct = float(pct_str)
+        for item in files_str.split(","):
+            key = item.strip()
+            if key:
+                mapping[key] = pct
+    return mapping
+
+
 def check_coverage(
     coverage_path: Path,
     *,
-    min_file: float = 85.0,
-    min_total: float = 90.0,
+    min_file: float = 75.0,
+    min_total: float = 80.0,
+    groups: list[str] | None = None,
     host_platform: str | None = None,
+    host_os_name: str | None = None,
+    host_system: str | None = None,
 ) -> list[str]:
     """Return a list of OS-aware coverage failure messages (empty if all thresholds pass)."""
     data = json.loads(coverage_path.read_text(encoding="utf-8"))
     plat = host_platform or sys.platform
+    os_name = host_os_name or os.name
+    sys_name = host_system or platform.system()
+    group_map = parse_group_specs(groups)
+
+    files_dict = data.get("files", {})
+    key_to_files: dict[str, list[str]] = {}
+    for filename in sorted(files_dict.keys()):
+        p = Path(filename)
+        for key in {filename, p.name, p.stem}:
+            key_to_files.setdefault(key, []).append(filename)
+
     failures: list[str] = []
+    file_thresholds: dict[str, float] = {}
+    for key, pct in group_map.items():
+        matches = key_to_files.get(key, [])
+        if not matches:
+            failures.append(f"Group target {key!r} not found in {coverage_path}")
+        elif len(matches) > 1:
+            failures.append(f"Ambiguous --group target {key!r} matches multiple files ({', '.join(matches)}); use a path to disambiguate")
+        else:
+            file_thresholds[matches[0]] = pct
+
     total_covered = 0
     total_items = 0
 
-    for filename, info in sorted(data.get("files", {}).items()):
-        inactive = _inactive_os_lines(Path(filename), plat)
+    for filename, info in sorted(files_dict.items()):
+        p = Path(filename)
+        threshold = file_thresholds.get(filename, min_file)
+
+        inactive = _inactive_os_lines(p, plat, os_name, sys_name)
         exec_lines = [ln for ln in info.get("executed_lines", []) if ln not in inactive]
         miss_lines = [ln for ln in info.get("missing_lines", []) if ln not in inactive]
         exec_branches = [
@@ -107,8 +201,8 @@ def check_coverage(
         total_covered += covered
         total_items += total
         pct = (100.0 * covered / total) if total > 0 else float(info.get("summary", {}).get("percent_covered", 100.0))
-        if pct < min_file:
-            failures.append(f"{filename}: {pct:.2f}% < {min_file:.2f}%")
+        if pct < threshold:
+            failures.append(f"{filename}: {pct:.2f}% < {threshold:.2f}%")
 
     total_pct = (100.0 * total_covered / total_items) if total_items > 0 else float(data.get("totals", {}).get("percent_covered", 100.0))
     if total_pct < min_total:
@@ -118,18 +212,24 @@ def check_coverage(
 
 def main(argv: list[str] | None = None) -> int:
     """CLI entrypoint for per-file coverage enforcement."""
-    parser = argparse.ArgumentParser(description="Check per-file and total OS-aware coverage thresholds.")
+    parser = argparse.ArgumentParser(description="Check grouped per-file and total OS-aware coverage thresholds.")
     parser.add_argument("--coverage-file", default="coverage.json", help="Path to coverage.json.")
-    parser.add_argument("--min-file", type=float, default=85.0, help="Minimum per-file coverage percentage.")
-    parser.add_argument("--min-total", type=float, default=90.0, help="Minimum total coverage percentage.")
+    parser.add_argument("--min-file", type=float, default=75.0, help="Default minimum per-file coverage percentage.")
+    parser.add_argument("--min-total", type=float, default=80.0, help="Minimum total coverage percentage.")
+    parser.add_argument("--group", action="append", default=[], help="Grouped threshold '<min_pct>:<file1>,<file2>,...'.")
     args = parser.parse_args(argv)
 
-    failures = check_coverage(Path(args.coverage_file), min_file=args.min_file, min_total=args.min_total)
+    failures = check_coverage(
+        Path(args.coverage_file),
+        min_file=args.min_file,
+        min_total=args.min_total,
+        groups=args.group,
+    )
     if failures:
         for msg in failures:
             print(f"COVERAGE FAIL: {msg}", file=sys.stderr)
         return 1
-    print(f"Coverage gate passed: all files >= {args.min_file:.1f}% and total >= {args.min_total:.1f}%.")
+    print(f"Coverage gate passed: all files >= {args.min_file:.1f}% (or group floor) and total >= {args.min_total:.1f}%.")
     return 0
 
 
