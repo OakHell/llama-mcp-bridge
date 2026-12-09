@@ -836,20 +836,29 @@ def test_bridge_file_context_and_hygiene_edge_branches(tmp_path: Path, monkeypat
     ).lower()
     assert out_file.is_file()
 
-    # supervisor.stop() with running process + TimeoutExpired -> SIGKILL
-    from llama_mcp_bridge.supervisor import LlamaServerConfig, LlamaSupervisor
+    # supervisor.stop() with running process + TimeoutExpired -> SIGKILL (nt and posix)
+    from llama_mcp_bridge.supervisor import LlamaSupervisor
 
     sup = LlamaSupervisor(LlamaServerConfig(models_ini=tmp_path / "models.ini", host="127.0.0.1", port=8080))
-    mock_proc = MagicMock(pid=12345)
-    mock_proc.poll.return_value = None
-    mock_proc.wait.side_effect = [__import__("subprocess").TimeoutExpired("cmd", 1), None]
-    sup._process = mock_proc
+    mock_proc_nt = MagicMock(pid=12345)
+    mock_proc_nt.poll.return_value = None
+    mock_proc_nt.wait.side_effect = [__import__("subprocess").TimeoutExpired("cmd", 1), None]
+    sup._process = mock_proc_nt
+    with patch("sys.platform", "win32"):
+        sup.stop()
+    assert sup._process is None and mock_proc_nt.kill.called
+
+    mock_proc_posix = MagicMock(pid=12345)
+    mock_proc_posix.poll.return_value = None
+    mock_proc_posix.wait.side_effect = [__import__("subprocess").TimeoutExpired("cmd", 1), None]
+    sup._process = mock_proc_posix
     with (
+        patch("sys.platform", "linux"),
         patch("os.killpg", create=True) as mock_kpg,
         patch("os.kill"),
     ):
         sup.stop()
-        assert sup._process is None and mock_kpg.called
+    assert sup._process is None and mock_kpg.called
 
     # ask_preset with use_embeddings=True when no embed preset is configured
     with patch("llama_mcp_bridge.bridge.query_llama", return_value="ok"):
@@ -943,3 +952,67 @@ def test_bridge_image_uris_and_progress_heartbeat(tmp_path: Path) -> None:
     assert t2 is not None
     t2.join(timeout=2.0)
     assert stop2.is_set()
+
+
+def test_supervisor_health_status_and_stderr_branches(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Exercise LlamaSupervisor.is_healthy, get_status, _configured_presets, and get_stderr_tail branches."""
+    from types import SimpleNamespace
+    from unittest.mock import MagicMock, patch
+
+    import requests
+
+    from llama_mcp_bridge.supervisor import LlamaSupervisor
+
+    bad_ini = tmp_path / "models.ini"
+    bad_ini.write_text("not_a_section\n", encoding="utf-8")
+    log_file = tmp_path / "llama-server.log"
+    log_file.write_text("line1\n", encoding="utf-8")
+
+    cfg = SimpleNamespace(models_ini=bad_ini, host="127.0.0.1", port=8080, api_key="secret-k", server_log=str(log_file))
+    sup = LlamaSupervisor(cfg)  # type: ignore[arg-type]
+
+    # _configured_presets falls back on configparser.Error
+    presets = sup._configured_presets()
+    assert "digest" in presets
+    bad_ini.write_text("[digest]\n", encoding="utf-8")
+
+    # is_healthy when not running
+    assert sup.is_healthy() is False
+    assert "not running" in sup._health_status.error_message
+
+    # is_healthy when running and _check_health returns False, then True
+    sup._process = MagicMock(pid=12345)
+    sup._process.poll.return_value = None
+    monkeypatch.setattr(sup, "_check_health", lambda: False)
+    assert sup.is_healthy() is False
+    assert sup._health_status.error_message == "Health check failed"
+
+    monkeypatch.setattr(sup, "_check_health", lambda: True)
+    assert sup.is_healthy() is True
+    assert sup.is_healthy() is True  # cached healthy branch
+
+    # get_status with api_key and /models returning loaded item, then RequestException
+    monkeypatch.setattr(
+        "llama_mcp_bridge.supervisor.requests.get",
+        lambda *_a, **_k: SimpleNamespace(
+            status_code=200,
+            json=lambda: {"data": [{"id": "digest", "status": {"value": "loaded"}}, {"id": ""}]},
+        ),
+    )
+    st = sup.get_status()
+    assert "digest" in st["loaded_models"]
+
+    monkeypatch.setattr(
+        "llama_mcp_bridge.supervisor.requests.get",
+        lambda *_a, **_k: (_ for _ in ()).throw(requests.exceptions.RequestException("down")),
+    )
+    st_err = sup.get_status()
+    assert st_err["healthy"] is True
+
+    # get_stderr_tail OSError fallback
+    sup._log_path = log_file
+    with patch.object(Path, "read_text", side_effect=OSError("perm")):
+        assert sup.get_stderr_tail() == ""
