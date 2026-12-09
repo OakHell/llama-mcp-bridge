@@ -354,3 +354,27 @@ def test_ask_preset_file_paths_eviction_drops_audio_and_output_path(
     assert "Security: multimodal output disabled due to secret-bearing file in file_paths." in out
     assert "bfdkbdshjf" not in out
     assert "ADMIN_PASSWORD=⟦SEC:1⟧" in out
+
+
+def test_secret_vault_minified_json_inline_comments_and_commented_secrets() -> None:
+    """Verify multi-pair JSON, inline comment @ isolation, unspaced URI #, and commented-out secrets."""
+    from llama_mcp_bridge.secrets import SecretVault
+
+    vault = SecretVault()
+    payload = (
+        '{"api_key": "secret_json_one", "db_pass": "secret_json_two"}\n'
+        "DATABASE_URL=postgres://admin:S3cr3tP@ss!@db.internal:5432/prod # alert ops@example.com\n"
+        "URI_HASH=postgres://user:p#ss@w0rd@db2.internal:5432/prod\n"
+        "# OLD_API_KEY=sk_old_secret_999\n"
+        "HOST=ok # backup: postgres://admin:BackupPass@db3.internal/prod\n"
+    )
+    tokens = vault.register_text(payload)
+    assert len(tokens) >= 6
+
+    redacted = vault.redact(
+        "secret_json_one secret_json_two S3cr3tP@ss! p#ss@w0rd sk_old_secret_999 BackupPass db.internal ops@example.com"
+    )
+    for raw in ("secret_json_one", "secret_json_two", "S3cr3tP@ss!", "p#ss@w0rd", "sk_old_secret_999", "BackupPass"):
+        assert raw not in redacted
+    assert "db.internal" in redacted
+    assert "ops@example.com" in redacted

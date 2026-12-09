@@ -140,32 +140,79 @@ class SecretVault:
         self._token_to_value[token] = value
         return token
 
+    _URI_IN_TEXT_RE = re.compile(r"[a-zA-Z][a-zA-Z0-9+.-]*://[^\s\"']+")
+
+    @staticmethod
+    def _split_inline_comment(line: str) -> tuple[str, str]:
+        """Split *line* into (code_part, comment_part) without breaking quoted values or unspaced URI '#'."""
+        stripped = line.strip()
+        if not stripped:
+            return "", ""
+        if stripped.startswith(("#", ";")):
+            return "", stripped.lstrip("#;").strip()
+        if stripped.startswith("//"):
+            return "", stripped[2:].strip()
+
+        in_quote: str | None = None
+        escaped = False
+        for idx, ch in enumerate(stripped):
+            if escaped:
+                escaped = False
+                continue
+            if ch == "\\" and in_quote == '"':
+                escaped = True
+                continue
+            if ch in ('"', "'"):
+                if in_quote is None:
+                    in_quote = ch
+                elif in_quote == ch:
+                    in_quote = None
+                continue
+            if in_quote is None and idx > 0 and stripped[idx - 1].isspace():
+                if ch in ("#", ";"):
+                    return stripped[:idx].strip(), stripped[idx + 1 :].strip()
+                if ch == "/" and idx + 1 < len(stripped) and stripped[idx + 1] == "/":
+                    return stripped[:idx].strip(), stripped[idx + 2 :].strip()
+        return stripped, ""
+
+
+    def _extract_segment(self, seg: str, *, allow_raw_fallback: bool) -> list[str]:
+        tokens: list[str] = []
+        json_matches = list(_JSON_KV_RE.finditer(seg))
+        if json_matches:
+            for m_json in json_matches:
+                val = m_json.group(2)
+                if val:
+                    tokens.append(self.register_value(val))
+            return tokens
+        m_env = _ENV_LINE_RE.match(seg)
+        if m_env:
+            val = _strip_outer_quotes(m_env.group(2).strip())
+            if val:
+                tokens.append(self.register_value(val))
+            return tokens
+        m_ini = _INI_LINE_RE.match(seg)
+        if m_ini:
+            val = _strip_outer_quotes(m_ini.group(2).strip())
+            if val:
+                tokens.append(self.register_value(val))
+            return tokens
+        if allow_raw_fallback:
+            tokens.append(self.register_value(seg))
+        else:
+            for m_uri in self._URI_IN_TEXT_RE.finditer(seg):
+                tokens.append(self.register_value(m_uri.group(0)))
+        return tokens
+
     def register_text(self, text: str) -> list[str]:
         """Extract and register only secret values (never key names) from *text*."""
         tokens: list[str] = []
         for line in text.splitlines():
-            stripped = line.strip()
-            if not stripped or stripped.startswith(("#", ";")):
-                continue
-            m_json = _JSON_KV_RE.search(stripped)
-            if m_json:
-                val = m_json.group(2)
-                if val:
-                    tokens.append(self.register_value(val))
-                continue
-            m_env = _ENV_LINE_RE.match(stripped)
-            if m_env:
-                val = _strip_outer_quotes(m_env.group(2).strip())
-                if val:
-                    tokens.append(self.register_value(val))
-                continue
-            m_ini = _INI_LINE_RE.match(stripped)
-            if m_ini:
-                val = _strip_outer_quotes(m_ini.group(2).strip())
-                if val:
-                    tokens.append(self.register_value(val))
-                continue
-            tokens.append(self.register_value(stripped))
+            code_part, comment_part = self._split_inline_comment(line)
+            if code_part:
+                tokens.extend(self._extract_segment(code_part, allow_raw_fallback=True))
+            if comment_part:
+                tokens.extend(self._extract_segment(comment_part, allow_raw_fallback=False))
         return tokens
 
     def redact(self, text: str) -> str:
