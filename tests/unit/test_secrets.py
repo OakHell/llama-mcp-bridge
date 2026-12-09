@@ -397,8 +397,9 @@ def test_secret_smuggling_detection_and_egress_variants(tmp_path: Path) -> None:
     assert looks_like_secret_file(tmp_path / "notes.txt", homoglyph)
 
     # High-entropy quoted assignment vs normal path/prose
-    high_ent = f'x = "{py_secrets.token_urlsafe(24)}"'
+    high_ent = 'x = "9aB7cD5eF3gH1iJ8kL6mN4oP2qR0sT9uV"'
     assert looks_like_secret_file(tmp_path / "config.py", high_ent)
+    assert not looks_like_secret_file(tmp_path / "config.py", 'x = "hello_world_configuration_value"')
     assert not looks_like_secret_file(tmp_path / "config.py", 'path = "/usr/local/share/llama-mcp-bridge/models"')
 
     # prepare_secret_request evicts smuggled .py file
