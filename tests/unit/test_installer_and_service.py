@@ -2965,7 +2965,7 @@ def test_wait_with_idle_countdown_windows_and_posix(tmp_path: Path, monkeypatch,
         ):
             install_main()
             if "--uninstall" in argv:
-                mock_un.assert_called_once_with(dry_run=True, yes=False)
+                mock_un.assert_called_once_with(dry_run=True, yes=False, purge=False, json_output=False)
 
     from llama_mcp_bridge.client_config import _configure_client
     from llama_mcp_bridge.service_install import _uninstall_bridge
@@ -3254,3 +3254,160 @@ def test_diagnostics_profile_ram_spill_and_aligned_bars(
     assert "[RAM-SPILL]" in out
     assert "System-RAM spill diagnostic summary:" in out
     assert models_ini.with_suffix(".ini.bak").is_file()
+
+
+def test_uninstall_dry_run_and_purge_tiers(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]) -> None:
+    """Verify --uninstall --dry-run, default safe tier, and --purge --yes."""
+    from types import SimpleNamespace
+
+    from llama_mcp_bridge.service_install import _uninstall_bridge
+
+    ws = tmp_path / "ws"
+    home = tmp_path / "home"
+    models_dir = ws / "models"
+    canon = models_dir / "canonical" / "qwen"
+    canon.mkdir(parents=True)
+    (canon / "model.gguf").write_bytes(b"gguf" * 10)
+    (models_dir / "partial.gguf.part").write_bytes(b"part")
+    (ws / "bin").mkdir(parents=True)
+    (ws / "bin" / "llama-server").write_text("bin", encoding="utf-8")
+    (ws / "bridge.ini").write_text("[bridge]\n", encoding="utf-8")
+    (ws / "models.ini").write_text("[digest]\n", encoding="utf-8")
+    (ws / "tools.ini").write_text("[custom_tools]\n", encoding="utf-8")
+    (ws / "telemetry.json").write_text("{}", encoding="utf-8")
+    (ws / "bridge.pid").write_text("1234", encoding="utf-8")
+    (ws / "audit_chain.jsonl").write_text("{}\n", encoding="utf-8")
+    (ws / "tenants" / "t1").mkdir(parents=True)
+
+    desktop = home / ".local" / "share" / "applications" / "llama-mcp-gui.desktop"
+    desktop.parent.mkdir(parents=True)
+    desktop.write_text("[Desktop Entry]\n", encoding="utf-8")
+    skill_md = home / ".claude" / "skills" / "llama-mcp-setup" / "SKILL.md"
+    skill_md.parent.mkdir(parents=True)
+    skill_md.write_text("# skill\n", encoding="utf-8")
+
+    cfg = SimpleNamespace(workspace=str(ws), models_dir=str(models_dir), models_ini=str(ws / "models.ini"))
+    monkeypatch.setattr("llama_mcp_bridge.service_install.load_config", lambda: cfg)
+    monkeypatch.setattr("llama_mcp_bridge.service_install.LlamaSupervisor.stop", lambda _self: None)
+    monkeypatch.setattr("llama_mcp_bridge.service_install.unregister_global_workspace", lambda **_kw: False)
+    monkeypatch.setattr("llama_mcp_bridge.service_install._cleanup_harness_mcp_configs", lambda dry_run=False: [])
+    monkeypatch.setattr("llama_mcp_bridge.service_install.shutil.which", lambda _cmd: None)
+    monkeypatch.setattr(
+        "llama_mcp_bridge.service_install.subprocess.run",
+        lambda *_a, **_kw: SimpleNamespace(returncode=1, stdout=""),
+    )
+
+    dry = _uninstall_bridge(
+        dry_run=True,
+        yes=False,
+        purge=False,
+        json_output=True,
+        platform_override="linux",
+        home_override=home,
+        env_override={},
+    )
+    assert dry["dry_run"] is True
+    assert dry["reclaimed_bytes"] > 0
+    assert desktop.exists()
+    assert (ws / "bin" / "llama-server").exists()
+    capsys.readouterr()
+
+    safe = _uninstall_bridge(
+        dry_run=False,
+        yes=True,
+        purge=False,
+        json_output=False,
+        platform_override="linux",
+        home_override=home,
+        env_override={},
+    )
+    assert safe["aborted"] is False
+    assert not desktop.exists()
+    assert not skill_md.parent.exists()
+    assert not (ws / "bin").exists()
+    assert not (ws / "telemetry.json").exists()
+    assert not (models_dir / "partial.gguf.part").exists()
+    assert (canon / "model.gguf").exists()
+    assert (ws / "bridge.ini").exists()
+    assert (ws / "audit_chain.jsonl").exists()
+
+    purged = _uninstall_bridge(
+        dry_run=False,
+        yes=True,
+        purge=True,
+        json_output=False,
+        platform_override="linux",
+        home_override=home,
+        env_override={},
+    )
+    assert purged["purge"] is True
+    assert not (ws / "bridge.ini").exists()
+    assert not (ws / "audit_chain.jsonl").exists()
+    assert not models_dir.exists()
+
+
+def test_uninstall_cross_platform_launchers_and_services(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    """Verify macOS, Windows, and FreeBSD launcher/service cleanup via explicit platform overrides."""
+    from types import SimpleNamespace
+
+    from llama_mcp_bridge.service_install import _uninstall_bridge
+
+    ws = tmp_path / "ws"
+    ws.mkdir()
+    (ws / "models").mkdir()
+    (ws / "models.ini").write_text("", encoding="utf-8")
+    cfg = SimpleNamespace(workspace=str(ws), models_dir=str(ws / "models"), models_ini=str(ws / "models.ini"))
+    monkeypatch.setattr("llama_mcp_bridge.service_install.load_config", lambda: cfg)
+    monkeypatch.setattr("llama_mcp_bridge.service_install.LlamaSupervisor.stop", lambda _self: None)
+    monkeypatch.setattr("llama_mcp_bridge.service_install.unregister_global_workspace", lambda **_kw: False)
+    monkeypatch.setattr("llama_mcp_bridge.service_install._cleanup_harness_mcp_configs", lambda dry_run=False: [])
+    monkeypatch.setattr("llama_mcp_bridge.service_install.shutil.which", lambda _cmd: None)
+
+    calls: list[tuple[list[str], str | None]] = []
+
+    def _fake_run(cmd: list[str], **kwargs: object) -> SimpleNamespace:
+        calls.append((list(cmd), kwargs.get("input")))
+        if cmd[:2] == ["crontab", "-l"]:
+            return SimpleNamespace(returncode=0, stdout="0 * * * * /usr/bin/true\n@reboot /bin/llama-mcp-bridge # llama-mcp-bridge\n")
+        return SimpleNamespace(returncode=0, stdout="")
+
+    monkeypatch.setattr("llama_mcp_bridge.service_install.subprocess.run", _fake_run)
+
+    # macOS
+    mac_home = tmp_path / "mac_home"
+    app_dir = mac_home / "Applications" / "llama-mcp-gui.app"
+    app_dir.mkdir(parents=True)
+    plist = mac_home / "Library" / "LaunchAgents" / "com.oakhell.llama-mcp-bridge.plist"
+    plist.parent.mkdir(parents=True)
+    plist.write_text("<plist/>", encoding="utf-8")
+    _uninstall_bridge(dry_run=False, yes=True, platform_override="darwin", home_override=mac_home, env_override={})
+    assert not app_dir.exists()
+    assert not plist.exists()
+    assert any(c[0][:2] == ["launchctl", "bootout"] for c in calls)
+
+    # Windows
+    win_home = tmp_path / "win_home"
+    appdata = win_home / "AppData" / "Roaming"
+    localappdata = win_home / "AppData" / "Local"
+    lnk = appdata / "Microsoft" / "Windows" / "Start Menu" / "Programs" / "llama-mcp-gui.lnk"
+    ico = localappdata / "llama-mcp-gui" / "llama-mcp-gui.ico"
+    lnk.parent.mkdir(parents=True)
+    ico.parent.mkdir(parents=True)
+    lnk.write_bytes(b"lnk")
+    ico.write_bytes(b"ico")
+    _uninstall_bridge(
+        dry_run=False,
+        yes=True,
+        platform_override="win32",
+        home_override=win_home,
+        env_override={"APPDATA": str(appdata), "LOCALAPPDATA": str(localappdata)},
+    )
+    assert not lnk.exists()
+    assert not ico.exists()
+    assert any(c[0][:4] == ["schtasks", "/Delete", "/TN", "llama-mcp-bridge"] for c in calls)
+
+    # FreeBSD crontab
+    bsd_home = tmp_path / "bsd_home"
+    bsd_home.mkdir()
+    _uninstall_bridge(dry_run=False, yes=True, platform_override="freebsd14", home_override=bsd_home, env_override={})
+    assert any(c[0] == ["crontab", "-"] and c[1] == "0 * * * * /usr/bin/true\n" for c in calls)

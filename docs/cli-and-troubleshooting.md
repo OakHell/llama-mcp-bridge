@@ -23,6 +23,7 @@ Installer, diagnostics, and MCP client configurator.
 | **Installation & Service** | `--mode {prebuilt\|source-hermetic\|source-system\|system-bin}`, `--install-service`, `--configure-client <client> --apply`, `--uninstall` |
 | **Models & Config** | `--download-models`, `--verify-models`, `--verify-all`, `--tier`, `--residency {stingy\|moderate\|snappy}`, `--migrate-config`, `--regenerate-config`, `--enable-embeddings {default\|lite}`, `--enterprise` |
 | **Diagnostics & Info** | `--doctor [--verify-sha]`, `--selftest [--fix]`, `--profile [--cooldown 3.0] [--quick] [--no-prompt]`, `--ps`, `--json`, `--export-config`, `--diff-config`, `--model-info`, `--check-update` |
+| **Uninstall** | `--uninstall [--dry-run] [--purge] [--yes\|--no-prompt]` (default safe tier removes services, GUI launchers, MCP configs, skills, and transient state while preserving models, INIs, and `audit_chain.jsonl`; `--purge` wipes everything) |
 
 ### `llama-mcp-ps`
 Lists running `llama-server` processes, ports, and active workspace status.

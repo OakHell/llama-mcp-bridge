@@ -837,7 +837,8 @@ def main() -> None:
     parser.add_argument("--model-info", type=str, metavar="PRESET", help="Inspect effective flags and GGUF metadata for a preset.")
     parser.add_argument("--import-ollama", action="store_true", help="Import Ollama GGUF blobs via symlinks.")
     parser.add_argument("--ollama-dir", type=str, help="Override Ollama models directory (default: ~/.ollama/models).")
-    parser.add_argument("--uninstall", action="store_true", help="Remove binaries, build dirs, and service while preserving models and INIs.")
+    parser.add_argument("--uninstall", action="store_true", help="Remove binaries, services, GUI launchers, MCP configs, and skills while preserving models and INIs.")
+    parser.add_argument("--purge", action="store_true", help="With --uninstall, also remove models, config INIs, tenants, and audit ledger.")
     parser.add_argument(
         "--configure-client",
         nargs="?",
@@ -893,7 +894,12 @@ def main() -> None:
             print("Cleared global workspace pointer." if removed else "No global workspace pointer was set.")
         return
     if args.uninstall:
-        _uninstall_bridge(dry_run=args.dry_run, yes=args.yes)
+        _uninstall_bridge(
+            dry_run=args.dry_run,
+            yes=bool(args.yes or getattr(args, "no_prompt", False)),
+            purge=args.purge,
+            json_output=args.json,
+        )
         return
     if args.ps:
         ps_main(json_output=args.json)

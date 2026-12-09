@@ -110,3 +110,22 @@ def _install_skill(
             shutil.copy2(src, dest)
         print(f"Installed llama-mcp-setup skill to {dest}")
     return dests
+
+
+def remove_installed_skills(
+    dry_run: bool = False,
+    home_dir: Path | None = None,
+    cwd: Path | None = None,
+) -> list[Path]:
+    """Remove installed llama-mcp-setup skill directories across detected agent paths."""
+    removed: list[Path] = []
+    for skill_md in _resolve_skill_destinations("auto", home_dir=home_dir, cwd=cwd):
+        skill_dir = skill_md.parent
+        if skill_dir.exists() or skill_dir.is_symlink():
+            removed.append(skill_dir)
+            if not dry_run:
+                if skill_dir.is_symlink() or skill_dir.is_file():
+                    skill_dir.unlink(missing_ok=True)
+                else:
+                    shutil.rmtree(skill_dir, ignore_errors=True)
+    return removed

@@ -12,6 +12,7 @@ import tarfile
 import tempfile
 import urllib.request
 import zipfile
+from collections.abc import Mapping
 from pathlib import Path
 from typing import Any
 
@@ -25,6 +26,7 @@ from llama_mcp_bridge.hardware import SystemProfile
 from llama_mcp_bridge.http_resilience import ensure_disk_space
 from llama_mcp_bridge.paths import unregister_global_workspace
 from llama_mcp_bridge.signing import verify_release_signature
+from llama_mcp_bridge.skill_install import remove_installed_skills
 from llama_mcp_bridge.supervisor import LlamaSupervisor
 
 __all__ = [
@@ -606,107 +608,314 @@ def _generate_service_file(dry_run: bool) -> None:
         return
 
 
-def _uninstall_bridge(dry_run: bool, yes: bool) -> None:
-    """Remove managed binaries, build trees, and OS services while preserving models & INIs."""
+def _gui_desktop_launcher_paths(
+    platform_name: str,
+    home: Path,
+    env: Mapping[str, str],
+) -> list[Path]:
+    """Return OS-specific desktop launcher and icon paths for llama-mcp-gui."""
+    if platform_name == "win32":
+        appdata = Path(env.get("APPDATA") or (home / "AppData" / "Roaming"))
+        localappdata = Path(env.get("LOCALAPPDATA") or (home / "AppData" / "Local"))
+        return [
+            appdata / "Microsoft" / "Windows" / "Start Menu" / "Programs" / "llama-mcp-gui.lnk",
+            localappdata / "llama-mcp-gui" / "llama-mcp-gui.ico",
+        ]
+    if platform_name == "darwin":
+        return [home / "Applications" / "llama-mcp-gui.app"]
+    return [
+        home / ".local" / "share" / "applications" / "llama-mcp-gui.desktop",
+        home / ".local" / "share" / "icons" / "hicolor" / "scalable" / "apps" / "llama-mcp-gui.svg",
+    ]
+
+
+def _path_size_bytes(path: Path) -> int:
+    """Return total byte size of a file or directory tree without following symlinks."""
+    if path.is_symlink() or path.is_file():
+        try:
+            return path.lstat().st_size
+        except OSError:
+            return 0
+    if path.is_dir():
+        total = 0
+        for root, _, files in os.walk(path, followlinks=False):
+            for fname in files:
+                fp = Path(root) / fname
+                try:
+                    total += fp.lstat().st_size
+                except OSError:
+                    pass
+        return total
+    return 0
+
+
+def _remove_path(path: Path) -> None:
+    """Remove a file, symlink, or directory tree."""
+    if path.is_symlink() or path.is_file():
+        path.unlink(missing_ok=True)
+    elif path.is_dir():
+        shutil.rmtree(path, ignore_errors=True)
+
+
+def _collect_transient_paths(workspace: Path, models_dir: Path) -> list[Path]:
+    """Collect managed binaries, build trees, PIDs/locks, telemetry, logs, and .part downloads."""
+    targets: list[Path] = []
+    for folder in (workspace / "bin", workspace / "llama.cpp", workspace / "build"):
+        if folder.exists() or folder.is_symlink():
+            targets.append(folder)
+    for static_name in ("telemetry.json",):
+        p = workspace / static_name
+        if p.exists() or p.is_symlink():
+            targets.append(p)
+    if workspace.is_dir():
+        for pattern in ("*.pid", "*.lock", "*.log", "*.log.*"):
+            targets.extend(sorted(workspace.glob(pattern)))
+    logs_dir = workspace / "logs"
+    if logs_dir.is_dir():
+        targets.extend(sorted(logs_dir.glob("*.log*")))
+    if models_dir.is_dir():
+        targets.extend(sorted(models_dir.rglob("*.part")))
+    return list(dict.fromkeys(targets))
+
+
+def _collect_purge_paths(workspace: Path, cfg: Any) -> list[Path]:
+    """Collect user models, config INIs, tenants, and audit ledger for --purge."""
+    models_dir = Path(cfg.models_dir)
+    models_ini = Path(cfg.models_ini)
+    targets: list[Path] = []
+    for p in (
+        models_dir,
+        workspace / "bridge.ini",
+        models_ini,
+        workspace / "tools.ini",
+        workspace / "tenants",
+        workspace / "audit_chain.jsonl",
+        workspace / "audit_chain.jsonl.head.json",
+    ):
+        if p.exists() or p.is_symlink():
+            targets.append(p)
+    return list(dict.fromkeys(targets))
+
+
+def _strip_crontab_entries(dry_run: bool) -> list[str]:
+    """Strip llama-mcp-bridge @reboot entries from user crontab without disturbing others."""
+    if dry_run:
+        return []
+    res = subprocess.run(["crontab", "-l"], capture_output=True, text=True, check=False)
+    if res.returncode != 0:
+        return []
+    lines = res.stdout.splitlines()
+    kept = [
+        ln
+        for ln in lines
+        if "# llama-mcp-bridge" not in ln and "llama-mcp-bridge" not in ln
+    ]
+    if len(kept) == len(lines):
+        return []
+    if not dry_run:
+        if kept:
+            subprocess.run(["crontab", "-"], input="\n".join(kept) + "\n", text=True, check=False)
+        else:
+            subprocess.run(["crontab", "-r"], check=False)
+    return ["crontab:@reboot"]
+
+
+def _uninstall_os_services(
+    platform_name: str,
+    home: Path,
+    workspace: Path,
+    dry_run: bool,
+) -> list[str]:
+    """Remove OS background services and startup hooks."""
+    services_removed: list[str] = []
+    if platform_name == "win32":
+        for task_name in ("llama-mcp-bridge", "LlamaServer"):
+            services_removed.append(f"schtasks:{task_name}")
+            if not dry_run:
+                subprocess.run(["schtasks", "/Delete", "/TN", task_name, "/F"], check=False)
+        bat_path = workspace / "start-llama-server.bat"
+        if bat_path.exists():
+            services_removed.append(str(bat_path))
+            if not dry_run:
+                bat_path.unlink(missing_ok=True)
+    elif platform_name == "darwin":
+        uid = os.getuid() if hasattr(os, "getuid") else 501
+        domain = f"gui/{uid}"
+        for plist_name in ("com.oakhell.llama-mcp-bridge.plist", "com.llama-server.plist"):
+            for plist_path in (
+                Path(get_config_home()) / plist_name,
+                home / "Library" / "LaunchAgents" / plist_name,
+            ):
+                if plist_path.exists():
+                    services_removed.append(str(plist_path))
+                    if not dry_run:
+                        try:
+                            subprocess.run(
+                                ["launchctl", "bootout", domain, str(plist_path)],
+                                check=False,
+                                stdout=subprocess.DEVNULL,
+                                stderr=subprocess.DEVNULL,
+                            )
+                        except FileNotFoundError:
+                            pass
+                        plist_path.unlink(missing_ok=True)
+    elif platform_name.startswith("linux"):
+        has_systemd = bool(shutil.which("systemctl") and Path("/run/systemd/system").exists())
+        for unit_name in ("llama-mcp-bridge.service", "llama-server.service"):
+            systemd_unit = home / ".config" / "systemd" / "user" / unit_name
+            if systemd_unit.exists() or has_systemd:
+                if systemd_unit.exists():
+                    services_removed.append(str(systemd_unit))
+                if not dry_run and has_systemd:
+                    subprocess.run(
+                        ["systemctl", "--user", "disable", "--now", unit_name],
+                        check=False,
+                        stdout=subprocess.DEVNULL,
+                        stderr=subprocess.DEVNULL,
+                    )
+                    systemd_unit.unlink(missing_ok=True)
+        if not dry_run and has_systemd:
+            subprocess.run(["systemctl", "--user", "daemon-reload"], check=False)
+        if not has_systemd:
+            services_removed.extend(_strip_crontab_entries(dry_run=dry_run))
+    elif platform_name.startswith(("freebsd", "openbsd", "netbsd")):
+        services_removed.extend(_strip_crontab_entries(dry_run=dry_run))
+    return services_removed
+
+
+def _uninstall_bridge(
+    dry_run: bool,
+    yes: bool,
+    purge: bool = False,
+    json_output: bool = False,
+    *,
+    platform_override: str | None = None,
+    home_override: Path | None = None,
+    env_override: Mapping[str, str] | None = None,
+) -> dict[str, Any]:
+    """Remove managed binaries, services, GUI launchers, MCP configs, and skills.
+
+    Default mode preserves user models, config INIs, and enterprise audit ledger.
+    With ``purge=True``, also removes models, INIs, tenants, and audit_chain.jsonl.
+    """
     console = Console()
     cfg = load_config()
     workspace = Path(cfg.workspace)
+    models_dir = Path(cfg.models_dir)
+    platform_name = platform_override or sys.platform
+    home = home_override or Path.home()
+    env = env_override if env_override is not None else os.environ
 
-    summary = Table(title="llama-mcp-bridge Uninstall Plan")
-    summary.add_column("Action", style="bold")
-    summary.add_column("Targets")
-    summary.add_row(
-        "[red]Remove[/red]",
-        f"{workspace / 'bin'}, {workspace / 'llama.cpp'}, {workspace / 'build'}, OS background service",
-    )
-    summary.add_row(
-        "[green]Preserve[/green]",
-        f"{workspace / 'bridge.ini'}, {cfg.models_ini}, {cfg.models_dir}",
-    )
-    console.print(summary)
+    desktop_paths = [p for p in _gui_desktop_launcher_paths(platform_name, home, env) if p.exists() or p.is_symlink()]
+    transient_paths = _collect_transient_paths(workspace, models_dir)
+    purge_paths = _collect_purge_paths(workspace, cfg) if purge else []
+    preserved_paths = [] if purge else _collect_purge_paths(workspace, cfg)
 
     cleanup_fn = _inst_attr("_cleanup_harness_mcp_configs", _cleanup_harness_mcp_configs)
+    mcp_configs = cleanup_fn(dry_run=True)
+    skills_removed = remove_installed_skills(dry_run=True, home_dir=home, cwd=workspace)
+
+    all_remove_paths = [*desktop_paths, *transient_paths, *purge_paths]
+    reclaimed_bytes = sum(_path_size_bytes(p) for p in all_remove_paths) + sum(
+        _path_size_bytes(p) for p in skills_removed
+    )
+
+    audit_chain_present = (workspace / "audit_chain.jsonl").exists()
+    if purge and audit_chain_present and not json_output:
+        print("WARNING: Active enterprise audit_chain.jsonl detected and will be permanently deleted by --purge.")
+
+    if not json_output:
+        summary = Table(title="llama-mcp-bridge Uninstall Plan")
+        summary.add_column("Action", style="bold")
+        summary.add_column("Targets")
+        summary.add_row(
+            "[red]Remove[/red]",
+            f"{len(all_remove_paths)} path(s), {len(mcp_configs)} MCP config(s), {len(skills_removed)} skill(s), OS services",
+        )
+        if preserved_paths:
+            summary.add_row(
+                "[green]Preserve[/green]",
+                ", ".join(str(p) for p in preserved_paths),
+            )
+        console.print(summary)
+
+    result: dict[str, Any] = {
+        "dry_run": dry_run,
+        "purge": purge,
+        "aborted": False,
+        "reclaimed_bytes": reclaimed_bytes,
+        "removed_paths": [str(p) for p in all_remove_paths],
+        "preserved_paths": [str(p) for p in preserved_paths],
+        "mcp_configs_cleaned": [str(p) for p in mcp_configs],
+        "skills_removed": [str(p) for p in skills_removed],
+        "services_removed": [],
+        "audit_chain_present": audit_chain_present,
+    }
+
     if dry_run:
-        cleanup_fn(dry_run=True)
-        print("[DRY-RUN] No files or services were modified.")
-        return
+        result["services_removed"] = _uninstall_os_services(platform_name, home, workspace, dry_run=True)
+        if json_output:
+            print(json.dumps(result, indent=2))
+        else:
+            print(f"[DRY-RUN] Would reclaim {reclaimed_bytes} bytes. No files or services were modified.")
+        return result
 
     if not yes:
         if not sys.stdin.isatty():
-            print("Non-interactive session without --yes; aborting uninstall.")
-            return
-        if not Confirm.ask("Proceed with uninstall?", default=False):
-            print("Uninstall cancelled.")
-            return
+            result["aborted"] = True
+            if json_output:
+                print(json.dumps(result, indent=2))
+            else:
+                print("Non-interactive session without --yes; aborting uninstall.")
+            return result
+        prompt_msg = "Proceed with FULL PURGE (deletes models, INIs, and audit ledger)?" if purge else "Proceed with uninstall?"
+        if not Confirm.ask(prompt_msg, default=False):
+            result["aborted"] = True
+            if json_output:
+                print(json.dumps(result, indent=2))
+            else:
+                print("Uninstall cancelled.")
+            return result
 
     try:
         LlamaSupervisor(cfg).stop()
     except (OSError, subprocess.SubprocessError):
         pass
 
-    if sys.platform == "win32":
-        subprocess.run(["schtasks", "/Delete", "/TN", "LlamaServer", "/F"], check=False)
-        bat_path = workspace / "start-llama-server.bat"
-        bat_path.unlink(missing_ok=True)
-    elif sys.platform == "darwin":
-        uid = os.getuid() if hasattr(os, "getuid") else 501
-        domain = f"gui/{uid}"
-        for plist_path in (
-            Path(get_config_home()) / "com.llama-server.plist",
-            Path.home() / "Library" / "LaunchAgents" / "com.llama-server.plist",
-        ):
-            if plist_path.exists():
-                try:
-                    subprocess.run(
-                        ["launchctl", "bootout", domain, str(plist_path)],
-                        check=False,
-                        stdout=subprocess.DEVNULL,
-                        stderr=subprocess.DEVNULL,
-                    )
-                except FileNotFoundError:
-                    pass
-                plist_path.unlink(missing_ok=True)
-    elif sys.platform.startswith("linux"):
-        systemd_unit = Path.home() / ".config" / "systemd" / "user" / "llama-server.service"
-        if shutil.which("systemctl") and Path("/run/systemd/system").exists():
+    result["services_removed"] = _uninstall_os_services(platform_name, home, workspace, dry_run=False)
+
+    if not (sys.platform == "win32" and os.name != "nt") and shutil.which("llama-mcp-gui"):
+        subprocess.run(
+            ["llama-mcp-gui", "--uninstall-desktop"],
+            check=False,
+            stdout=subprocess.DEVNULL,
+            stderr=subprocess.DEVNULL,
+        )
+
+    for p in all_remove_paths:
+        _remove_path(p)
+
+    if (
+        platform_name.startswith(("linux", "freebsd", "openbsd", "netbsd"))
+        and any(p.suffix == ".desktop" for p in desktop_paths)
+        and shutil.which("update-desktop-database")
+    ):
             subprocess.run(
-                ["systemctl", "--user", "disable", "--now", "llama-server.service"],
+                ["update-desktop-database", str(home / ".local" / "share" / "applications")],
                 check=False,
                 stdout=subprocess.DEVNULL,
                 stderr=subprocess.DEVNULL,
             )
-            systemd_unit.unlink(missing_ok=True)
-            subprocess.run(["systemctl", "--user", "daemon-reload"], check=False)
-        else:
-            res = subprocess.run(["crontab", "-l"], capture_output=True, text=True, check=False)
-            if res.returncode == 0:
-                kept = [
-                    ln
-                    for ln in res.stdout.splitlines()
-                    if "# llama-mcp-bridge" not in ln
-                ]
-                if kept:
-                    subprocess.run(["crontab", "-"], input="\n".join(kept) + "\n", text=True, check=False)
-                else:
-                    subprocess.run(["crontab", "-r"], check=False)
-    elif sys.platform.startswith(("freebsd", "openbsd", "netbsd")):
-        res = subprocess.run(["crontab", "-l"], capture_output=True, text=True, check=False)
-        if res.returncode == 0:
-            kept = [
-                ln
-                for ln in res.stdout.splitlines()
-                if "# llama-mcp-bridge" not in ln
-            ]
-            if kept:
-                subprocess.run(["crontab", "-"], input="\n".join(kept) + "\n", text=True, check=False)
-            else:
-                subprocess.run(["crontab", "-r"], check=False)
 
-    for folder in (workspace / "bin", workspace / "llama.cpp", workspace / "build"):
-        if folder.exists():
-            shutil.rmtree(folder, ignore_errors=True)
-
+    remove_installed_skills(dry_run=False, home_dir=home, cwd=workspace)
     unregister_global_workspace(only_if_matches=workspace)
     cleanup_fn(dry_run=False)
-    print("Uninstall complete. Your models and .ini files were preserved.")
-    print("To remove the CLI package itself: uv tool uninstall llama-mcp-bridge")
+
+    if json_output:
+        print(json.dumps(result, indent=2))
+    elif purge:
+        print(f"Purge complete. Reclaimed {reclaimed_bytes} bytes.")
+    else:
+        print(f"Uninstall complete. Reclaimed {reclaimed_bytes} bytes. Preserved: {', '.join(str(p) for p in preserved_paths)}")
+        print("To remove the CLI package itself: uv tool uninstall llama-mcp-bridge")
+    return result

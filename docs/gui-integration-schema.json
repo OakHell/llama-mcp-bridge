@@ -10,7 +10,8 @@
     "llama-mcp-install": {
       "entrypoint": "llama_mcp_bridge.installer:main",
       "non_interactive": true,
-      "flags": ["--dry-run", "--yes", "--no-prompt", "--json", "--doctor", "--selftest", "--profile", "--tune", "--configure-devices", "--migrate-config", "--check-update", "--export-config", "--diff-config", "--model-info"],
+      "flags": ["--dry-run", "--yes", "--no-prompt", "--json", "--doctor", "--selftest", "--profile", "--tune", "--configure-devices", "--migrate-config", "--check-update", "--export-config", "--diff-config", "--model-info", "--uninstall", "--purge"],
+      "uninstall_json_fields": ["dry_run", "purge", "aborted", "reclaimed_bytes", "removed_paths", "preserved_paths", "mcp_configs_cleaned", "skills_removed", "services_removed", "audit_chain_present"],
       "exit_codes": {"0": "success or standby", "1": "check or install failure"}
     },
     "llama-mcp-ps": {
