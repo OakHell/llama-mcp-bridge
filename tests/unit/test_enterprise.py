@@ -113,3 +113,108 @@ def test_enterprise_probes_af_unix_and_watchdog_loop() -> None:
         assert t is not None
         assert called.wait(timeout=2.0)
         t.join(timeout=2.0)
+
+
+def test_enterprise_tenant_quota_manager_concurrency_tokens_and_vram() -> None:
+    """Exercise TenantQuotaManager concurrency slots, rolling-window tokens, and VRAM ceilings."""
+    import pytest
+
+    from llama_mcp_bridge.enterprise.quotas import (
+        QuotaExceededError,
+        TenantQuotaConfig,
+        TenantQuotaManager,
+    )
+
+    mgr = TenantQuotaManager(
+        default_quota=TenantQuotaConfig(
+            max_concurrent_requests=1,
+            max_tokens_per_window=100,
+            window_seconds=10.0,
+            max_vram_mb=4096,
+        )
+    )
+    assert mgr.get_quota("t1").max_concurrent_requests == 1
+    mgr.set_quota(
+        "t2",
+        TenantQuotaConfig(max_concurrent_requests=2, max_tokens_per_window=50, window_seconds=10.0, max_vram_mb=2048),
+    )
+
+    # Concurrency slot releases even on exception
+    with pytest.raises(RuntimeError, match="boom"), mgr.acquire_slot("t1"):
+        with pytest.raises(QuotaExceededError) as exc_info, mgr.acquire_slot("t1"):
+            pass
+        assert exc_info.value.to_dict()["quota_type"] == "concurrency"
+        raise RuntimeError("boom")
+    assert mgr.snapshot("t1")["active_requests"] == 0
+
+    # Rolling-window token budget
+    assert mgr.consume_tokens("t2", 30, now=100.0) == 30
+    with pytest.raises(QuotaExceededError) as tok_exc:
+        mgr.consume_tokens("t2", 25, now=105.0)
+    assert tok_exc.value.quota_type == "tokens"
+    # Window slides past 10s
+    assert mgr.consume_tokens("t2", 25, now=111.0) == 25
+
+    # VRAM ceiling
+    mgr.check_vram("t2", 1024, active_vram_mb=1024)
+    with pytest.raises(QuotaExceededError) as vram_exc:
+        mgr.check_vram("t2", 1025, active_vram_mb=1024)
+    assert vram_exc.value.quota_type == "vram"
+
+
+def test_enterprise_chained_ledger_signing_and_anti_downgrade_ratchet(tmp_path: Path) -> None:
+    """Exercise pre-parse raw-byte signing, ChainedAuditLedger tamper/truncation detection, and ratchet quarantine."""
+    import pytest
+
+    from llama_mcp_bridge.enterprise.audit import ChainedAuditLedger
+    from llama_mcp_bridge.enterprise.policy import (
+        evaluate_integrity_policy,
+        normalise_integrity_mode,
+        resolve_effective_integrity_mode,
+    )
+    from llama_mcp_bridge.signing import read_and_verify_raw_bytes, sign_bytes_hmac
+
+    key = b"test-enterprise-hmac-key-32bytes!"
+    cfg_file = tmp_path / "bridge.ini"
+    sig_file = tmp_path / "bridge.ini.sig"
+    raw_bytes = b"[enterprise]\nintegrity_mode = chained\n"
+    cfg_file.write_bytes(raw_bytes)
+    sig_file.write_text(sign_bytes_hmac(raw_bytes, key), encoding="utf-8")
+
+    assert read_and_verify_raw_bytes(cfg_file, sig_file, key) == raw_bytes
+    sig_file.write_text("0" * 64, encoding="utf-8")
+    with pytest.raises(ValueError, match="Detached signature verification failed"):
+        read_and_verify_raw_bytes(cfg_file, sig_file, key)
+
+    ledger = ChainedAuditLedger(tmp_path / "audit_chain.jsonl", key)
+    assert ledger.verify_chain() == (True, "empty")
+    ledger.append("config_load", {"file": "bridge.ini"})
+    ledger.append("policy_eval", {"mode": "chained"})
+    assert ledger.verify_chain() == (True, "ok")
+
+    # Tamper detection
+    lines = ledger.ledger_path.read_text(encoding="utf-8").splitlines()
+    tampered = lines[0].replace("bridge.ini", "evil.ini")
+    ledger.ledger_path.write_text("\n".join([tampered, lines[1]]) + "\n", encoding="utf-8")
+    ok, msg = ledger.verify_chain()
+    assert not ok and "Payload hash mismatch" in msg
+
+    # Tail truncation detection
+    ledger.ledger_path.write_text(lines[0] + "\n", encoding="utf-8")
+    ok_trunc, msg_trunc = ledger.verify_chain()
+    assert not ok_trunc and "Head anchor mismatch" in msg_trunc
+
+    # Anti-downgrade ratchet & external floor
+    assert resolve_effective_integrity_mode("none", external_floor="static", ratchet_hwm="chained") == "chained"
+    with pytest.raises(ValueError, match="Invalid integrity_mode"):
+        normalise_integrity_mode("bogus")
+
+    ratchet_path = tmp_path / "ratchet.json"
+    res_up = evaluate_integrity_policy("chained", ratchet_path=ratchet_path, key=key, ledger=ledger)
+    assert not res_up.quarantined and res_up.effective_mode == "chained"
+
+    res_down = evaluate_integrity_policy("static", ratchet_path=ratchet_path, key=key, ledger=ledger)
+    assert res_down.quarantined and "violates ratchet HWM" in res_down.reason
+
+    res_floor = evaluate_integrity_policy("none", external_floor="static", ledger=ledger)
+    assert res_floor.quarantined and "violates external floor" in res_floor.reason

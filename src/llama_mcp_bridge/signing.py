@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+import hashlib
+import hmac
 import shutil
 import subprocess
 import tempfile
@@ -14,8 +16,35 @@ from llama_mcp_bridge.http_resilience import DEFAULT_HTTP_CLIENT
 
 __all__ = [
     "SignatureVerificationResult",
+    "read_and_verify_raw_bytes",
+    "sign_bytes_hmac",
+    "verify_bytes_hmac",
     "verify_release_signature",
 ]
+
+
+def sign_bytes_hmac(payload: bytes, key: bytes) -> str:
+    """Compute a hex HMAC-SHA256 signature over raw bytes."""
+    return hmac.new(key, payload, hashlib.sha256).hexdigest()
+
+
+def verify_bytes_hmac(payload: bytes, signature_hex: str, key: bytes) -> bool:
+    """Verify a hex HMAC-SHA256 signature over raw bytes in constant time."""
+    expected = sign_bytes_hmac(payload, key)
+    return hmac.compare_digest(expected, signature_hex.strip().lower())
+
+
+def read_and_verify_raw_bytes(path: Path, sig_path: Path, key: bytes) -> bytes:
+    """Read raw file bytes once and verify detached HMAC signature before any parsing (TOCTOU-safe)."""
+    if not path.is_file():
+        raise FileNotFoundError(f"Signed file not found: {path}")
+    if not sig_path.is_file():
+        raise ValueError(f"Missing detached signature file: {sig_path}")
+    raw = path.read_bytes()
+    sig = sig_path.read_text(encoding="utf-8").strip()
+    if not verify_bytes_hmac(raw, sig, key):
+        raise ValueError(f"Detached signature verification failed for {path}")
+    return raw
 
 
 @dataclass(frozen=True)

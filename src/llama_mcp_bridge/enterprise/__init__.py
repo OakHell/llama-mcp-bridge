@@ -2,6 +2,6 @@
 
 from __future__ import annotations
 
-from . import audit, probes, tenant
+from . import audit, policy, probes, quotas, tenant
 
-__all__ = ["audit", "probes", "tenant"]
+__all__ = ["audit", "policy", "probes", "quotas", "tenant"]

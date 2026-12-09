@@ -98,6 +98,8 @@ class LlamaSupervisor:
         self._health_status: ServerHealthStatus = ServerHealthStatus()
         self._lock = threading.Lock()
         self._running = False
+        self.quarantined = False
+        self.quarantine_reason = ""
         self._atexit_registered = False
         self._stderr_tail: deque[str] = deque(maxlen=40)
         self._stderr_thread: threading.Thread | None = None

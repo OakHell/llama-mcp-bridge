@@ -117,3 +117,115 @@ class AuditLogger:
         self._handler.flush()
         self._handler.close()
         self._logger.removeHandler(self._handler)
+
+
+class ChainedAuditLedger:
+    """Append-only, signed hash-chained file-lifetime ledger (E14)."""
+
+    def __init__(self, ledger_path: Path | str, signing_key: bytes) -> None:
+        self.ledger_path = Path(ledger_path)
+        self.head_path = self.ledger_path.with_suffix(".head.json")
+        self._key = signing_key
+        self.ledger_path.parent.mkdir(parents=True, exist_ok=True)
+
+    @staticmethod
+    def _compute_block_hash(seq: int, timestamp: str, prev_hash: str, event: str, payload_sha256: str) -> str:
+        body = json.dumps(
+            {
+                "seq": seq,
+                "timestamp": timestamp,
+                "prev_hash": prev_hash,
+                "event": event,
+                "payload_sha256": payload_sha256,
+            },
+            sort_keys=True,
+        ).encode("utf-8")
+        return hashlib.sha256(body).hexdigest()
+
+    def _read_blocks(self) -> list[dict[str, Any]]:
+        if not self.ledger_path.is_file():
+            return []
+        lines = [ln for ln in self.ledger_path.read_text(encoding="utf-8").splitlines() if ln.strip()]
+        return [json.loads(ln) for ln in lines]
+
+    def append(self, event: str, payload: dict[str, Any]) -> dict[str, Any]:
+        """Append a signed block to the hash-chained ledger and update the signed head anchor."""
+        from llama_mcp_bridge.signing import sign_bytes_hmac
+
+        blocks = self._read_blocks()
+        seq = len(blocks)
+        prev_hash = blocks[-1]["block_hash"] if blocks else ("0" * 64)
+        timestamp = datetime.now(UTC).isoformat()
+        payload_bytes = json.dumps(payload, sort_keys=True).encode("utf-8")
+        payload_sha256 = hashlib.sha256(payload_bytes).hexdigest()
+        block_hash = self._compute_block_hash(seq, timestamp, prev_hash, event, payload_sha256)
+        signature = sign_bytes_hmac(block_hash.encode("utf-8"), self._key)
+        block: dict[str, Any] = {
+            "seq": seq,
+            "timestamp": timestamp,
+            "prev_hash": prev_hash,
+            "event": event,
+            "payload_sha256": payload_sha256,
+            "payload": payload,
+            "block_hash": block_hash,
+            "signature": signature,
+        }
+        with self.ledger_path.open("a", encoding="utf-8") as fh:
+            fh.write(json.dumps(block, sort_keys=True) + "\n")
+        head_payload = json.dumps({"seq": seq, "block_hash": block_hash}, sort_keys=True)
+        head_sig = sign_bytes_hmac(head_payload.encode("utf-8"), self._key)
+        self.head_path.write_text(
+            json.dumps({"seq": seq, "block_hash": block_hash, "signature": head_sig}, sort_keys=True),
+            encoding="utf-8",
+        )
+        return block
+
+    def verify_chain(self) -> tuple[bool, str]:
+        """Verify genesis, prev_hash links, block hashes, signatures, and head anchor."""
+        from llama_mcp_bridge.signing import verify_bytes_hmac
+
+        try:
+            blocks = self._read_blocks()
+        except (OSError, json.JSONDecodeError) as exc:
+            return False, f"Failed to read ledger: {exc}"
+
+        if not blocks:
+            if self.head_path.is_file():
+                return False, "Ledger is empty/truncated while head anchor exists."
+            return True, "empty"
+
+        expected_prev = "0" * 64
+        for idx, blk in enumerate(blocks):
+            if blk.get("seq") != idx:
+                return False, f"Sequence mismatch at index {idx}: got {blk.get('seq')}"
+            if blk.get("prev_hash") != expected_prev:
+                return False, f"Broken prev_hash link at seq {idx}"
+            payload_bytes = json.dumps(blk.get("payload", {}), sort_keys=True).encode("utf-8")
+            payload_sha = hashlib.sha256(payload_bytes).hexdigest()
+            if payload_sha != blk.get("payload_sha256"):
+                return False, f"Payload hash mismatch at seq {idx}"
+            recomputed = self._compute_block_hash(
+                idx,
+                str(blk.get("timestamp", "")),
+                expected_prev,
+                str(blk.get("event", "")),
+                payload_sha,
+            )
+            if recomputed != blk.get("block_hash"):
+                return False, f"Block hash mismatch at seq {idx}"
+            if not verify_bytes_hmac(recomputed.encode("utf-8"), str(blk.get("signature", "")), self._key):
+                return False, f"Invalid block signature at seq {idx}"
+            expected_prev = recomputed
+
+        if not self.head_path.is_file():
+            return False, "Missing signed head anchor."
+        try:
+            head = json.loads(self.head_path.read_text(encoding="utf-8"))
+        except (OSError, json.JSONDecodeError) as exc:
+            return False, f"Corrupt head anchor: {exc}"
+        head_payload = json.dumps({"seq": head.get("seq"), "block_hash": head.get("block_hash")}, sort_keys=True)
+        if not verify_bytes_hmac(head_payload.encode("utf-8"), str(head.get("signature", "")), self._key):
+            return False, "Invalid head anchor signature."
+        if head.get("seq") != len(blocks) - 1 or head.get("block_hash") != expected_prev:
+            return False, "Head anchor mismatch (possible tail truncation)."
+        return True, "ok"

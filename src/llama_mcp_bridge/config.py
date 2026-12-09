@@ -58,6 +58,8 @@ class BridgeConfig:
     sleep_idle_seconds: int = -1
     fallback_on_oom: bool = False
     enterprise_mode: bool = False
+    integrity_mode: str = "none"
+    min_integrity_mode: str = ""
     audit_enabled: bool = False
     audit_log: str = ""
     audit_max_bytes: int = 10_485_760

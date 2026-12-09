@@ -1611,6 +1611,7 @@ def main() -> None:
     parser.add_argument("--watchdog", action="store_true", help="Enable systemd sd_notify watchdog heartbeat (requires --enterprise).")
     parser.add_argument("--shared-models-dir", type=str, default=None, help="Shared read-only GGUF directory (requires --enterprise).")
     parser.add_argument("--tenant", type=str, default=None, help="Tenant identifier for isolated workspace (requires --enterprise).")
+    parser.add_argument("--min-integrity-mode", type=str, default=None, choices=["none", "static", "chained"], help="Minimum integrity_mode floor (requires --enterprise).")
     parser.add_argument(
         "--warmup",
         nargs="?",
