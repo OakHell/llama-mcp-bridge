@@ -1,4 +1,4 @@
-"""Per-tenant concurrency, rolling-window token, and VRAM quota enforcement (E13)."""
+"""Per-tenant concurrency, rolling-window token, and VRAM quota enforcement."""
 
 from __future__ import annotations
 

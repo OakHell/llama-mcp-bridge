@@ -37,6 +37,7 @@ llama-mcp-install = "llama_mcp_bridge.installer:main"
 llama-mcp-ps = "llama_mcp_bridge.installer:ps_main"
 llama-mcp-models = "llama_mcp_bridge.models_cli:main"
 llama-mcp-config = "llama_mcp_bridge.config_cli:main"
+llama-mcp-admin = "llama_mcp_bridge.enterprise.admin_cli:main"
 llama-mcp-chat = "llama_mcp_bridge.chat_lite:main"
 
 [dependency-groups]

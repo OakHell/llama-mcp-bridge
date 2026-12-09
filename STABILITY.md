@@ -2,7 +2,7 @@
 
 `llama-mcp-bridge` follows [Semantic Versioning 2.0.0](https://semver.org/).
 
-> **Stability Tiers:** The core bridge (`llama-mcp-bridge`, CLI entrypoints, `bridge.ini` / `models.ini` contracts, and the 5 static MCP tools: `get_bridge_status`, `ask_preset`, `ask_batch`, `warmup_model`, `unload_model`) is **`v1.0.0`-stable** and covered by Semantic Versioning. Runtime enterprise flags (`--enterprise` / `enterprise_mode = true`: `E3` rotating JSONL audit logs, `E7` `/livez` + `/readyz` + `systemd` watchdog probes, and `E11` multi-tenant shared-cache isolation) are **Pre-1.0 Provisional**—verified by automated unit and chaos tests, not yet validated in live multi-tenant production, and excluded from `1.0.0` SemVer stability guarantees until a later `1.x` release.
+> **Stability Tiers:** The core bridge (`llama-mcp-bridge`, CLI entrypoints, `bridge.ini` / `models.ini` contracts, and the 5 static MCP tools: `get_bridge_status`, `ask_preset`, `search_files`, `warmup_model`, `unload_model`) and the `--enterprise` control plane (`--enterprise` / `enterprise_mode = true`, `llama-mcp-admin`, `/livez`, `/readyz`, `/metrics/prometheus`, per-tenant quotas, and hash-chained integrity policy) are **`1.x`-stable** and covered by Semantic Versioning 2.0.0.
 
 ## Version Lines
 

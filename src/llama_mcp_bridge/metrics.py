@@ -54,6 +54,25 @@ class BridgeMetrics:
         with self._lock:
             self._oom_events[preset] = self._oom_events.get(preset, 0) + 1
 
+    def set_enterprise_witness(
+        self,
+        *,
+        seq: int,
+        block_hash: str,
+        integrity_mode: str,
+        quarantined: bool = False,
+    ) -> None:
+        """Record the latest signed audit-chain head witness and integrity mode."""
+        with self._lock:
+            self._witness: tuple[int, str, str, bool] | None = (seq, block_hash, integrity_mode, quarantined)
+
+    def set_tenant_quota_usage(self, tenant: str, active_requests: int, window_tokens: int) -> None:
+        """Record per-tenant concurrency and rolling-window token utilisation."""
+        with self._lock:
+            if not hasattr(self, "_tenant_usage"):
+                self._tenant_usage: dict[str, tuple[int, int]] = {}
+            self._tenant_usage[tenant] = (active_requests, window_tokens)
+
     def render_prometheus(self) -> str:
         """Render all collected metrics in Prometheus text exposition format."""
         lines: list[str] = []
@@ -90,6 +109,28 @@ class BridgeMetrics:
             lines.append("# TYPE llama_mcp_oom_events_total counter")
             for preset, count in sorted(self._oom_events.items()):
                 lines.append(f'llama_mcp_oom_events_total{{preset="{_esc(preset)}"}} {count}')
+
+            witness = getattr(self, "_witness", None)
+            if witness is not None:
+                seq, b_hash, mode, quar = witness
+                lines.append("# HELP llama_mcp_chain_head_info External witness for the signed audit ledger head.")
+                lines.append("# TYPE llama_mcp_chain_head_info gauge")
+                lines.append(f'llama_mcp_chain_head_info{{seq="{seq}",block_hash="{_esc(b_hash)}"}} 1')
+                lines.append("# HELP llama_mcp_integrity_mode Effective integrity policy mode and quarantine state.")
+                lines.append("# TYPE llama_mcp_integrity_mode gauge")
+                q_str = "true" if quar else "false"
+                lines.append(f'llama_mcp_integrity_mode{{mode="{_esc(mode)}",quarantined="{q_str}"}} 1')
+
+            t_usage = getattr(self, "_tenant_usage", {})
+            if t_usage:
+                lines.append("# HELP llama_mcp_tenant_active_requests Active concurrent requests per tenant.")
+                lines.append("# TYPE llama_mcp_tenant_active_requests gauge")
+                for tenant, (active_req, _) in sorted(t_usage.items()):
+                    lines.append(f'llama_mcp_tenant_active_requests{{tenant="{_esc(tenant)}"}} {active_req}')
+                lines.append("# HELP llama_mcp_tenant_window_tokens Rolling-window tokens consumed per tenant.")
+                lines.append("# TYPE llama_mcp_tenant_window_tokens gauge")
+                for tenant, (_, win_tok) in sorted(t_usage.items()):
+                    lines.append(f'llama_mcp_tenant_window_tokens{{tenant="{_esc(tenant)}"}} {win_tok}')
 
         return "\n".join(lines) + "\n"
 

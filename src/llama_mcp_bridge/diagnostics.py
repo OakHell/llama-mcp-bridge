@@ -628,24 +628,54 @@ def run_profile_benchmark(
     if json_output:
         print(json.dumps({"tier": profile.tier, "vram_gb": profile.vram_gb, "passes": passes, "results": results}, indent=2))
     else:
-        print(f"Benchmark (tier={profile.tier}, vram={profile.vram_gb:.1f} GB, passes={passes}):")
+        print(
+            f"Benchmark (tier={profile.tier}, vram={profile.vram_gb:.1f} GB, passes={passes}) — "
+            "streaming to stdout (scrollable terminal history):"
+        )
         max_rate = max([max(r["tokens_per_s"], r["llama_cpp_tok_s"]) for r in results] or [1.0])
+        p_w = max([len(str(r["preset"])) for r in results] or [12])
+        m_w = max([len(str(r["modality"])) for r in results] or [11])
+        spilled: list[tuple[str, str]] = []
         for r in results:
+            p_lbl = f"{r['preset']:<{p_w}}"
+            m_lbl = f"[{r['modality']}]".ljust(m_w + 2)
             if r["ok"]:
                 bar_eng = _render_bar(r["llama_cpp_tok_s"], max_rate)
                 bar_det = _render_bar(r["tokens_per_s"], max_rate)
+                eng_v = float(r["llama_cpp_tok_s"])
+                det_v = float(r["tokens_per_s"])
+                delta_pct = ((det_v - eng_v) / eng_v * 100.0) if eng_v > 0 else 0.0
+                is_spill = float(r["cold_load_s"]) > 15.0 or (eng_v > 0 and det_v < 5.0)
+                status_tag = "[RAM-SPILL]" if is_spill else "[VRAM]"
+                if is_spill:
+                    reason = (
+                        f"cold_load={r['cold_load_s']}s > 15s"
+                        if float(r["cold_load_s"]) > 15.0
+                        else f"detected={det_v:.2f} tok/s < 5.0"
+                    )
+                    spilled.append((str(r["preset"]), reason))
                 print(
-                    f"  {r['preset']} [{r['modality']}] cold={r['cold_load_s']}s | "
-                    f"llama.cpp {bar_eng} {r['llama_cpp_tok_s']} | detected {bar_det} {r['tokens_per_s']} {r['sparkline']}"
+                    f"  {p_lbl} {m_lbl} cold={r['cold_load_s']:5.2f}s | "
+                    f"llama.cpp {bar_eng} {eng_v:6.2f} | detected {bar_det} {det_v:6.2f} "
+                    f"({delta_pct:+5.1f}%) {r['sparkline']} {status_tag}",
+                    flush=True,
                 )
             else:
-                print(f"  {r['preset']} [{r['modality']}]: FAIL ({r.get('error', 'unknown')})")
+                print(f"  {p_lbl} {m_lbl}: FAIL ({r.get('error', 'unknown')})", flush=True)
 
-        if sys.stdin.isatty() and not no_prompt:
-            alerts = store.evaluate_spillover_alerts()
-            if alerts:
-                print(f"\nSpillover detected ({len(alerts)} preset(s)). Press any key within 15s to open tuning advice...")
-                if _wait_with_idle_countdown(15.0):
+        alerts = store.evaluate_spillover_alerts()
+        if spilled or alerts:
+            print("\nSystem-RAM spill diagnostic summary:", flush=True)
+            for p_name, reason in spilled:
+                print(f"  - {p_name}: {reason}", flush=True)
+            if sys.stdin.isatty() and not no_prompt:
+                try:
+                    ans = input("\nApply recommended models.ini tuning for spilled presets? [y/N]: ").strip().lower()
+                except (EOFError, OSError):
+                    ans = "n"
+                if ans in ("y", "yes"):
+                    backup = models_ini.with_suffix(".ini.bak")
+                    backup.write_text(models_ini.read_text(encoding="utf-8"), encoding="utf-8")
                     for rec in store.generate_tuning_recommendations():
                         print(f"  -> {rec.get('preset')}: suggested_ngl={rec.get('suggested_ngl')} ({rec.get('reason')})")
 

@@ -1,4 +1,4 @@
-"""Integrity policy evaluation and anti-downgrade ratchet (E14)."""
+"""Integrity policy evaluation and anti-downgrade ratchet."""
 
 from __future__ import annotations
 

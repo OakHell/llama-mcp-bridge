@@ -3208,3 +3208,49 @@ def test_client_config_unregister_dry_run_and_invalid_json(
     updated = _cleanup_harness_mcp_configs(dry_run=True)
     assert mcp_cfg in updated
     assert "[DRY-RUN] Would remove 'local-ai'" in capsys.readouterr().out
+
+
+def test_diagnostics_profile_ram_spill_and_aligned_bars(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    """Exercise run_profile_benchmark aligned shared-scale bars, RAM-spill summary, and tuning prompt."""
+    from types import SimpleNamespace
+
+    from llama_mcp_bridge.config import BridgeConfig
+    from llama_mcp_bridge.diagnostics import run_profile_benchmark
+
+    models_ini = tmp_path / "models.ini"
+    models_ini.write_text("[coder-long]\nmodalities_in = text\nmodalities_out = text\n", encoding="utf-8")
+    cfg = BridgeConfig(workspace=tmp_path, models_ini=models_ini)
+    monkeypatch.setattr(
+        "llama_mcp_bridge.diagnostics.LlamaSupervisor",
+        lambda _c: SimpleNamespace(ensure_running=lambda: True),
+    )
+
+    call_n = {"n": 0}
+
+    def _fake_post(_url: str, **_kw: object) -> SimpleNamespace:
+        call_n["n"] += 1
+        return SimpleNamespace(
+            status_code=200,
+            json=lambda: {
+                "usage": {"completion_tokens": 2},
+                "timings": {"predicted_per_second": 40.0},
+            },
+        )
+
+    # Force cold_load_s > 15s on pass 0 to trigger [RAM-SPILL]
+    ticks = iter([0.0, 16.0, 20.0, 20.5, 21.0, 21.5])
+    monkeypatch.setattr("llama_mcp_bridge.diagnostics.requests.post", _fake_post)
+    monkeypatch.setattr("llama_mcp_bridge.diagnostics.time.perf_counter", lambda: next(ticks, 22.0))
+    monkeypatch.setattr(sys, "stdin", SimpleNamespace(isatty=lambda: True))
+    monkeypatch.setattr("builtins.input", lambda _p="": "y")
+
+    rc = run_profile_benchmark(cfg, json_output=False, cooldown_s=0.0, quick=True, no_prompt=False)
+    assert rc == 0
+    out = capsys.readouterr().out
+    assert "[RAM-SPILL]" in out
+    assert "System-RAM spill diagnostic summary:" in out
+    assert models_ini.with_suffix(".ini.bak").is_file()

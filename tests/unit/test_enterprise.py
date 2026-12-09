@@ -218,3 +218,61 @@ def test_enterprise_chained_ledger_signing_and_anti_downgrade_ratchet(tmp_path: 
 
     res_floor = evaluate_integrity_policy("none", external_floor="static", ledger=ledger)
     assert res_floor.quarantined and "violates external floor" in res_floor.reason
+
+
+def test_enterprise_prometheus_witness_and_admin_cli(
+    tmp_path: Path,
+    capsys: object,
+) -> None:
+    """Exercise Prometheus chain-head witness/quota gauges and llama-mcp-admin CLI."""
+    from llama_mcp_bridge.enterprise import admin_cli
+    from llama_mcp_bridge.metrics import BridgeMetrics
+
+    m = BridgeMetrics()
+    m.set_enterprise_witness(seq=7, block_hash="abc123def", integrity_mode="chained", quarantined=False)
+    m.set_tenant_quota_usage("acme", active_requests=2, window_tokens=500)
+    prom = m.render_prometheus()
+    assert 'llama_mcp_chain_head_info{seq="7",block_hash="abc123def"} 1' in prom
+    assert 'llama_mcp_integrity_mode{mode="chained",quarantined="false"} 1' in prom
+    assert 'llama_mcp_tenant_active_requests{tenant="acme"} 2' in prom
+    assert 'llama_mcp_tenant_window_tokens{tenant="acme"} 500' in prom
+
+    ledger_p = tmp_path / "audit_chain.jsonl"
+    ratchet_p = tmp_path / "ratchet.json"
+    base_args = ["--ledger", str(ledger_p), "--ratchet", str(ratchet_p), "--signing-key", "k1"]
+
+    assert admin_cli.main([*base_args, "init-chain"]) == 0
+    assert "Initialised genesis block" in capsys.readouterr().out
+    assert admin_cli.main([*base_args, "verify-chain"]) == 0
+    assert "VERIFY OK" in capsys.readouterr().out
+    assert admin_cli.main([*base_args, "set-integrity-mode", "static"]) == 0
+    assert "Integrity mode set to static" in capsys.readouterr().out
+    assert admin_cli.main([*base_args, "audit-rewind"]) == 0
+    assert "integrity_mode_transition" in capsys.readouterr().out
+
+    # Break-glass reset with recovery token
+    assert admin_cli.main([*base_args, "--break-glass-reset-integrity", "--recovery-token", "tok"]) == 0
+    assert ratchet_p.with_suffix(".break_glass_warning").is_file()
+
+
+def test_enterprise_admin_cli_error_and_break_glass_branches(tmp_path: Path) -> None:
+    """Exercise admin_cli.py error paths, tampered chain handling, and break-glass TTY guard."""
+    from llama_mcp_bridge.enterprise import admin_cli
+
+    ledger_p = tmp_path / "audit_chain.jsonl"
+    ratchet_p = tmp_path / "ratchet.json"
+    base_args = ["--ledger", str(ledger_p), "--ratchet", str(ratchet_p), "--signing-key", "k1"]
+
+    assert admin_cli.main(base_args) == 1
+    assert admin_cli.main([*base_args, "init-chain"]) == 0
+    assert admin_cli.main([*base_args, "init-chain"]) == 0
+
+    # Tamper ledger
+    ledger_p.write_text('{"seq": 0, "prev_hash": "bad"}\n', encoding="utf-8")
+    assert admin_cli.main([*base_args, "init-chain"]) == 1
+    assert admin_cli.main([*base_args, "verify-chain"]) == 1
+    assert admin_cli.main([*base_args, "audit-rewind"]) == 1
+    assert admin_cli.main([*base_args, "set-integrity-mode", "static"]) == 1
+
+    # Break-glass without TTY or recovery-token
+    assert admin_cli.main([*base_args, "--break-glass-reset-integrity"]) == 1

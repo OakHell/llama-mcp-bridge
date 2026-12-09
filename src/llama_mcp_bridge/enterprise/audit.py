@@ -120,7 +120,7 @@ class AuditLogger:
 
 
 class ChainedAuditLedger:
-    """Append-only, signed hash-chained file-lifetime ledger (E14)."""
+    """Append-only, signed hash-chained file-lifetime ledger."""
 
     def __init__(self, ledger_path: Path | str, signing_key: bytes) -> None:
         self.ledger_path = Path(ledger_path)
