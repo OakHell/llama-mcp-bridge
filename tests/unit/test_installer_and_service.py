@@ -2584,21 +2584,26 @@ def test_models_cli_non_tty_selector_and_custom_model_hf_and_file_branches(tmp_p
 
 def test_models_cli_interactive_add_remove_and_no_changes(tmp_path: Path, monkeypatch) -> None:
     import sys
+    import types
     from unittest.mock import patch
 
     from llama_mcp_bridge.models_cli import _read_key, run_multi_gpu_wizard
     from llama_mcp_bridge.models_cli import main as models_main
 
-    if sys.platform != "win32":
-        with (
-            patch("sys.stdin.fileno", return_value=0),
-            patch("termios.tcgetattr", return_value=[]),
-            patch("termios.tcsetattr"),
-            patch("tty.setraw"),
-            patch("sys.stdin.read", side_effect=["\x1b", "[A", "q"]),
-        ):
-            assert _read_key() == "UP"
-            assert _read_key() == "q"
+    monkeypatch.setattr(sys, "platform", "linux")
+    monkeypatch.setattr("sys.stdin.isatty", lambda: True)
+    monkeypatch.setitem(
+        sys.modules,
+        "termios",
+        types.SimpleNamespace(tcgetattr=lambda fd: [], tcsetattr=lambda fd, when, old: None, TCSADRAIN=1),
+    )
+    monkeypatch.setitem(sys.modules, "tty", types.SimpleNamespace(setraw=lambda fd: None))
+    with (
+        patch("sys.stdin.fileno", return_value=0),
+        patch("sys.stdin.read", side_effect=["\x1b", "[A", "q"]),
+    ):
+        assert _read_key() == "UP"
+        assert _read_key() == "q"
 
     assert run_multi_gpu_wizard([], no_prompt=True) == {}
 
@@ -2636,4 +2641,236 @@ def test_models_cli_interactive_add_remove_and_no_changes(tmp_path: Path, monkey
         patch("llama_mcp_bridge.models_cli.select_presets_interactive", return_value=["coder"]),
     ):
         models_main()
+
+
+def test_signing_skill_install_and_config_cli_branches(tmp_path: Path, monkeypatch) -> None:
+    from unittest.mock import MagicMock, patch
+
+    from llama_mcp_bridge.config_cli import check_ini_file
+    from llama_mcp_bridge.signing import verify_release_signature
+    from llama_mcp_bridge.skill_install import _install_skill, _resolve_skill_destinations
+
+    # 1. signing.py: empty sig_url & kind=='sig' with cosign
+    archive = tmp_path / "llama.tar.gz"
+    archive.write_bytes(b"data")
+    res_no_url = verify_release_signature(
+        archive,
+        [{"name": "llama.tar.gz.sig", "browser_download_url": ""}],
+    )
+    assert res_no_url.verified is False and res_no_url.method == "none"
+
+    with (
+        patch("llama_mcp_bridge.signing.shutil.which", side_effect=lambda b: "/usr/bin/cosign" if b == "cosign" else None),
+        patch("llama_mcp_bridge.signing.DEFAULT_HTTP_CLIENT.urlopen") as mock_url,
+        patch("llama_mcp_bridge.signing.subprocess.run", return_value=MagicMock(returncode=0, stdout="ok", stderr="")),
+    ):
+        mock_resp = MagicMock()
+        mock_resp.read.return_value = b"sigdata"
+        mock_resp.__enter__.return_value = mock_resp
+        mock_url.return_value = mock_resp
+        res_cosign = verify_release_signature(
+            archive,
+            [{"name": "llama.tar.gz.sig", "browser_download_url": "https://example.com/a.sig"}],
+        )
+        assert res_cosign.verified is True and res_cosign.method == "cosign"
+
+    # 2. skill_install.py: auto with .gemini subdirs, custom llama-mcp-setup dir, symlink & overwrite
+    (tmp_path / ".gemini" / "config").mkdir(parents=True)
+    (tmp_path / ".gemini" / "antigravity").mkdir(parents=True)
+    auto_dests = _resolve_skill_destinations("auto", home_dir=tmp_path, cwd=tmp_path)
+    assert len(auto_dests) == 3
+    assert _resolve_skill_destinations(str(tmp_path / "llama-mcp-setup")) == [tmp_path / "llama-mcp-setup" / "SKILL.md"]
+    skill_dir = tmp_path / "custom_skills"
+    _install_skill(target=str(skill_dir), symlink=True, home_dir=tmp_path, cwd=tmp_path)
+    _install_skill(target=str(skill_dir), symlink=False, home_dir=tmp_path, cwd=tmp_path)
+    assert (skill_dir / "llama-mcp-setup" / "SKILL.md").is_file()
+
+    # 3. config_cli.py: syntax error, missing [bridge], non-int port, missing models_ini, empty models.ini, missing model
+    bad_ini = tmp_path / "bad.ini"
+    bad_ini.write_text("not_a_section\n", encoding="utf-8")
+    assert any("INI syntax error" in e for e in check_ini_file(bad_ini))
+
+    br_ini = tmp_path / "bridge.ini"
+    br_ini.write_text("[other]\nx = 1\n", encoding="utf-8")
+    assert any("Missing required [bridge]" in e for e in check_ini_file(br_ini))
+
+    br_ini.write_text("[bridge]\nport = abc\nmodels_ini = missing.ini\n", encoding="utf-8")
+    errs = check_ini_file(br_ini)
+    assert any("non-integer port" in e for e in errs)
+    assert any("does not exist" in e for e in errs)
+
+    m_ini = tmp_path / "models.ini"
+    m_ini.write_text("[*]\n", encoding="utf-8")
+    assert any("No preset sections" in e for e in check_ini_file(m_ini))
+
+    m_ini.write_text("[digest]\nctx = 2048\n[coder]\nmodel = /nonexistent/m.gguf\n", encoding="utf-8")
+    m_errs = check_ini_file(m_ini)
+    assert any("missing required 'model'" in e for e in m_errs)
+    assert any("file not found" in e for e in m_errs)
+
+
+def test_service_install_prerequisites_and_system_bin_branches(tmp_path: Path, monkeypatch) -> None:
+    from unittest.mock import MagicMock, patch
+
+    from llama_mcp_bridge.hardware import SystemProfile
+    from llama_mcp_bridge.service_install import (
+        _auto_install_llama_server,
+        _check_hardware_prerequisites,
+    )
+
+    def _prof(vendor: str) -> SystemProfile:
+        return SystemProfile(
+            os_name="linux",
+            arch="x86_64",
+            gpu_vendor=vendor,
+            gpu_name=vendor,
+            vram_gb=8.0,
+            compute_cap="8.9",
+            distro_family="ubuntu",
+            tier="8gb",
+        )
+
+    with (
+        patch("llama_mcp_bridge.service_install.shutil.which", return_value=None),
+        patch("llama_mcp_bridge.service_install.subprocess.run", return_value=MagicMock(returncode=1)),
+    ):
+        for v in ("nvidia", "amd", "intel", "apple"):
+            _check_hardware_prerequisites(_prof(v), mode="source-hermetic")
+
+    p = _prof("nvidia")
+    _auto_install_llama_server(profile=p, workspace=tmp_path, mode="system-bin", dry_run=False, yes=True)
+    _auto_install_llama_server(profile=p, workspace=tmp_path, mode="prebuilt", dry_run=True, yes=False)
+    monkeypatch.setattr("sys.stdin.isatty", lambda: False)
+    _auto_install_llama_server(profile=p, workspace=tmp_path, mode="prebuilt", yes=False, dry_run=False)
+
+
+def test_diagnostics_and_installer_cli_branches(tmp_path: Path, monkeypatch) -> None:
+    import struct
+    from unittest.mock import MagicMock, patch
+
+    from llama_mcp_bridge.diagnostics import check_for_update, export_merged_config, run_selftest
+    from llama_mcp_bridge.installer import main as install_main
+    from llama_mcp_bridge.installer import ps_main
+
+    # 1. diagnostics.py: check_for_update errors + tag parsing, export_merged_config missing, selftest --fix damaged
+    with (
+        patch("llama_mcp_bridge.diagnostics.subprocess.run", side_effect=FileNotFoundError("no git")),
+        pytest.raises(RuntimeError, match="git ls-remote unavailable"),
+    ):
+        check_for_update()
+    with (
+        patch(
+            "llama_mcp_bridge.diagnostics.subprocess.run",
+            return_value=MagicMock(returncode=1, stdout="", stderr="fatal"),
+        ),
+        pytest.raises(RuntimeError, match="git ls-remote failed"),
+    ):
+        check_for_update()
+    with patch(
+        "llama_mcp_bridge.diagnostics.subprocess.run",
+        return_value=MagicMock(returncode=0, stdout="badline\nsha1 refs/tags/v1.0.0^{}\nsha2 refs/tags/v99.0.0\n", stderr=""),
+    ):
+        _, latest, has_upd = check_for_update()
+        assert latest == "v99.0.0" and has_upd is True
+
+    with pytest.raises(FileNotFoundError):
+        export_merged_config(tmp_path / "missing.ini")
+
+    ws = tmp_path / "ws"
+    ws.mkdir()
+    (ws / "bridge.ini").write_text(f"[bridge]\nworkspace = {ws}\nmodels_ini = {ws / 'models.ini'}\n", encoding="utf-8")
+    (ws / "models.ini").write_text("not_a_section\n", encoding="utf-8")
+    monkeypatch.setenv("LLAMA_MCP_HOME", str(ws))
+    with patch("shutil.which", return_value="/usr/bin/llama-server"):
+        run_selftest(fix=True)
+        assert (ws / "models.ini.bak").is_file()
+
+    # 2. installer.py: ps_main with --dir & --json, --model-info (non-json), --import-ollama --dry-run
+    monkeypatch.delenv("LLAMA_MCP_HOME", raising=False)
+    monkeypatch.setattr("sys.argv", ["llama-mcp-ps", "--dir", str(ws), "--json"])
+    with patch("llama_mcp_bridge.installer._ps_render") as mock_ps:
+        ps_main(json_output=False)
+        mock_ps.assert_called_once_with(json_output=True)
+
+    gguf = ws / "m.gguf"
+    key = b"general.architecture"
+    val = b"llama"
+    k2 = b"llama.block_count"
+    gguf.write_bytes(
+        b"GGUF"
+        + struct.pack("<IQQ", 3, 0, 2)
+        + struct.pack("<Q", len(key))
+        + key
+        + struct.pack("<I", 8)
+        + struct.pack("<Q", len(val))
+        + val
+        + struct.pack("<Q", len(k2))
+        + k2
+        + struct.pack("<II", 4, 32)
+    )
+    (ws / "models.ini").write_text(f"[*]\n\n[digest]\nmodel = {gguf}\n", encoding="utf-8")
+    monkeypatch.setattr("sys.argv", ["llama-mcp-install", "--dir", str(ws), "--model-info", "digest"])
+    install_main()
+
+    empty_ollama = tmp_path / "empty_ollama"
+    empty_ollama.mkdir()
+    monkeypatch.setattr(
+        "sys.argv",
+        ["llama-mcp-install", "--dir", str(ws), "--import-ollama", "--ollama-dir", str(empty_ollama), "--dry-run"],
+    )
+    install_main()
+
+    monkeypatch.setattr("sys.argv", ["llama-mcp-install", "--dir", str(ws), "--export-config"])
+    install_main()
+
+    monkeypatch.setattr("sys.argv", ["llama-mcp-install", "--dir", str(ws), "--check-update"])
+    with patch("llama_mcp_bridge.installer.check_for_update", return_value=("1.12.0", "v1.12.0", False)):
+        install_main()
+
+    monkeypatch.setattr("sys.argv", ["llama-mcp-install", "--dir", str(ws), "--regenerate-config", "--dry-run"])
+    install_main()
+
+    import sys
+    import types
+
+    from llama_mcp_bridge.diagnostics import _wait_with_idle_countdown
+
+    monkeypatch.setattr(sys, "platform", "linux")
+    monkeypatch.setattr("sys.stdin.isatty", lambda: True)
+    monkeypatch.setitem(
+        sys.modules,
+        "termios",
+        types.SimpleNamespace(tcgetattr=lambda fd: [], tcsetattr=lambda fd, when, old: None, TCSADRAIN=1),
+    )
+    monkeypatch.setitem(sys.modules, "tty", types.SimpleNamespace(setcbreak=lambda fd: None))
+    with (
+        patch("sys.stdin.fileno", return_value=0),
+        patch("select.select", return_value=([0], [], [])),
+        patch("os.read", return_value=b"x"),
+    ):
+        assert _wait_with_idle_countdown(0.1) is True
+    with (
+        patch("sys.stdin.fileno", return_value=0),
+        patch("select.select", return_value=([], [], [])),
+    ):
+        assert _wait_with_idle_countdown(0.1) is False
+
+    with patch("llama_mcp_bridge.installer._ps_render") as mock_ps:
+        ps_main(json_output=True)
+        mock_ps.assert_called_once_with(json_output=True)
+
+    monkeypatch.setattr("sys.argv", ["llama-mcp-install", "--dir", str(ws), "--no-prompt", "--dry-run"])
+    with (
+        patch("llama_mcp_bridge.installer._check_hardware_prerequisites"),
+        patch("llama_mcp_bridge.installer._auto_install_llama_server"),
+    ):
+        install_main()
+
+    monkeypatch.setattr("sys.argv", ["llama-mcp-install", "--dir", str(ws), "--no-prompt", "--register"])
+    with (
+        patch("llama_mcp_bridge.installer._check_hardware_prerequisites"),
+        patch("llama_mcp_bridge.installer._auto_install_llama_server"),
+        patch("llama_mcp_bridge.installer.register_global_workspace", return_value=tmp_path / "ptr"),
+    ):
+        install_main()
 
