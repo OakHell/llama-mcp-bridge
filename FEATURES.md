@@ -1,6 +1,6 @@
 # `llama-mcp-bridge` — Complete Feature Reference
 
-A source-verified breakdown of all capabilities across `llama-mcp-bridge` (`v1.11.0`).
+A source-verified breakdown of all capabilities across `llama-mcp-bridge`.
 
 ---
 

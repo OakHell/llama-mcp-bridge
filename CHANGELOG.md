@@ -1,5 +1,17 @@
 # Changelog
 
+## [1.12.1] - 2026-12-09
+- **Security:**
+  - Disable multimodal outputs (`output_path` / file-write leakage) when `secret_slices` are active or secrets are detected (`109c13d`).
+- **Fixes:**
+  - Guard `os.killpg` in `LlamaSupervisor` against non-positive PIDs (`<= 0`) to prevent unintended process-group signalling (`20e6f39`).
+  - Pass an explicit PEP 706 `filter="tar"` argument to `tarfile.extractall()` in `service_install.py` to preserve shared-library symlinks while eliminating Python 3.14 deprecation warnings (`c072f13`).
+- **Testing & CI:**
+  - Enforce `>= 85%` per-file and `>= 90%` total OS-aware branch coverage across Linux, macOS, Windows, and FreeBSD (`543` passing tests, `0` warnings).
+  - Add deterministic AST test-hygiene meta-suite (`tests/meta/test_test_hygiene.py`) to catch assertion-less tests, tautologies, unguarded `os.name` mutations, and non-portable OS mocks (`1b6e5d2`).
+- **Dependencies:**
+  - Bump `fastmcp` from `4.2.6` to `4.2.7` (`d18bd4f`).
+
 ## [1.12.0] - 2026-12-09
 - **Added (`B27`, `F47`–`F52`):**
   - 5-pass modality-permutative `llama-mcp-install --profile` with Pass 1 `cold_load_s` isolation, `timings.predicted_per_second` vs. detected HTTP `tok/s`, `--cooldown`, `--presets`, `--quick`, sparklines/bars, and any-keypress-cancels auto-closing tuner (`B27`).

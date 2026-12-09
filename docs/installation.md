@@ -17,7 +17,7 @@ uv tool install llama-mcp-bridge
 Or from a local release wheel:
 
 ```bash
-uv tool install dist/llama_mcp_bridge-1.12.0-py3-none-any.whl
+uv tool install dist/llama_mcp_bridge-1.12.1-py3-none-any.whl
 ```
 
 ## Running the Installer
