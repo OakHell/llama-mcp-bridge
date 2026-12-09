@@ -115,6 +115,27 @@ Or let your coding agent bootstrap itself via `llama-mcp-install --install-skill
 
 ---
 
+## Key Capabilities
+
+See [FEATURES.md](FEATURES.md) for the complete capability matrix.
+
+- **Hardware-Aware Sizing & Multi-GPU Routing:** GGUF v2/v3 header sizing across 6 attention/SSM architectures (`MHA`, `GQA`, `SWA`, `Hybrid SSM/Attention`, `DeepSeek MLA`, `KV-Shared Layers`), multi-GPU routing (`multi-server`, `combined`, `isolated`), and aligned live profiling (`llama-mcp-install --profile`) with RAM-spill tuning.
+- **Model Management & Verification:** Zero-copy Ollama and LM Studio imports, canonical GGUF deduplication, and SHA-256 / Sigstore verified downloads.
+- **Output Hygiene & Secret Redaction:** Deterministic `<think>` stripping, `.gitignore`-cascade discovery, `sandbox_root` containment, agency-free defaults with three-gate `tools.ini`, and `SecretVault` slice redaction with smuggling and multimodal egress defences.
+- **Chat TUI & GUI Integration:** `llama-mcp-chat` TUI + `--ipc` JSON-lines mode and machine-readable GUI CLI/IPC schema ([docs/gui-integration-schema.json](docs/gui-integration-schema.json), [docs/gui-integration.md](docs/gui-integration.md)).
+
+## Enterprise Control Plane
+
+Enable multi-tenant isolation, quotas, tamper-evident configuration, and fleet observability with `--enterprise` (or `[bridge] enterprise_mode = true`):
+
+- **Multi-Tenant Isolation & Quotas:** Use `--tenant <id>` to isolate `<workspace>/tenants/<id>` (`0o700`) and enforce per-tenant concurrency slots, rolling-window token budgets, and VRAM ceilings.
+- **Tamper-Evident Config & Audit Chain:** Configure `[enterprise] integrity_mode = none | static | chained` for TOCTOU-safe pre-parse HMAC verification, append-only `audit_chain.jsonl` + `.head.json` anchoring, and `--min-integrity-mode` / `LLAMA_MCP_MIN_INTEGRITY_MODE` anti-downgrade quarantine.
+- **Fleet Observability & Admin CLI:** Poll `/livez`, `/readyz`, and `/metrics/prometheus` (with `llama_mcp_chain_head_info` witness), and manage ledgers with `llama-mcp-admin` (`init-chain`, `verify-chain`, `audit-rewind`, `set-integrity-mode`).
+
+See [docs/enterprise.md](docs/enterprise.md), [STABILITY.md](STABILITY.md), [FEATURES.md](FEATURES.md), and [docs/cli-and-troubleshooting.md](docs/cli-and-troubleshooting.md).
+
+---
+
 ## Troubleshooting FAQ
 
 1. **`--doctor` shows `Standby`:** Normal when `auto_spawn = true`; `llama-server` spawns lazily on the first tool call.
@@ -128,7 +149,7 @@ See [docs/cli-and-troubleshooting.md](docs/cli-and-troubleshooting.md) for detai
 ## Documentation & License
 
 - [docs/index.md](docs/index.md) · [docs/installation.md](docs/installation.md) · [docs/models-and-hardware.md](docs/models-and-hardware.md) · [docs/configuration.md](docs/configuration.md)
-- [docs/tools-and-chat.md](docs/tools-and-chat.md) · [docs/cli-and-troubleshooting.md](docs/cli-and-troubleshooting.md) · [docs/enterprise.md](docs/enterprise.md)
+- [docs/tools-and-chat.md](docs/tools-and-chat.md) · [docs/cli-and-troubleshooting.md](docs/cli-and-troubleshooting.md) · [docs/enterprise.md](docs/enterprise.md) · [docs/gui-integration.md](docs/gui-integration.md)
 - [ARCHITECTURE.md](ARCHITECTURE.md) · [STABILITY.md](STABILITY.md) · [ROADMAP.md](ROADMAP.md) · [TRACKER.md](TRACKER.md) · [SHIPPED.md](SHIPPED.md) · [FEATURES.md](FEATURES.md) · [SKILL.md](skills/llama-mcp-setup/SKILL.md) · [CONTRIBUTING.md](CONTRIBUTING.md) · [SECURITY.md](SECURITY.md)
 
 MIT License: see [LICENSE](LICENSE).
