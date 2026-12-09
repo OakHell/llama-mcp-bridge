@@ -143,6 +143,23 @@ def parse_group_specs(groups: list[str] | None) -> dict[str, float]:
     return mapping
 
 
+def _format_line_ranges(lines: list[int]) -> str:
+    """Format sorted line numbers into compact ranges (e.g. '10-12, 15, 20-22')."""
+    if not lines:
+        return "none"
+    sorted_lines = sorted(set(lines))
+    ranges: list[str] = []
+    start = prev = sorted_lines[0]
+    for ln in sorted_lines[1:]:
+        if ln == prev + 1:
+            prev = ln
+        else:
+            ranges.append(f"{start}-{prev}" if start != prev else str(start))
+            start = prev = ln
+    ranges.append(f"{start}-{prev}" if start != prev else str(start))
+    return ", ".join(ranges)
+
+
 def check_coverage(
     coverage_path: Path,
     *,
@@ -180,6 +197,7 @@ def check_coverage(
 
     total_covered = 0
     total_items = 0
+    file_records: list[tuple[float, float, str, list[int], list[list[int]]]] = []
 
     for filename, info in sorted(files_dict.items()):
         p = Path(filename)
@@ -201,12 +219,28 @@ def check_coverage(
         total_covered += covered
         total_items += total
         pct = (100.0 * covered / total) if total > 0 else float(info.get("summary", {}).get("percent_covered", 100.0))
+        file_records.append((pct, threshold, filename, miss_lines, miss_branches))
         if pct < threshold:
-            failures.append(f"{filename}: {pct:.2f}% < {threshold:.2f}%")
+            arcs = ", ".join(f"{br[0]}->{br[1]}" for br in miss_branches[:15])
+            if len(miss_branches) > 15:
+                arcs += f" (+{len(miss_branches) - 15} more)"
+            failures.append(
+                f"{filename}: {pct:.2f}% < {threshold:.2f}%\n"
+                f"  missing_lines: {_format_line_ranges(miss_lines)}\n"
+                f"  missing_branches: {arcs or 'none'}"
+            )
 
     total_pct = (100.0 * total_covered / total_items) if total_items > 0 else float(data.get("totals", {}).get("percent_covered", 100.0))
     if total_pct < min_total:
+        only_total_failed = len(failures) == 0
         failures.insert(0, f"Total OS-aware coverage {total_pct:.2f}% < {min_total:.2f}%")
+        if only_total_failed:
+            for pct, _thr, filename, miss_lines, miss_branches in sorted(file_records, key=lambda r: r[0]):
+                if miss_lines or miss_branches:
+                    arcs = ", ".join(f"{br[0]}->{br[1]}" for br in miss_branches[:10])
+                    failures.append(
+                        f"  {filename} ({pct:.2f}%): lines=[{_format_line_ranges(miss_lines)}] branches=[{arcs or 'none'}]"
+                    )
     return failures
 
 

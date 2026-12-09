@@ -128,3 +128,50 @@ def test_tools_example_ini_defaults_disabled_and_audit_event(tmp_path: Path) -> 
         assert ev["exit_code"] == 0
     finally:
         logger.close()
+
+
+def test_validate_arguments_types_and_load_edge_cases(tmp_path: Path) -> None:
+    """Cover integer/number/boolean/string/enum/pattern validation and load_custom_tools edge cases."""
+    from llama_mcp_bridge.custom_tools import (
+        CustomToolError,
+        CustomToolSpec,
+        load_custom_tools,
+        validate_tool_arguments,
+    )
+
+    schema = {
+        "properties": {
+            "count": {"type": "integer"},
+            "ratio": {"type": "number"},
+            "flag": {"type": "boolean"},
+            "mode": {"type": "string", "enum": ["fast", "safe"], "pattern": r"^[a-z]+$"},
+        }
+    }
+    spec = CustomToolSpec(name="t", command="echo", schema=schema)
+    ok = validate_tool_arguments(spec, {"count": 3, "ratio": 1.5, "flag": True, "mode": "fast"}, tmp_path)
+    assert ok == {"count": "3", "ratio": "1.5", "flag": "True", "mode": "fast"}
+
+    for bad in (
+        {"count": True},
+        {"ratio": True},
+        {"flag": "yes"},
+        {"mode": 123},
+        {"mode": "other"},
+        {"mode": "fast"},
+    ):
+        if bad == {"mode": "fast"}:
+            spec_pat = CustomToolSpec(name="t", command="echo", schema={"properties": {"mode": {"type": "string", "pattern": r"^[a-z]+$"}}})
+            with pytest.raises(CustomToolError, match="pattern"):
+                validate_tool_arguments(spec_pat, {"mode": "123"}, tmp_path)
+        else:
+            with pytest.raises(CustomToolError):
+                validate_tool_arguments(spec, bad, tmp_path)
+
+    ini = tmp_path / "tools.ini"
+    ini.write_text(
+        "[other]\nfoo = bar\n\n[tool:]\ncommand = echo\n\n[tool:nocmd]\nenabled = true\n\n[tool:badschema]\ncommand = echo\nschema = {not json\n",
+        encoding="utf-8",
+    )
+    loaded = load_custom_tools(ini)
+    assert list(loaded.keys()) == ["badschema"]
+    assert loaded["badschema"].schema == {}

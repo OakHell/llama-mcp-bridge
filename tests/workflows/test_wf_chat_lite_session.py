@@ -224,3 +224,52 @@ def test_sse_on_token_and_ipc_loop(tmp_path: Path) -> None:
     assert "token" in types
     assert "error" in types
     assert "done" in types
+
+    stdin2 = io.StringIO(
+        "{bad json\n"
+        + json.dumps({"cmd": "preset", "preset": "coder"})
+        + "\n"
+        + json.dumps({"cmd": "ctx", "ctx_size": 8192})
+        + "\n"
+        + json.dumps({"cmd": "quit"})
+        + "\n"
+    )
+    stdout2 = io.StringIO()
+    assert run_ipc_loop(session, stdin=stdin2, stdout=stdout2) == 0
+    assert session.preset == "coder"
+    assert session.ctx_size == 8192
+
+
+def test_tui_slash_commands_ctx_secrets_ls_find_tools(tmp_path: Path, capsys: object, monkeypatch: pytest.MonkeyPatch) -> None:
+    """Cover /ctx, /secrets, /ls, /find, /tools, /embeddings, /inspect, /clear, /history in chat_lite."""
+    from unittest.mock import patch
+
+    from llama_mcp_bridge.chat_lite import main as chat_main
+
+    (tmp_path / "models.ini").write_text("[*]\nctx-size = 8192\n\n[digest]\nmodel = d.gguf\n", encoding="utf-8")
+    (tmp_path / "bridge.ini").write_text(f"[bridge]\nworkspace = {tmp_path}\nmodels_ini = {tmp_path / 'models.ini'}\n", encoding="utf-8")
+    (tmp_path / "sample.py").write_text("def hello():\n    return 1\n", encoding="utf-8")
+    monkeypatch.setenv("LLAMA_MCP_HOME", str(tmp_path))
+
+    cmds = iter([
+        "/ctx 4096",
+        "/ctx reset",
+        "/ls",
+        "/find sample",
+        "/secrets list",
+        "/secrets clear",
+        "/tools",
+        "/embeddings off",
+        "/inspect off",
+        "/clear",
+        "/history",
+        "/quit",
+    ])
+    with (
+        patch("sys.stdin.isatty", return_value=True),
+        patch("builtins.input", side_effect=lambda *_a, **_kw: next(cmds)),
+    ):
+        rc = chat_main(["--session", "tui-slash", "--workspace", str(tmp_path), "--preset", "digest"])
+    assert rc == 0
+    out = capsys.readouterr().out  # type: ignore[attr-defined]
+    assert "4096" in out

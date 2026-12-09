@@ -442,7 +442,8 @@ class LlamaSupervisor:
                 if pid_path and pid_path.is_file():
                     try:
                         pid = int(pid_path.read_text(encoding="utf-8").strip())
-                        os.kill(pid, signal.SIGTERM)
+                        if isinstance(pid, int) and not isinstance(pid, bool) and pid > 1:
+                            os.kill(pid, signal.SIGTERM)
                         pid_path.unlink(missing_ok=True)
                         return True
                     except (OSError, ValueError):
@@ -457,7 +458,7 @@ class LlamaSupervisor:
 
             try:
                 # Send SIGTERM for graceful shutdown
-                if sys.platform != "win32":
+                if sys.platform != "win32" and isinstance(proc.pid, int) and not isinstance(proc.pid, bool) and proc.pid > 1:
                     os.killpg(proc.pid, signal.SIGTERM)
                 else:
                     proc.terminate()
@@ -467,7 +468,7 @@ class LlamaSupervisor:
                     proc.wait(timeout=10)
                 except subprocess.TimeoutExpired:
                     # Force kill if graceful shutdown fails
-                    if sys.platform != "win32":
+                    if sys.platform != "win32" and isinstance(proc.pid, int) and not isinstance(proc.pid, bool) and proc.pid > 1:
                         os.killpg(proc.pid, signal.SIGKILL)
                     else:
                         proc.kill()

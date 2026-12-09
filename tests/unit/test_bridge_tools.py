@@ -562,3 +562,44 @@ def test_ask_preset_empty_prompt_list_error(tmp_path: Path, monkeypatch: pytest.
     err = json.loads(ask_preset(preset="coder", prompt=[]))
     assert "error" in err
 
+
+def test_bridge_warmup_unload_and_output_path(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    """Cover warmup_model, unload_model, and ask_preset output_path branches in bridge.py."""
+    from unittest.mock import MagicMock, patch
+
+    from llama_mcp_bridge.bridge import unload_model, warmup_model
+
+    ini = tmp_path / "models.ini"
+    ini.write_text("[*]\n\n[digest]\nmodel = d.gguf\n", encoding="utf-8")
+    monkeypatch.setattr(
+        "llama_mcp_bridge.bridge.load_config",
+        lambda *a, **kw: BridgeConfig(workspace=str(tmp_path), models_ini=str(ini), sandbox_root=str(tmp_path)),
+    )
+
+    sup = MagicMock()
+    sup.ensure_running.return_value = True
+    ok_resp = MagicMock(status_code=200)
+    ok_resp.json.return_value = {"success": True}
+    with (
+        patch("llama_mcp_bridge.bridge.LlamaSupervisor", return_value=sup),
+        patch("llama_mcp_bridge.bridge.requests.post", return_value=ok_resp),
+    ):
+        w = json.loads(warmup_model("digest"))
+        assert w["ok"] is True
+        u = json.loads(unload_model("digest"))
+        assert u["ok"] is True
+
+    out_file = tmp_path / "out.txt"
+    with patch("llama_mcp_bridge.bridge.query_llama", return_value="saved content"):
+        res = ask_preset(preset="digest", prompt="hi", output_path=str(out_file), sandbox_root=str(tmp_path))
+    assert "Saved output" in res
+    assert out_file.read_text(encoding="utf-8") == "saved content"
+
+    (tmp_path / "a.py").write_text("x = 1\n", encoding="utf-8")
+    with (
+        patch("llama_mcp_bridge.discovery.chunk_files_for_budget", return_value=(["chunk1", "chunk2"], None)),
+        patch("llama_mcp_bridge.bridge.query_llama", side_effect=["part1", "part2", "final"]),
+    ):
+        chunked = ask_preset(preset="digest", prompt="sum", file_paths=[str(tmp_path / "a.py")], overflow_strategy="chunk")
+    assert "final" in chunked
+

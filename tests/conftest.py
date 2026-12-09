@@ -55,3 +55,16 @@ def _reset_global_singletons():
     bridge._LEASE_TRACKER = None
     bridge._MODELS_INI_STATE = None
     bridge._MODELS_INI_STAT_CACHE = None
+
+
+@pytest.fixture(autouse=True)
+def _block_real_os_signals(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Fail fast if any test calls os.kill or os.killpg without explicit mocking."""
+    import os
+
+    def _fail_signal(*_args: object, **_kwargs: object) -> None:
+        pytest.fail("Unmocked os.kill/os.killpg in test")
+
+    monkeypatch.setattr(os, "kill", _fail_signal)
+    if hasattr(os, "killpg"):
+        monkeypatch.setattr(os, "killpg", _fail_signal)

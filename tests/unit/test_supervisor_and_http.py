@@ -1175,3 +1175,100 @@ def test_supervisor_status_when_stopped_and_missing_binary(tmp_path: Path) -> No
     assert isinstance(status, dict)
     with patch("shutil.which", return_value=None):
         assert sup.ensure_running() is False
+
+
+def test_supervisor_start_overrides_oserror_and_stderr_tail(tmp_path: Path) -> None:
+    """Cover models_max/sleep_idle_seconds overrides, Popen OSError, and get_stderr_tail branches."""
+    from unittest.mock import patch
+
+    from llama_mcp_bridge.config import BridgeConfig
+    from llama_mcp_bridge.supervisor import LlamaSupervisor
+
+    models_ini = tmp_path / "models.ini"
+    models_ini.write_text("[*]\n\n[digest]\nmodel = /tmp/d.gguf\n", encoding="utf-8")
+    cfg = BridgeConfig(
+        workspace=str(tmp_path),
+        models_ini=str(models_ini),
+        llama_server_bin="llama-server",
+        host="127.0.0.1",
+        port=18081,
+        models_max=2,
+        sleep_idle_seconds=30,
+    )
+    sup = LlamaSupervisor(cfg)
+    with patch("subprocess.Popen", side_effect=OSError("boom")):
+        assert sup.ensure_running() is False
+        assert "Failed to start server" in sup._health_status.error_message
+
+    log_file = tmp_path / "llama-server.log"
+    log_file.write_text("line1\nline2\n", encoding="utf-8")
+    sup._log_path = log_file
+    assert "line2" in sup.get_stderr_tail()
+
+    sup._stderr_tail.append("tail_line")
+    assert "tail_line" in sup.get_stderr_tail()
+
+
+def test_supervisor_wait_for_healthy_and_ensure_running_branches(tmp_path: Path) -> None:
+    """Cover _wait_for_healthy success/timeout, _ensure_process_exists, and ensure_running branches."""
+    from unittest.mock import MagicMock, patch
+
+    from llama_mcp_bridge.config import BridgeConfig
+    from llama_mcp_bridge.supervisor import LlamaSupervisor
+
+    models_ini = tmp_path / "models.ini"
+    models_ini.write_text("[*]\n\n[digest]\nmodel = /tmp/d.gguf\n", encoding="utf-8")
+    cfg = BridgeConfig(workspace=str(tmp_path), models_ini=str(models_ini), host="127.0.0.1", port=18082, auto_spawn=False)
+    sup = LlamaSupervisor(cfg)
+
+    with patch.object(sup, "_check_health", return_value=True):
+        assert sup._poll_until_healthy() is True
+        assert sup._health_status.is_healthy is True
+
+    sup.config.startup_timeout_seconds = 0.0
+    with (
+        patch.object(sup, "_check_health", return_value=False),
+        patch("llama_mcp_bridge.supervisor.time.sleep"),
+    ):
+        assert sup._poll_until_healthy() is False
+        assert "failed to become healthy" in sup._health_status.error_message
+
+    sup._process = MagicMock(poll=MagicMock(return_value=None))
+    assert sup._ensure_process_exists() is True
+
+    sup._health_status.is_healthy = True
+    assert sup.ensure_running() is True
+
+    sup._health_status.is_healthy = False
+    with patch.object(sup, "_check_health", return_value=False):
+        assert sup.ensure_running() is False
+        assert "Auto-spawn is disabled" in sup._health_status.error_message
+
+    with patch.object(sup, "stop") as m_stop_ctx:
+        with sup as entered:
+            assert entered is sup
+        m_stop_ctx.assert_called_once()
+
+    with patch.object(sup, "stop") as m_stop_r, patch.object(sup, "ensure_running", return_value=True) as m_ens_r:
+        assert sup.restart() is True
+        m_stop_r.assert_called_once()
+        m_ens_r.assert_called_once()
+
+    import subprocess
+
+    proc = MagicMock(pid=99999)
+    proc.poll.return_value = None
+    proc.wait.side_effect = [subprocess.TimeoutExpired("llama-server", 10), 0]
+    sup._process = proc
+    sup._running = True
+    with patch("os.killpg") as m_killpg:
+        assert sup.stop() is True
+        assert m_killpg.call_count == 2
+
+    pid_file = tmp_path / "llama-server.pid"
+    pid_file.write_text("99999", encoding="utf-8")
+    sup._process = None
+    with patch("os.kill") as m_kill:
+        assert sup.stop() is True
+        m_kill.assert_called_once()
+        assert not pid_file.exists()

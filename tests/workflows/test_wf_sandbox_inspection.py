@@ -353,3 +353,96 @@ def test_wf_secret_slices_eviction_and_chat_lite_e2e(tmp_path: Path) -> None:
         reply = session.send("check")
     assert reply == "ADMIN_PASSWORD=⟦SEC:1⟧"
     assert "bfdkbdshjf" not in session.session_path.read_text(encoding="utf-8")
+
+
+def test_inspector_parse_xml_and_json_action_edge_cases() -> None:
+    """Cover XML/JSON action parsing edge cases in inspector.py."""
+    from llama_mcp_bridge.inspector import _parse_action
+
+    obj, err = _parse_action("<tool_call><function=bogus></function></tool_call>")
+    assert obj is None and err is not None and "Unknown action" in err
+
+    obj2, err2 = _parse_action(
+        '<tool_call><function=read_slice><parameter=start_line>5</parameter><parameter=paths>["a.py"]</parameter></function></tool_call>'
+    )
+    assert err2 is None and obj2 == {"action": "read_slice", "start_line": 5, "paths": ["a.py"]}
+
+    obj3, err3 = _parse_action(
+        "<tool_call><function=search_code><parameter=paths>[bad</parameter></function></tool_call>"
+    )
+    assert err3 is None and obj3 == {"action": "search_code", "paths": ["[bad"]}
+
+    obj4, err4 = _parse_action('{"action": "read_slice", bad}')
+    assert obj4 is None and err4 is not None and "Malformed JSON" in err4
+
+    assert _parse_action("{not json}") == (None, None)
+    assert _parse_action('{"foo": 1}') == (None, None)
+
+
+def test_discovery_gitignore_edge_cases(tmp_path: Path) -> None:
+    """Cover _load_gitignore_spec OSError, _discover_ancestor_gitignores sandbox_root, and _is_gitignored global_specs."""
+    from unittest.mock import patch
+
+    import pathspec
+
+    from llama_mcp_bridge.discovery import (
+        _discover_ancestor_gitignores,
+        _is_gitignored,
+        _load_gitignore_spec,
+    )
+
+    gi = tmp_path / ".gitignore"
+    gi.write_text("*.tmp\n", encoding="utf-8")
+    with patch.object(Path, "read_text", side_effect=OSError("perm")):
+        assert _load_gitignore_spec(gi) is None
+
+    specs = _discover_ancestor_gitignores(tmp_path, sandbox_root=tmp_path)
+    assert isinstance(specs, list)
+
+    other_dir = tmp_path / "other"
+    other_dir.mkdir()
+    target = tmp_path / "app.tmp"
+    target.write_text("x", encoding="utf-8")
+    gspec = pathspec.GitIgnoreSpec.from_lines(["*.tmp"])
+    assert _is_gitignored(target, "app.tmp", False, [(other_dir.resolve(), gspec), (tmp_path.resolve(), gspec)], [gspec]) is True
+
+
+def test_expand_target_files_glob_and_gitignore_paths(tmp_path: Path) -> None:
+    """Cover _expand_target_files glob expansion, missing glob error, and gitignore_paths."""
+    from llama_mcp_bridge.discovery import _expand_target_files
+
+    (tmp_path / "a.py").write_text("print(1)\n", encoding="utf-8")
+    (tmp_path / "b.tmp").write_text("tmp\n", encoding="utf-8")
+    gi = tmp_path / "custom.gi"
+    gi.write_text("*.tmp\n", encoding="utf-8")
+
+    files, err = _expand_target_files([str(tmp_path / "*.py"), str(tmp_path / "*.tmp")], gitignore_paths=[str(gi)])
+    assert err is None
+    assert any(p.name == "a.py" for p in files)
+    assert not any(p.name == "b.tmp" for p in files)
+
+    files_bad_gi, err_gi = _expand_target_files([str(tmp_path / "a.py")], gitignore_paths=[str(tmp_path / "missing.gi")])
+    assert files_bad_gi == [] and err_gi is not None and "not found" in err_gi
+
+    files_no_glob, err_glob = _expand_target_files([str(tmp_path / "*.nope")])
+    assert files_no_glob == [] and err_glob is not None and "matched no files" in err_glob
+
+    from llama_mcp_bridge.discovery import merge_line_ranges, parse_file_slice_spec
+
+    assert parse_file_slice_spec("a.py:10-20") == ("a.py", 10, 20)
+    assert merge_line_ranges([(1, 5), (4, 8), (12, 15)]) == [(1, 8), (12, 15)]
+
+    from llama_mcp_bridge.discovery import resolve_safe_output_path
+
+    ok_out = resolve_safe_output_path("out/result.txt", tmp_path)
+    assert ok_out == tmp_path.resolve() / "out" / "result.txt"
+    ok_allowed = resolve_safe_output_path("out.txt", tmp_path, allowed_dirs=[tmp_path])
+    assert ok_allowed == tmp_path.resolve() / "out.txt"
+    with pytest.raises(ValueError, match="escapes"):
+        resolve_safe_output_path("../escape.txt", tmp_path)
+    with pytest.raises(ValueError, match="empty"):
+        resolve_safe_output_path("   ", tmp_path)
+
+    from llama_mcp_bridge.discovery import extract_implicit_search_query
+
+    assert extract_implicit_search_query("a") == ""
