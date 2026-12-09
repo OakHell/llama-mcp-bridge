@@ -1,5 +1,13 @@
 # Changelog
 
+## [1.12.0] - 2026-12-09
+- **Added (`B27`, `F47`–`F52`):**
+  - 5-pass modality-permutative `llama-mcp-install --profile` with Pass 1 `cold_load_s` isolation, `timings.predicted_per_second` vs. detected HTTP `tok/s`, `--cooldown`, `--presets`, `--quick`, sparklines/bars, and any-keypress-cancels auto-closing tuner (`B27`).
+  - Multi-GPU `compute_effective_rig_tier()` and `resolve_effective_preset_tier()` across `isolated`, `combined`, and `multi-server` topologies (`F47`).
+  - Per-snippet BLAKE2b mini-hash `[STALE]`/`[BROKEN]` slice lifecycle (`F48`), TUI `/folder` `.gitignore`-filtered expansion (`F49`), and headless `--ipc` JSON-lines + SSE `on_token` streaming (`F52`).
+  - Canonical/BYO `draft-model` pairing, `validate_draft_compatibility()`, and `--verify-draft` (`F50`), plus pre-work `llama-mcp-models --bench` KV-cache/recall benchmark (`F51`).
+  - OS-aware 85% per-file / 90% total branch coverage gate (`scripts/check_per_file_coverage.py`).
+
 ## [1.11.0] - 2026-12-07
 
 - **Added:** In-memory `SecretVault` and `secret_slices` (`secrets.py`, `hygiene.py`, `bridge.py`, `chat_lite.py` `/secrets`) with out-of-sandbox/symlink single-file read isolation, key-preserving deterministic redaction (`⟦SEC:n⟧`), automatic `file_slices` secret eviction with `inspect_mode`/`custom_tools` suspension penalties, and enterprise `unsafe_secret_in_file_slice` audit flagging.

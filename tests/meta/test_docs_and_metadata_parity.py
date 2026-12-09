@@ -36,6 +36,10 @@ def test_version_parity_across_server_json_roadmap_and_wheel_docs() -> None:
     for match in re.findall(r"llama_mcp_bridge-([0-9]+\.[0-9]+\.[0-9]+)-py3-none-any\.whl", wheel_doc):
         assert match == version
 
+    major_minor = ".".join(version.split(".")[:2])
+    security_doc = (ROOT / "SECURITY.md").read_text(encoding="utf-8")
+    assert f"`{major_minor}.x`" in security_doc, f"SECURITY.md missing supported version {major_minor}.x"
+
 
 def test_no_stale_dynamic_per_preset_tool_references_in_docs() -> None:
     doc_paths = [

@@ -2,6 +2,9 @@
 
 For upcoming milestones, see [ROADMAP.md](ROADMAP.md). For the full issue and feature checklist, see [TRACKER.md](TRACKER.md).
 
+### `v1.12.0` — Stateful Slice Integrity, TUI `/folder`, Multi-GPU Tiering, 5-Pass Profiling/Benchmarks, `draft-model` & `--ipc` (Shipped)
+Added 5-pass modality-permutative `--profile` with cold-load isolation and thermal cool-down (`B27`), multi-GPU `effective_preset_tier` resolution (`F47`), BLAKE2b `[STALE]`/`[BROKEN]` slice lifecycle (`F48`), TUI `/folder` expansion (`F49`), canonical/BYO `draft-model` pairing & `--verify-draft` (`F50`), pre-work `--bench` KV-cache/recall suite (`F51`), headless `--ipc` JSON-lines + SSE `on_token` streaming (`F52`), and OS-aware 85/90 coverage enforcement.
+
 ### `v1.11.0` — Transparent Deterministic Secret Redaction (`[SECRETS]`) (Shipped)
 Added `secrets.py` (`SecretVault`, `prepare_secret_request`) for single-file, non-traversing `secret_slices` inspection (including out-of-sandbox and symlinked `.env`/`.pem`/`.key` files), deterministic `⟦SEC:n⟧` egress redaction with dictionary-free structural collision guards, automatic `file_paths` secret eviction penalties (forcing `inspect_mode=False`, suspending `custom_tools`, emitting penalty warnings, and logging `unsafe_secret_in_file_slice` in `AuditLogger`), and `llama-mcp-chat` `/secrets` + `session.json` disk scrubbing.
 
