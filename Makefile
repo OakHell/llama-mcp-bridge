@@ -5,7 +5,7 @@ PYTHON ?= python
 
 test:
 	$(UV) pytest -v --cov=llama_mcp_bridge --cov-branch --cov-report=json --cov-report=term-missing
-	$(UV) $(PYTHON) scripts/check_per_file_coverage.py --min-file 75 --min-total 80 --group 85:supervisor.py,custom_tools.py,inspector.py,discovery.py
+	$(UV) $(PYTHON) scripts/check_per_file_coverage.py --min-file 75 --min-total 80 --group 85:supervisor.py,custom_tools.py,inspector.py,discovery.py,models_cli.py,gguf_header.py,ollama_import.py,lmstudio_import.py,hardware.py,presets.py
 
 lint:
 	$(UV) ruff check .

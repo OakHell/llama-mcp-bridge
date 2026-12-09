@@ -95,3 +95,145 @@ def test_models_cli_import_lmstudio_and_prune_links(tmp_path: Path, monkeypatch)
     models_main()
     monkeypatch.setattr("sys.argv", ["llama-mcp-models", "--dir", str(ws), "--prune-links", "list"])
     models_main()
+
+
+def test_lmstudio_resolve_dir_missing_corrupt_gguf_and_dry_run(tmp_path: Path, monkeypatch) -> None:
+    from llama_mcp_bridge.hardware import SystemProfile
+    from llama_mcp_bridge.lmstudio_import import import_lmstudio_models, resolve_lmstudio_models_dir
+
+    monkeypatch.delenv("LMSTUDIO_MODELS_DIR", raising=False)
+    monkeypatch.setenv("HOME", str(tmp_path))
+    monkeypatch.setenv("USERPROFILE", str(tmp_path / "winhome"))
+    assert resolve_lmstudio_models_dir(None) is None
+
+    lms_home = tmp_path / ".lmstudio" / "models"
+    lms_home.mkdir(parents=True)
+    assert resolve_lmstudio_models_dir(None) == lms_home
+
+    profile = SystemProfile(
+        os_name="linux",
+        arch="x86_64",
+        gpu_vendor="nvidia",
+        gpu_name="RTX 4060",
+        vram_gb=8.0,
+        compute_cap="8.9",
+        distro_family="ubuntu",
+        tier="8gb",
+    )
+    empty_home = tmp_path / "empty_home"
+    empty_home.mkdir()
+    monkeypatch.setenv("HOME", str(empty_home))
+    monkeypatch.delenv("USERPROFILE", raising=False)
+    missing_rep = import_lmstudio_models(
+        models_dir=tmp_path / "models",
+        models_ini=tmp_path / "models.ini",
+        profile=profile,
+        lmstudio_dir=None,
+    )
+    assert "LM Studio models directory not found." in missing_rep.warnings
+
+    repo = lms_home / "pub" / "broken-repo"
+    repo.mkdir(parents=True)
+    (repo / "broken.gguf").write_bytes(b"BAD!")
+    dry_rep = import_lmstudio_models(
+        models_dir=tmp_path / "models",
+        models_ini=tmp_path / "models.ini",
+        profile=profile,
+        lmstudio_dir=lms_home,
+        dry_run=True,
+    )
+    assert len(dry_rep.skipped) == 1
+    assert dry_rep.skipped[0][0] == "broken"
+    assert not (tmp_path / "models").exists()
+
+
+def test_ollama_import_helpers_system_layer_and_missing_projector(tmp_path: Path) -> None:
+    import json
+    import struct
+
+    from llama_mcp_bridge.hardware import SystemProfile
+    from llama_mcp_bridge.ollama_import import (
+        _create_symlink,
+        _digest_to_blob_path,
+        _manifest_model_and_tag,
+        import_ollama_models,
+    )
+
+    assert _digest_to_blob_path(tmp_path, "nocolon") is None
+    assert _digest_to_blob_path(tmp_path, "sha256:") is None
+    manifests_root = tmp_path / "manifests"
+    manifests_root.mkdir()
+    assert _manifest_model_and_tag(manifests_root / "my-model", manifests_root) == ("my-model", "latest")
+
+    target_a = tmp_path / "a.bin"
+    target_b = tmp_path / "b.bin"
+    target_a.write_bytes(b"a")
+    target_b.write_bytes(b"b")
+    link = tmp_path / "link.bin"
+    _create_symlink(target_a, link)
+    _create_symlink(target_a, link)  # same target -> no-op
+    _create_symlink(target_b, link)  # different target -> replaced
+    assert link.resolve() == target_b.resolve()
+
+    reg = tmp_path / "regular.bin"
+    reg.write_bytes(b"reg")
+    try:
+        _create_symlink(target_a, reg)
+        raise AssertionError("Expected FileExistsError")
+    except FileExistsError:
+        pass
+
+    ollama_dir = tmp_path / "ollama"
+    blobs = ollama_dir / "blobs"
+    blobs.mkdir(parents=True)
+    key = b"general.architecture"
+    val = b"llama"
+    k2 = b"llama.block_count"
+    gguf_bytes = (
+        b"GGUF"
+        + struct.pack("<IQQ", 3, 0, 2)
+        + struct.pack("<Q", len(key))
+        + key
+        + struct.pack("<I", 8)
+        + struct.pack("<Q", len(val))
+        + val
+        + struct.pack("<Q", len(k2))
+        + k2
+        + struct.pack("<II", 4, 32)
+    )
+    (blobs / "sha256-model1").write_bytes(gguf_bytes)
+    (blobs / "sha256-sys1").write_text("You are helpful.", encoding="utf-8")
+
+    man_dir = ollama_dir / "manifests" / "registry.ollama.ai" / "library" / "mymodel"
+    man_dir.mkdir(parents=True)
+    (man_dir / "latest").write_text(
+        json.dumps(
+            {
+                "layers": [
+                    {"mediaType": "application/vnd.ollama.image.model", "digest": "sha256:model1"},
+                    {"mediaType": "application/vnd.ollama.image.projector", "digest": "sha256:missingproj"},
+                    {"mediaType": "application/vnd.ollama.image.system", "digest": "sha256:sys1"},
+                ]
+            }
+        ),
+        encoding="utf-8",
+    )
+
+    profile = SystemProfile(
+        os_name="linux",
+        arch="x86_64",
+        gpu_vendor="nvidia",
+        gpu_name="RTX 4060",
+        vram_gb=8.0,
+        compute_cap="8.9",
+        distro_family="ubuntu",
+        tier="8gb",
+    )
+    rep = import_ollama_models(
+        models_dir=tmp_path / "models",
+        models_ini=tmp_path / "models.ini",
+        profile=profile,
+        ollama_dir=ollama_dir,
+        dry_run=False,
+    )
+    assert len(rep.imported) == 1

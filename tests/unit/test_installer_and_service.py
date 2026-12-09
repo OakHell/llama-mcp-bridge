@@ -2495,3 +2495,143 @@ def test_e12_chaos_mid_part_drop_and_server_kill_recovery(tmp_path: Path) -> Non
     sup._process = dead_proc
     assert sup._is_process_running() is False
 
+
+def test_models_cli_non_tty_selector_and_custom_model_hf_and_file_branches(tmp_path: Path, monkeypatch) -> None:
+    import struct
+    from unittest.mock import patch
+
+    from llama_mcp_bridge.hardware import SystemProfile
+    from llama_mcp_bridge.models_cli import _handle_custom_add, select_presets_interactive
+    from llama_mcp_bridge.presets import _VALID_PRESETS, resolve_preset_metadata
+
+    profile = SystemProfile(
+        os_name="linux",
+        arch="x86_64",
+        gpu_vendor="nvidia",
+        gpu_name="RTX 4060",
+        vram_gb=8.0,
+        compute_cap="8.9",
+        distro_family="ubuntu",
+        tier="8gb",
+    )
+    monkeypatch.setattr("sys.stdin.isatty", lambda: False)
+    with patch("llama_mcp_bridge.models_cli.Prompt.ask", return_value=""):
+        assert select_presets_interactive(profile, initial_selected=["digest"]) == ["digest"]
+    with patch("llama_mcp_bridge.models_cli.Prompt.ask", return_value="1,coder"):
+        chosen = select_presets_interactive(profile)
+        assert _VALID_PRESETS[0] in chosen and "coder" in chosen
+
+    models_dir = tmp_path / "models"
+    models_ini = tmp_path / "models.ini"
+    models_ini.write_text("[*]\nsystem-prompt-file = sp.txt\n", encoding="utf-8")
+    (tmp_path / "sp.txt").write_text("Global SP", encoding="utf-8")
+
+    # presets.py: resolve_preset_metadata fallback to global system-prompt-file
+    meta = resolve_preset_metadata(models_ini, "unknown_preset")
+    assert meta["system_prompt"] == "Global SP"
+    assert resolve_preset_metadata(models_ini, "unknown_preset", system_prompt="Override")["system_prompt"] == "Override"
+
+    # _handle_custom_add --hf + dry_run
+    with (
+        patch("llama_mcp_bridge.models_cli.resolve_hf_gguf_repo", return_value=("org/repo", "m.gguf", "mmproj.gguf")),
+        patch("llama_mcp_bridge.models_cli._download_spec_list") as mock_dl,
+    ):
+        _handle_custom_add(
+            models_ini=models_ini,
+            models_dir=models_dir,
+            profile=profile,
+            residency="stingy",
+            preset_name="my-hf",
+            hf_spec="org/repo",
+            file_path=None,
+            mmproj_hint=None,
+            dry_run=True,
+        )
+        mock_dl.assert_called_once()
+
+    # _handle_custom_add --file + missing mmproj_hint -> FileNotFoundError
+    gguf = tmp_path / "local.gguf"
+    gguf.write_bytes(b"GGUF" + struct.pack("<IQQ", 3, 0, 0))
+    with pytest.raises(FileNotFoundError, match="Local mmproj file not found"):
+        _handle_custom_add(
+            models_ini=models_ini,
+            models_dir=models_dir,
+            profile=profile,
+            residency="stingy",
+            preset_name="my-local",
+            hf_spec=None,
+            file_path=str(gguf),
+            mmproj_hint=str(tmp_path / "missing_mmproj.gguf"),
+            dry_run=False,
+        )
+
+    # _handle_custom_add --file + valid mmproj_hint
+    mm = tmp_path / "mmproj.gguf"
+    mm.write_bytes(b"GGUF" + struct.pack("<IQQ", 3, 0, 0))
+    _handle_custom_add(
+        models_ini=models_ini,
+        models_dir=models_dir,
+        profile=profile,
+        residency="stingy",
+        preset_name="my-local",
+        hf_spec=None,
+        file_path=str(gguf),
+        mmproj_hint=str(mm),
+        dry_run=False,
+    )
+    assert (models_dir / "mmproj.gguf").exists()
+
+
+def test_models_cli_interactive_add_remove_and_no_changes(tmp_path: Path, monkeypatch) -> None:
+    from unittest.mock import patch
+
+    from llama_mcp_bridge.models_cli import _read_key, run_multi_gpu_wizard
+    from llama_mcp_bridge.models_cli import main as models_main
+
+    with (
+        patch("sys.stdin.fileno", return_value=0),
+        patch("termios.tcgetattr", return_value=[]),
+        patch("termios.tcsetattr"),
+        patch("tty.setraw"),
+        patch("sys.stdin.read", side_effect=["\x1b", "[A", "q"]),
+    ):
+        assert _read_key() == "UP"
+        assert _read_key() == "q"
+
+    assert run_multi_gpu_wizard([], no_prompt=True) == {}
+
+    class _MockGpu:
+        def __init__(self, name: str, vram: int, score: float) -> None:
+            self.device_type = "gpu"
+            self.backend = "cuda"
+            self.device_id = name
+            self.vram_total_mb = vram
+            self.compute_score = score
+
+    gpus = [_MockGpu("cuda:0", 8192, 1.0), _MockGpu("cuda:1", 16384, 2.0)]
+    with patch("builtins.input", return_value="3"):
+        assert run_multi_gpu_wizard(gpus, no_prompt=False) != {}
+    with patch("builtins.input", return_value="4"):
+        assert run_multi_gpu_wizard(gpus, no_prompt=False) == {}
+
+    ws = tmp_path / "ws"
+    ws.mkdir()
+    (ws / "bridge.ini").write_text(f"[bridge]\nworkspace = {ws}\nmodels_dir = {ws / 'models'}\n", encoding="utf-8")
+    (ws / "models.ini").write_text("[*]\n\n[digest]\nmodel = digest.gguf\n", encoding="utf-8")
+    monkeypatch.setenv("LLAMA_MCP_HOME", str(ws))
+
+    # 1. Add coder and remove digest
+    monkeypatch.setattr("sys.argv", ["llama-mcp-models", "--dir", str(ws), "--yes"])
+    with (
+        patch("llama_mcp_bridge.models_cli.select_presets_interactive", return_value=["coder"]),
+        patch("llama_mcp_bridge.models_cli._download_tier_models"),
+        patch("llama_mcp_bridge.models_cli.materialize_server_models_ini"),
+    ):
+        models_main()
+
+    # 2. No changes
+    with (
+        patch("llama_mcp_bridge.models_cli.select_presets_interactive", return_value=["coder"]),
+    ):
+        models_main()
+

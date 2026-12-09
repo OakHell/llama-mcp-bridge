@@ -753,3 +753,72 @@ def test_hardware_unknown_residency_snapshot() -> None:
 
     with pytest.raises(ValueError, match="Invalid residency"):
         get_hardware_snapshot("unknown_residency")
+
+
+def test_hardware_distro_fallback_and_gpu_probes(monkeypatch) -> None:
+    import io
+    from unittest.mock import MagicMock, patch
+
+    from llama_mcp_bridge.hardware import (
+        _detect_distro_family,
+        _probe_amd,
+        _probe_apple,
+        _probe_intel_or_vulkan,
+    )
+
+    with patch("llama_mcp_bridge.hardware.platform.freedesktop_os_release", side_effect=OSError("missing")):
+        for content, expected in [
+            ("ID=debian\n", "debian"),
+            ("ID=fedora\n", "rhel"),
+            ("ID=arch\n", "arch"),
+            ("ID=alpine\n", "linux"),
+        ]:
+            with patch("builtins.open", return_value=io.StringIO(content)):
+                assert _detect_distro_family() == expected
+
+    with patch(
+        "llama_mcp_bridge.hardware.subprocess.run",
+        return_value=MagicMock(returncode=0, stdout="card,VRAM Total Memory (B)\ncard0,8589934592\n"),
+    ):
+        assert _probe_amd() == ("AMD ROCm", 8.0)
+
+    with patch("llama_mcp_bridge.hardware.subprocess.run", side_effect=OSError("no sysctl")):
+        assert _probe_apple() is None
+
+    with patch(
+        "llama_mcp_bridge.hardware.subprocess.run",
+        return_value=MagicMock(returncode=0, stdout="00:02.0 VGA compatible controller: Intel\n"),
+    ):
+        assert _probe_intel_or_vulkan() == ("Intel", 0.0)
+
+
+def test_gguf_header_skip_and_string_safety_bounds() -> None:
+    import io
+    import struct
+
+    from llama_mcp_bridge.gguf_header import _TYPE_ARRAY, _TYPE_STRING, _read_string, _skip_value
+
+    with pytest.raises(ValueError, match="exceeds safety bound"):
+        _read_string(io.BytesIO(struct.pack("<Q", 20 * 1024 * 1024)))
+
+    # _skip_value scalar + EOF
+    _skip_value(io.BytesIO(struct.pack("<I", 42)), 4, file_size=4)
+    with pytest.raises(ValueError, match="Unexpected EOF"):
+        _skip_value(io.BytesIO(b"\x01\x02"), 4, file_size=2)
+
+    # _skip_value string + oversized + EOF
+    _skip_value(io.BytesIO(struct.pack("<Q", 3) + b"abc"), _TYPE_STRING, file_size=11)
+    with pytest.raises(ValueError, match="exceeds safety bound"):
+        _skip_value(io.BytesIO(struct.pack("<Q", 20 * 1024 * 1024)), _TYPE_STRING)
+    with pytest.raises(ValueError, match="Unexpected EOF"):
+        _skip_value(io.BytesIO(struct.pack("<Q", 10) + b"ab"), _TYPE_STRING, file_size=10)
+
+    # _skip_value array: scalar EOF, array of strings, oversized count, unsupported type
+    with pytest.raises(ValueError, match="Unexpected EOF"):
+        _skip_value(io.BytesIO(struct.pack("<IQ", 4, 10)), _TYPE_ARRAY, file_size=12)
+    with pytest.raises(ValueError, match="exceeds safety bound"):
+        _skip_value(io.BytesIO(struct.pack("<IQ", 4, 2_000_000)), _TYPE_ARRAY)
+    arr_str = struct.pack("<IQ", _TYPE_STRING, 1) + struct.pack("<Q", 2) + b"hi"
+    _skip_value(io.BytesIO(arr_str), _TYPE_ARRAY, file_size=len(arr_str))
+    with pytest.raises(ValueError, match="Unsupported GGUF metadata value type"):
+        _skip_value(io.BytesIO(b""), 999)
