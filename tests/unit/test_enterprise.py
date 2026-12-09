@@ -377,3 +377,86 @@ def test_enterprise_audit_policy_admin_and_tenant_100pct(
         resolve_tenant_workspace(tmp_path, "../bad")
     with pytest.raises(ValueError, match="Invalid tenant"):
         resolve_tenant_workspace(tmp_path, "   ")
+
+
+def test_check_per_file_coverage_normalizes_windows_backslashes(tmp_path: Path) -> None:
+    """Verify check_per_file_coverage.py matches Windows backslash paths against forward-slash --group rules."""
+    import json
+    import sys
+
+    sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "scripts"))
+    try:
+        from check_per_file_coverage import check_coverage
+    finally:
+        sys.path.pop(0)
+
+    cov_json = tmp_path / "coverage.json"
+    cov_json.write_text(
+        json.dumps(
+            {
+                "files": {
+                    r"src\llama_mcp_bridge\enterprise\audit.py": {
+                        "executed_lines": [1, 2, 3, 4],
+                        "missing_lines": [],
+                        "executed_branches": [],
+                        "missing_branches": [],
+                    },
+                    r"src\llama_mcp_bridge\enterprise\tenant.py": {
+                        "executed_lines": [1, 2, 3, 4],
+                        "missing_lines": [],
+                        "executed_branches": [],
+                        "missing_branches": [],
+                    },
+                }
+            }
+        ),
+        encoding="utf-8",
+    )
+    rc = check_coverage(
+        cov_json,
+        min_file=85.0,
+        min_total=90.0,
+        groups=[
+            "95:src/llama_mcp_bridge/enterprise",
+            "100:src/llama_mcp_bridge/enterprise/audit.py",
+        ],
+    )
+    assert rc == []
+
+
+def test_enterprise_tenant_advisory_lock_posix_and_windows_branches(tmp_path: Path) -> None:
+    """Exercise advisory_file_lock on both nt (msvcrt) and posix (fcntl) across all platforms."""
+    import sys
+    from types import SimpleNamespace
+    from unittest.mock import patch
+
+    from llama_mcp_bridge.enterprise.tenant import advisory_file_lock
+
+    lock_file = tmp_path / "locks" / "t1.lock"
+    calls: list[str] = []
+    fake_msvcrt = SimpleNamespace(
+        LK_LOCK=1,
+        LK_UNLCK=2,
+        locking=lambda _fd, mode, _n: calls.append(f"msvcrt:{mode}"),
+    )
+    with (
+        patch("llama_mcp_bridge.enterprise.tenant.os.name", "nt"),
+        patch.dict(sys.modules, {"msvcrt": fake_msvcrt}),
+        advisory_file_lock(lock_file),
+    ):
+        calls.append("inside_nt")
+    assert calls == ["msvcrt:1", "inside_nt", "msvcrt:2"]
+
+    posix_calls: list[str] = []
+    fake_fcntl = SimpleNamespace(
+        LOCK_EX=2,
+        LOCK_UN=8,
+        flock=lambda _fd, mode: posix_calls.append(f"fcntl:{mode}"),
+    )
+    with (
+        patch("llama_mcp_bridge.enterprise.tenant.os.name", "posix"),
+        patch.dict(sys.modules, {"fcntl": fake_fcntl}),
+        advisory_file_lock(lock_file),
+    ):
+        posix_calls.append("inside_posix")
+    assert posix_calls == ["fcntl:2", "inside_posix", "fcntl:8"]

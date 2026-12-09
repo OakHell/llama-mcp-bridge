@@ -177,7 +177,7 @@ def check_coverage(
     sys_name = host_system or platform.system()
     group_map = parse_group_specs(groups)
 
-    files_dict = data.get("files", {})
+    files_dict = {fn.replace("\\", "/"): info for fn, info in data.get("files", {}).items()}
     key_to_files: dict[str, list[str]] = {}
     for filename in sorted(files_dict.keys()):
         p = Path(filename)
@@ -188,8 +188,9 @@ def check_coverage(
     file_thresholds: dict[str, float] = {}
     dir_rules: list[tuple[str, float]] = []
     exact_rules: list[tuple[str, float]] = []
-    for key, pct in group_map.items():
-        prefix = key.rstrip("/") + "/"
+    for raw_key, pct in group_map.items():
+        key = raw_key.replace("\\", "/").rstrip("/")
+        prefix = key + "/"
         if key not in key_to_files and any(fn.startswith(prefix) for fn in files_dict):
             dir_rules.append((prefix, pct))
         else:
