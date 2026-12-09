@@ -104,6 +104,7 @@ def test_lmstudio_resolve_dir_missing_corrupt_gguf_and_dry_run(tmp_path: Path, m
     monkeypatch.delenv("LMSTUDIO_MODELS_DIR", raising=False)
     monkeypatch.setenv("HOME", str(tmp_path))
     monkeypatch.setenv("USERPROFILE", str(tmp_path / "winhome"))
+    monkeypatch.setattr(Path, "home", classmethod(lambda cls: tmp_path))
     assert resolve_lmstudio_models_dir(None) is None
 
     lms_home = tmp_path / ".lmstudio" / "models"
@@ -124,6 +125,7 @@ def test_lmstudio_resolve_dir_missing_corrupt_gguf_and_dry_run(tmp_path: Path, m
     empty_home.mkdir()
     monkeypatch.setenv("HOME", str(empty_home))
     monkeypatch.delenv("USERPROFILE", raising=False)
+    monkeypatch.setattr(Path, "home", classmethod(lambda cls: empty_home))
     missing_rep = import_lmstudio_models(
         models_dir=tmp_path / "models",
         models_ini=tmp_path / "models.ini",

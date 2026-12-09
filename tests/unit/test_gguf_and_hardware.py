@@ -766,7 +766,10 @@ def test_hardware_distro_fallback_and_gpu_probes(monkeypatch) -> None:
         _probe_intel_or_vulkan,
     )
 
-    with patch("llama_mcp_bridge.hardware.platform.freedesktop_os_release", side_effect=OSError("missing")):
+    with (
+        patch("llama_mcp_bridge.hardware.platform.system", return_value="Linux"),
+        patch("llama_mcp_bridge.hardware.platform.freedesktop_os_release", side_effect=OSError("missing")),
+    ):
         for content, expected in [
             ("ID=debian\n", "debian"),
             ("ID=fedora\n", "rhel"),

@@ -2583,20 +2583,22 @@ def test_models_cli_non_tty_selector_and_custom_model_hf_and_file_branches(tmp_p
 
 
 def test_models_cli_interactive_add_remove_and_no_changes(tmp_path: Path, monkeypatch) -> None:
+    import sys
     from unittest.mock import patch
 
     from llama_mcp_bridge.models_cli import _read_key, run_multi_gpu_wizard
     from llama_mcp_bridge.models_cli import main as models_main
 
-    with (
-        patch("sys.stdin.fileno", return_value=0),
-        patch("termios.tcgetattr", return_value=[]),
-        patch("termios.tcsetattr"),
-        patch("tty.setraw"),
-        patch("sys.stdin.read", side_effect=["\x1b", "[A", "q"]),
-    ):
-        assert _read_key() == "UP"
-        assert _read_key() == "q"
+    if sys.platform != "win32":
+        with (
+            patch("sys.stdin.fileno", return_value=0),
+            patch("termios.tcgetattr", return_value=[]),
+            patch("termios.tcsetattr"),
+            patch("tty.setraw"),
+            patch("sys.stdin.read", side_effect=["\x1b", "[A", "q"]),
+        ):
+            assert _read_key() == "UP"
+            assert _read_key() == "q"
 
     assert run_multi_gpu_wizard([], no_prompt=True) == {}
 
