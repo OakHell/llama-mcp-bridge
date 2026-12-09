@@ -460,3 +460,59 @@ def test_enterprise_tenant_advisory_lock_posix_and_windows_branches(tmp_path: Pa
     ):
         posix_calls.append("inside_posix")
     assert posix_calls == ["fcntl:2", "inside_posix", "fcntl:8"]
+
+
+def test_enterprise_tenant_symlink_guards_and_nonempty_lock(tmp_path: Path) -> None:
+    """Cover symlinked tenants_root/tenant_dir guards (lines 28-35) and non-empty nt lock (54->57)."""
+    import sys
+    from types import SimpleNamespace
+    from unittest.mock import patch
+
+    import pytest
+
+    from llama_mcp_bridge.enterprise.tenant import advisory_file_lock, resolve_tenant_workspace
+
+    target_dir = tmp_path / "real_target"
+    target_dir.mkdir()
+
+    # 1. Symlinked tenants_root
+    ws1 = tmp_path / "ws1"
+    ws1.mkdir()
+    (ws1 / "tenants").symlink_to(target_dir, target_is_directory=True)
+    with pytest.raises(ValueError, match="Refusing symlinked tenants root"):
+        resolve_tenant_workspace(ws1, "acme")
+
+    # 2. Symlinked tenant_dir before mkdir
+    ws2 = tmp_path / "ws2"
+    (ws2 / "tenants").mkdir(parents=True)
+    (ws2 / "tenants" / "acme").symlink_to(target_dir, target_is_directory=True)
+    with pytest.raises(ValueError, match="Refusing symlinked tenant directory"):
+        resolve_tenant_workspace(ws2, "acme")
+
+    # 3. Symlinked tenant_dir after mkdir (TOCTOU)
+    ws3 = tmp_path / "ws3"
+    ws3.mkdir()
+    orig_is_symlink = Path.is_symlink
+
+    def _toctou_symlink(self: Path) -> bool:
+        if self.name == "acme" and self.exists():
+            return True
+        return orig_is_symlink(self)
+
+    with (
+        patch.object(Path, "is_symlink", _toctou_symlink),
+        pytest.raises(ValueError, match="Refusing symlinked tenant directory"),
+    ):
+        resolve_tenant_workspace(ws3, "acme")
+
+    # 4. Non-empty lock file on nt (branch 54->57)
+    lock_file = tmp_path / "nonempty.lock"
+    lock_file.write_bytes(b"\x01")
+    fake_msvcrt = SimpleNamespace(LK_LOCK=1, LK_UNLCK=2, locking=lambda *_a: None)
+    with (
+        patch("llama_mcp_bridge.enterprise.tenant.os.name", "nt"),
+        patch.dict(sys.modules, {"msvcrt": fake_msvcrt}),
+        advisory_file_lock(lock_file),
+    ):
+        pass
+    assert lock_file.read_bytes() == b"\x01"
