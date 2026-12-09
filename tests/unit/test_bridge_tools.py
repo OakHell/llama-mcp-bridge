@@ -848,12 +848,15 @@ def test_bridge_file_context_and_hygiene_edge_branches(tmp_path: Path, monkeypat
         sup.stop()
     assert sup._process is None and mock_proc_nt.kill.called
 
+    import signal
+
     mock_proc_posix = MagicMock(pid=12345)
     mock_proc_posix.poll.return_value = None
     mock_proc_posix.wait.side_effect = [__import__("subprocess").TimeoutExpired("cmd", 1), None]
     sup._process = mock_proc_posix
     with (
-        patch("sys.platform", "linux"),
+        patch("os.name", "posix"),
+        patch.object(signal, "SIGKILL", 9, create=True),
         patch("os.killpg", create=True) as mock_kpg,
         patch("os.kill"),
     ):

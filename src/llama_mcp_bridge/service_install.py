@@ -98,7 +98,10 @@ def _extract_archive(
                     resolved_link = (base / m.linkname).resolve()
                     if not resolved_link.is_relative_to(resolved_dest):
                         raise ValueError(f"Unsafe tar symlink/link target outside dest_dir: {m.name} -> {m.linkname}")
-            tf.extractall(dest_dir)
+            if sys.version_info >= (3, 12):
+                tf.extractall(dest_dir, filter="tar")
+            else:
+                tf.extractall(dest_dir)
     else:
         raise ValueError(f"Unsupported archive format: {archive_path}")
 
