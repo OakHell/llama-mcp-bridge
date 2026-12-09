@@ -2874,3 +2874,66 @@ def test_diagnostics_and_installer_cli_branches(tmp_path: Path, monkeypatch) -> 
     ):
         install_main()
 
+
+def test_wait_with_idle_countdown_windows_and_posix(tmp_path: Path, monkeypatch) -> None:
+    import types
+    from unittest.mock import MagicMock, patch
+
+    from llama_mcp_bridge.config import load_config
+    from llama_mcp_bridge.diagnostics import _wait_with_idle_countdown, run_profile_benchmark
+
+    monkeypatch.setattr("sys.stdin.isatty", lambda: False)
+    assert _wait_with_idle_countdown(0.1) is False
+
+    monkeypatch.setattr("sys.stdin.isatty", lambda: True)
+    monkeypatch.setattr("sys.stdin.fileno", lambda: 0, raising=False)
+
+    # Windows (os.name == "nt") branch with stub msvcrt
+    msvcrt_stub = types.SimpleNamespace(kbhit=MagicMock(side_effect=[True]), getch=MagicMock(return_value=b"a"))
+    monkeypatch.setitem(sys.modules, "msvcrt", msvcrt_stub)
+    monkeypatch.setattr("os.name", "nt")
+    with patch("llama_mcp_bridge.diagnostics.time.monotonic", side_effect=[0.0, 0.05]):
+        assert _wait_with_idle_countdown(1.0) is True
+    msvcrt_stub.getch.assert_called_once()
+
+    msvcrt_timeout = types.SimpleNamespace(kbhit=MagicMock(return_value=False), getch=MagicMock())
+    monkeypatch.setitem(sys.modules, "msvcrt", msvcrt_timeout)
+    with (
+        patch("llama_mcp_bridge.diagnostics.time.monotonic", side_effect=[0.0, 0.05, 2.0]),
+        patch("llama_mcp_bridge.diagnostics.time.sleep"),
+    ):
+        assert _wait_with_idle_countdown(1.0) is False
+
+    # POSIX (os.name == "posix") branch with stub termios/tty/select
+    termios_stub = types.SimpleNamespace(
+        TCSADRAIN=1,
+        tcgetattr=MagicMock(return_value=[0]),
+        tcsetattr=MagicMock(),
+    )
+    tty_stub = types.SimpleNamespace(setcbreak=MagicMock())
+    monkeypatch.setitem(sys.modules, "termios", termios_stub)
+    monkeypatch.setitem(sys.modules, "tty", tty_stub)
+    monkeypatch.setattr("os.name", "posix")
+    with (
+        patch("select.select", return_value=([0], [], [])),
+        patch("os.read", return_value=b"x") as mock_read,
+    ):
+        assert _wait_with_idle_countdown(0.5) is True
+        mock_read.assert_called_once_with(0, 32)
+    with patch("select.select", return_value=([], [], [])):
+        assert _wait_with_idle_countdown(0.5) is False
+
+    # run_profile_benchmark missing models.ini & empty filtered presets
+    ws = tmp_path / "prof_ws"
+    ws.mkdir()
+    (ws / "bridge.ini").write_text(
+        f"[bridge]\nworkspace = {ws}\nmodels_ini = {ws / 'models.ini'}\n",
+        encoding="utf-8",
+    )
+    cfg = load_config(ws)
+    with pytest.raises(FileNotFoundError, match="models.ini not found"):
+        run_profile_benchmark(cfg)
+
+    (ws / "models.ini").write_text("[*]\n\n[digest]\nmodel = m.gguf\n", encoding="utf-8")
+    assert run_profile_benchmark(cfg, presets_filter=["nonexistent"]) == 1
+
