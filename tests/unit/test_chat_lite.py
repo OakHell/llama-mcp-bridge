@@ -432,3 +432,196 @@ def test_tui_context_meter_compress_floor_and_autocompact_lifecycle(
     disk_text = sec_session.session_path.read_text(encoding="utf-8")
     assert "bfdkbdshjf" not in disk_text
     assert "⟦SEC:1⟧" in disk_text
+
+
+def test_chat_loop_interactive_file_picker_and_unfile_commands(tmp_path: Path, monkeypatch) -> None:
+    import io
+    from unittest.mock import MagicMock, patch
+
+    from llama_mcp_bridge.chat_lite import main as chat_main
+
+    ws = tmp_path / "ws"
+    ws.mkdir()
+    (ws / "bridge.ini").write_text(
+        f"[bridge]\nworkspace = {ws}\nmodels_ini = {ws / 'models.ini'}\nport = 8080\n",
+        encoding="utf-8",
+    )
+    (ws / "models.ini").write_text("[*]\n\n[digest]\nmodel = m.gguf\n\n[coder]\nmodel = m2.gguf\n", encoding="utf-8")
+    (ws / "tools.ini").write_text("[echo]\ncommand = echo hi\nenabled = true\n", encoding="utf-8")
+    (ws / "hello.py").write_text("line1\nline2\nline3\n", encoding="utf-8")
+    sec_file = ws / "sec.env"
+    sec_file.write_text("API_KEY=demo_secret_val\n", encoding="utf-8")
+    monkeypatch.setenv("LLAMA_MCP_HOME", str(ws))
+    monkeypatch.setattr("sys.argv", ["llama-mcp-chat", "--session", "loop-test"])
+
+    prompt_inputs = [
+        "/help",
+        "/status",
+        "/preset",
+        "1",
+        "/preset coder",
+        "/workspace",
+        "/inspect",
+        "/inspect on",
+        "/inspect off",
+        "/inspect bad",
+        "/embeddings",
+        "/embeddings on",
+        "/embeddings off",
+        "/embeddings bad",
+        "/ls",
+        "/ls .",
+        "/files",
+        f"/secrets add {sec_file}",
+        "/secrets list",
+        "/secrets bad",
+        "/secrets clear",
+        "/tools",
+        "/ctx",
+        "/ctx bad",
+        "/ctx 100",
+        "/ctx 2k",
+        "/ctx 4096",
+        "/ctx reset",
+        "/compact",
+        "/compact bad",
+        "/compact 999999",
+        "/compact 512",
+        "/folder .",
+        "/folder nonexistent",
+        "/autocompact bad",
+        "/autocompact 999999",
+        "/autocompact 10",
+        "/file",       # opens workspace file table
+        "1:1-2",       # selects hello.py:1-2
+        "/unfile 1",   # removes by index
+        "/file",       # opens workspace file table again
+        "1",           # selects hello.py
+        "/unfile nope",  # non-matching
+        "/unfile",     # clears all
+        "/clear",
+        "/quit",
+    ]
+    mock_ps = MagicMock()
+    mock_ps.return_value.prompt.side_effect = prompt_inputs
+    stdin_buf = io.StringIO("\n".join(prompt_inputs) + "\n")
+    stdin_buf.isatty = lambda: True  # type: ignore[method-assign]
+    monkeypatch.setattr("sys.stdin", stdin_buf)
+    with (
+        patch("builtins.input", side_effect=["1"] + prompt_inputs),
+        patch("prompt_toolkit.PromptSession", mock_ps),
+        patch("llama_mcp_bridge.chat_lite.LlamaSupervisor"),
+    ):
+        chat_main()
+
+
+def test_chat_lite_ipc_commands_and_session_helpers(tmp_path: Path, monkeypatch) -> None:
+    import io
+    import json
+    from unittest.mock import patch
+
+    from llama_mcp_bridge.chat_lite import main as chat_main
+
+    ws = tmp_path / "ws"
+    ws.mkdir()
+    (ws / "bridge.ini").write_text(
+        f"[bridge]\nworkspace = {ws}\nmodels_ini = {ws / 'models.ini'}\nport = 8080\n",
+        encoding="utf-8",
+    )
+    (ws / "models.ini").write_text("[*]\n\n[digest]\nmodel = m.gguf\n", encoding="utf-8")
+    (ws / "hello.py").write_text("print('hi')\n", encoding="utf-8")
+    (ws / ".env").write_text("API_KEY=secret_val_12345\n", encoding="utf-8")
+    monkeypatch.setenv("LLAMA_MCP_HOME", str(ws))
+
+    ipc_lines = [
+        json.dumps({"cmd": "status"}),
+        json.dumps({"cmd": "preset", "preset": "digest"}),
+        json.dumps({"cmd": "ctx", "ctx": 4096}),
+        json.dumps({"cmd": "file", "path": "hello.py"}),
+        json.dumps({"cmd": "folder", "path": "."}),
+        json.dumps({"cmd": "secret", "path": ".env"}),
+        json.dumps({"cmd": "unknown_cmd"}),
+        json.dumps({"cmd": "quit"}),
+    ]
+    monkeypatch.setattr("sys.stdin", io.StringIO("\n".join(ipc_lines) + "\n"))
+    monkeypatch.setattr("sys.argv", ["llama-mcp-chat", "--ipc", "--preset", "digest", "--session", "ipc-test"])
+    with patch("llama_mcp_bridge.chat_lite.LlamaSupervisor"):
+        chat_main()
+
+
+def test_chat_session_streaming_error_and_persistence_branches(tmp_path: Path, monkeypatch) -> None:
+    from unittest.mock import MagicMock, patch
+
+    import requests as _req
+
+    from llama_mcp_bridge.chat_lite import ChatMessage, ChatSession
+
+    ws = tmp_path / "ws"
+    ws.mkdir()
+    (ws / "bridge.ini").write_text(
+        f"[bridge]\nworkspace = {ws}\nmodels_ini = {ws / 'models.ini'}\nport = 8080\n",
+        encoding="utf-8",
+    )
+    (ws / "models.ini").write_text("[*]\n\n[digest]\nmodel = m.gguf\n", encoding="utf-8")
+    monkeypatch.setenv("LLAMA_MCP_HOME", str(ws))
+
+    sess = ChatSession(workspace=ws, session_id="stream-test", preset="digest")
+    tokens: list[str] = []
+    sse_resp = MagicMock(status_code=200)
+    sse_resp.iter_lines.return_value = [
+        'data: {"choices": [{"delta": {"content": "Hello"}}]}',
+        'data: {"choices": [{"delta": {"content": " world"}}]}',
+        "data: [DONE]",
+    ]
+    with (
+        patch("llama_mcp_bridge.chat_lite.LlamaSupervisor"),
+        patch("requests.post", return_value=sse_resp),
+    ):
+        reply = sess._complete(
+            [ChatMessage(role="user", content="Hi")],
+            active_preset="digest",
+            server_url="http://127.0.0.1:8080",
+            api_key=None,
+            timeout_s=30.0,
+            on_token=tokens.append,
+        )
+    assert reply == "Hello world"
+    assert tokens == ["Hello", " world"]
+
+    with (
+        patch("llama_mcp_bridge.chat_lite.LlamaSupervisor"),
+        patch("requests.post", side_effect=_req.RequestException("conn err")),
+    ):
+        err_reply = sess.send("Hi again")
+    assert "Error" in err_reply or "conn err" in err_reply
+
+    sess.save()
+    loaded = ChatSession.load(ws, "stream-test")
+    assert loaded.session_id == "stream-test"
+
+    with (
+        patch("llama_mcp_bridge.chat_lite.LlamaSupervisor"),
+        patch(
+            "requests.post",
+            return_value=MagicMock(status_code=200, json=lambda: {"choices": [{"message": {"content": "world"}}]}),
+        ),
+    ):
+        assert "world" in sess.send("hello")
+
+    with (
+        patch("llama_mcp_bridge.chat_lite.LlamaSupervisor"),
+        patch("requests.post", return_value=MagicMock(status_code=500, text="server err")),
+    ):
+        assert "500" in sess.send("hello2") or "Error" in sess.send("hello2")
+
+    assert ChatSession.load(ws, "does-not-exist").session_id == "does-not-exist"
+
+    sess.autocompact_target = 5
+    with (
+        patch("llama_mcp_bridge.chat_lite.LlamaSupervisor"),
+        patch(
+            "requests.post",
+            return_value=MagicMock(status_code=200, json=lambda: {"choices": [{"message": {"content": "compact ok"}}]}),
+        ),
+    ):
+        assert "compact ok" in sess.send("another long message to trigger autocompact")

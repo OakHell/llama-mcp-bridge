@@ -603,3 +603,162 @@ def test_bridge_warmup_unload_and_output_path(tmp_path: Path, monkeypatch: pytes
         chunked = ask_preset(preset="digest", prompt="sum", file_paths=[str(tmp_path / "a.py")], overflow_strategy="chunk")
     assert "final" in chunked
 
+
+def test_bridge_query_llama_error_responses_and_main_warmup(tmp_path: Path, monkeypatch) -> None:
+    from unittest.mock import MagicMock, patch
+
+    from llama_mcp_bridge.bridge import main as bridge_main
+    from llama_mcp_bridge.bridge import query_llama
+
+    (tmp_path / "bridge.ini").write_text(
+        f"[bridge]\nworkspace = {tmp_path}\nmodels_ini = {tmp_path / 'models.ini'}\nport = 8080\n",
+        encoding="utf-8",
+    )
+    (tmp_path / "models.ini").write_text("[*]\n\n[digest]\nmodel = m.gguf\n", encoding="utf-8")
+    monkeypatch.setenv("LLAMA_MCP_HOME", str(tmp_path))
+
+    with (
+        patch("llama_mcp_bridge.bridge.LlamaSupervisor") as mock_sup,
+        patch("requests.post") as mock_post,
+    ):
+        mock_sup.return_value.ensure_running.return_value = None
+        mock_post.return_value = MagicMock(status_code=400, text="bad req")
+        assert "status 400" in query_llama("digest", "digest", "hi")
+
+        mock_post.return_value = MagicMock(status_code=200, json=lambda: {"choices": []})
+        assert "Empty choices array" in query_llama("digest", "digest", "hi")
+
+        mock_post.return_value = MagicMock(
+            status_code=200,
+            json=lambda: {"choices": [{"message": {"content": "", "reasoning_content": "thought"}}]},
+        )
+        assert "exhausted max_tokens" in query_llama("digest", "digest", "hi")
+
+        mock_post.return_value = MagicMock(
+            status_code=200,
+            json=lambda: {"choices": [{"message": {"content": ""}}]},
+        )
+        assert "Empty response content" in query_llama("digest", "digest", "hi")
+
+        mock_post.return_value = MagicMock(
+            status_code=200,
+            iter_lines=lambda decode_unicode=True: ["data: [DONE]"],
+        )
+        assert "Empty streamed response" in query_llama("digest", "digest", "hi", stream=True)
+
+    monkeypatch.setattr("sys.argv", ["llama-mcp-bridge", "--warmup", "digest"])
+    with (
+        patch("llama_mcp_bridge.bridge._register_configured_tools"),
+        patch("llama_mcp_bridge.bridge.run_warmup"),
+        patch("llama_mcp_bridge.bridge.mcp.run") as mock_run,
+    ):
+        bridge_main()
+        mock_run.assert_called_once()
+
+    import requests as _req
+
+    from llama_mcp_bridge.bridge import get_bridge_status, unload_model, warmup_model
+
+    (tmp_path / "models.ini").write_text(
+        "[*]\nmodels_max = 1\n\n[digest]\nmodel = m.gguf\n\n[embed]\nmodel = e.gguf\nembeddings = true\n",
+        encoding="utf-8",
+    )
+    with patch("llama_mcp_bridge.bridge.LlamaSupervisor") as mock_sup:
+        mock_sup.return_value.get_status.return_value = {
+            "healthy": True,
+            "configured_presets": ["digest", "embed"],
+            "loaded_models": ["coder"],
+        }
+        st = get_bridge_status()
+        assert "embedding_presets" in st
+        with patch("requests.post", side_effect=_req.RequestException("down")):
+            warmup_model("digest")
+            u_err = unload_model("coder")
+            assert "false" in u_err.lower() or "error" in u_err.lower()
+        with patch("requests.post", return_value=MagicMock(status_code=200)):
+            u_ok = unload_model("coder")
+            assert "true" in u_ok.lower() or "unloaded" in u_ok.lower()
+
+    (tmp_path / "bridge.ini").write_text(
+        f"[bridge]\nworkspace = {tmp_path}\nmodels_ini = {tmp_path / 'models.ini'}\nport = 8080\nallowed_presets = digest\n",
+        encoding="utf-8",
+    )
+    assert "Access denied" in ask_preset(preset="coder", prompt="hi")
+    with patch("llama_mcp_bridge.bridge.query_llama", return_value="ok"):
+        res_m = ask_preset(preset="digest", prompt="hi", sandbox_root=str(tmp_path), file_paths=["missing.py"])
+        assert "ok" in res_m
+
+    from llama_mcp_bridge.bridge import search_files
+
+    (tmp_path / "hello.py").write_text("def hello():\n    return 1\n", encoding="utf-8")
+    sf_ok = search_files(query="hello", file_paths=["hello.py"], sandbox_root=str(tmp_path))
+    assert "hello.py" in sf_ok
+    sf_bad = search_files(query="hello", file_paths=["missing.py"], sandbox_root=str(tmp_path / "nonexistent"))
+    assert isinstance(sf_bad, str)
+
+    from llama_mcp_bridge.bridge import run_warmup
+    from llama_mcp_bridge.config import load_config
+
+    with patch("llama_mcp_bridge.bridge.LlamaSupervisor") as mock_sup:
+        mock_sup.return_value.ensure_running.return_value = None
+        with patch("requests.post", return_value=MagicMock(status_code=200)):
+            run_warmup(load_config(), ["digest"])
+
+    with patch("llama_mcp_bridge.bridge.query_llama", return_value="ok"):
+        res_emb = ask_preset(
+            preset="digest",
+            prompt="hi",
+            sandbox_root=str(tmp_path),
+            file_paths=["hello.py"],
+            use_embeddings=True,
+        )
+        assert "ok" in res_emb
+
+    from llama_mcp_bridge.bridge import _query_llama_tts
+
+    tts_out = tmp_path / "out.wav"
+    with (
+        patch("llama_mcp_bridge.bridge.LlamaSupervisor") as mock_sup,
+        patch("requests.post", return_value=MagicMock(status_code=200, content=b"RIFF\x00\x00\x00\x00WAVE")),
+    ):
+        mock_sup.return_value.ensure_running.return_value = None
+        tts_res = _query_llama_tts("digest", "hello", tts_out)
+        assert "Saved" in tts_res or tts_out.is_file()
+
+    assert "Access denied" in _query_llama_tts("coder", "hello", tts_out)
+    with (
+        patch("llama_mcp_bridge.bridge.LlamaSupervisor") as mock_sup,
+        patch("requests.post", side_effect=_req.RequestException("tts down")),
+    ):
+        mock_sup.return_value.ensure_running.return_value = None
+        assert "failed" in _query_llama_tts("digest", "hello", tts_out).lower()
+
+    with (
+        patch("llama_mcp_bridge.bridge.LlamaSupervisor") as mock_sup,
+        patch("requests.post", return_value=MagicMock(status_code=500, text="tts err")),
+    ):
+        mock_sup.return_value.ensure_running.return_value = None
+        assert "500" in _query_llama_tts("digest", "hello", tts_out)
+
+    with (
+        patch("llama_mcp_bridge.bridge.LlamaSupervisor") as mock_sup,
+        patch("requests.post", return_value=MagicMock(status_code=404, text="not found")),
+    ):
+        mock_sup.return_value.ensure_running.return_value = None
+        assert "404" in _query_llama_tts("digest", "hello", tts_out)
+
+    from llama_mcp_bridge.bridge import _count_tokens_or_chars, _parse_sse_stream
+
+    assert _count_tokens_or_chars("", "http://127.0.0.1:8080") == 0
+
+    sse_resp = MagicMock()
+    sse_resp.iter_lines.return_value = [
+        "",
+        "event: ping",
+        "data: {bad_json",
+        'data: {"choices": [{"delta": {"reasoning_content": "r1"}}]}',
+        'data: {"choices": [{"delta": {"content": "c1"}}]}',
+        "data: [DONE]",
+    ]
+    assert "c1" in _parse_sse_stream(sse_resp, show_thinking=True)
+
