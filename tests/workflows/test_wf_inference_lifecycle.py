@@ -386,6 +386,7 @@ def test_wf_supervisor_warmup_unload_and_status_lifecycle(tmp_path: Path, monkey
     )
     sup = LlamaSupervisor(cfg)
     sup.stop()
+    assert isinstance(sup.get_status(), dict)
 
 
 def test_wf_bridge_warmup_and_unload_tools(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:

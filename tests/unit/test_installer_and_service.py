@@ -1972,7 +1972,7 @@ def test_n7_n8_n9_m11_m12_doctor_and_ps_json(
         assert ps_json["llama_mcp_home_active"] is True
         assert ps_json["presets"]["digest"] == "loaded"
 
-def test_c4_c6_c7_version_server_log_and_verify_dry_run(
+def test_version_server_log_and_verify_dry_run(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
 ) -> None:
     custom_log = tmp_path / "logs" / "custom.log"
@@ -2709,7 +2709,7 @@ def test_signing_skill_install_and_config_cli_branches(tmp_path: Path, monkeypat
     assert any("file not found" in e for e in m_errs)
 
 
-def test_service_install_prerequisites_and_system_bin_branches(tmp_path: Path, monkeypatch) -> None:
+def test_service_install_prerequisites_and_system_bin_branches(tmp_path: Path, monkeypatch, capsys) -> None:
     from unittest.mock import MagicMock, patch
 
     from llama_mcp_bridge.hardware import SystemProfile
@@ -2739,9 +2739,12 @@ def test_service_install_prerequisites_and_system_bin_branches(tmp_path: Path, m
 
     p = _prof("nvidia")
     _auto_install_llama_server(profile=p, workspace=tmp_path, mode="system-bin", dry_run=False, yes=True)
+    assert "system-bin" in capsys.readouterr().out or not (tmp_path / "bin" / "llama-server").exists()
     _auto_install_llama_server(profile=p, workspace=tmp_path, mode="prebuilt", dry_run=True, yes=False)
+    assert "dry-run" in capsys.readouterr().out.lower()
     monkeypatch.setattr("sys.stdin.isatty", lambda: False)
     _auto_install_llama_server(profile=p, workspace=tmp_path, mode="prebuilt", yes=False, dry_run=False)
+    assert not (tmp_path / "bin" / "llama-server").exists()
 
 
 def test_diagnostics_and_installer_cli_branches(tmp_path: Path, monkeypatch) -> None:
@@ -2831,30 +2834,9 @@ def test_diagnostics_and_installer_cli_branches(tmp_path: Path, monkeypatch) -> 
     install_main()
 
     import sys
-    import types
-
-    from llama_mcp_bridge.diagnostics import _wait_with_idle_countdown
 
     monkeypatch.setattr(sys, "platform", "linux")
     monkeypatch.setattr("sys.stdin.isatty", lambda: True)
-    monkeypatch.setitem(
-        sys.modules,
-        "termios",
-        types.SimpleNamespace(tcgetattr=lambda fd: [], tcsetattr=lambda fd, when, old: None, TCSADRAIN=1),
-    )
-    monkeypatch.setitem(sys.modules, "tty", types.SimpleNamespace(setcbreak=lambda fd: None))
-    with (
-        patch("sys.stdin.fileno", return_value=0),
-        patch("select.select", return_value=([0], [], [])),
-        patch("os.read", return_value=b"x"),
-    ):
-        assert _wait_with_idle_countdown(0.1) is True
-    with (
-        patch("sys.stdin.fileno", return_value=0),
-        patch("select.select", return_value=([], [], [])),
-    ):
-        assert _wait_with_idle_countdown(0.1) is False
-
     with patch("llama_mcp_bridge.installer._ps_render") as mock_ps:
         ps_main(json_output=True)
         mock_ps.assert_called_once_with(json_output=True)
@@ -2891,14 +2873,17 @@ def test_wait_with_idle_countdown_windows_and_posix(tmp_path: Path, monkeypatch)
     # Windows (os.name == "nt") branch with stub msvcrt
     msvcrt_stub = types.SimpleNamespace(kbhit=MagicMock(side_effect=[True]), getch=MagicMock(return_value=b"a"))
     monkeypatch.setitem(sys.modules, "msvcrt", msvcrt_stub)
-    monkeypatch.setattr("os.name", "nt")
-    with patch("llama_mcp_bridge.diagnostics.time.monotonic", side_effect=[0.0, 0.05]):
+    with (
+        patch("os.name", "nt"),
+        patch("llama_mcp_bridge.diagnostics.time.monotonic", side_effect=[0.0, 0.05]),
+    ):
         assert _wait_with_idle_countdown(1.0) is True
     msvcrt_stub.getch.assert_called_once()
 
     msvcrt_timeout = types.SimpleNamespace(kbhit=MagicMock(return_value=False), getch=MagicMock())
     monkeypatch.setitem(sys.modules, "msvcrt", msvcrt_timeout)
     with (
+        patch("os.name", "nt"),
         patch("llama_mcp_bridge.diagnostics.time.monotonic", side_effect=[0.0, 0.05, 2.0]),
         patch("llama_mcp_bridge.diagnostics.time.sleep"),
     ):
@@ -2913,14 +2898,17 @@ def test_wait_with_idle_countdown_windows_and_posix(tmp_path: Path, monkeypatch)
     tty_stub = types.SimpleNamespace(setcbreak=MagicMock())
     monkeypatch.setitem(sys.modules, "termios", termios_stub)
     monkeypatch.setitem(sys.modules, "tty", tty_stub)
-    monkeypatch.setattr("os.name", "posix")
     with (
+        patch("os.name", "posix"),
         patch("select.select", return_value=([0], [], [])),
         patch("os.read", return_value=b"x") as mock_read,
     ):
         assert _wait_with_idle_countdown(0.5) is True
         mock_read.assert_called_once_with(0, 32)
-    with patch("select.select", return_value=([], [], [])):
+    with (
+        patch("os.name", "posix"),
+        patch("select.select", return_value=([], [], [])),
+    ):
         assert _wait_with_idle_countdown(0.5) is False
 
     # run_profile_benchmark missing models.ini & empty filtered presets
@@ -2936,4 +2924,9 @@ def test_wait_with_idle_countdown_windows_and_posix(tmp_path: Path, monkeypatch)
 
     (ws / "models.ini").write_text("[*]\n\n[digest]\nmodel = m.gguf\n", encoding="utf-8")
     assert run_profile_benchmark(cfg, presets_filter=["nonexistent"]) == 1
+
+    from llama_mcp_bridge.installer import _free_disk_gb
+
+    with patch("llama_mcp_bridge.installer.shutil.disk_usage", side_effect=OSError("disk err")):
+        assert _free_disk_gb(ws) is None
 

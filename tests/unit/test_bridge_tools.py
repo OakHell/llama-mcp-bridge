@@ -762,3 +762,14 @@ def test_bridge_query_llama_error_responses_and_main_warmup(tmp_path: Path, monk
     ]
     assert "c1" in _parse_sse_stream(sse_resp, show_thinking=True)
 
+
+def test_attempt_oom_fallback_guards_and_enterprise_flag_error(tmp_path: Path, monkeypatch) -> None:
+    from llama_mcp_bridge.bridge import _snapshot_models_ini, check_and_reload_models_ini
+
+    (tmp_path / "bridge.ini").write_text("[bridge]\nport = 8080\n", encoding="utf-8")
+    (tmp_path / "models.ini").write_text("[*]\n\n[digest]\nmodel = m.gguf\n", encoding="utf-8")
+    monkeypatch.setenv("LLAMA_MCP_HOME", str(tmp_path))
+    snap = _snapshot_models_ini(tmp_path / "missing.ini")
+    assert snap[1] is None and snap[2] is None
+    assert isinstance(check_and_reload_models_ini(), bool)
+

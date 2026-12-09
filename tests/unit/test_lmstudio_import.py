@@ -95,6 +95,7 @@ def test_models_cli_import_lmstudio_and_prune_links(tmp_path: Path, monkeypatch)
     models_main()
     monkeypatch.setattr("sys.argv", ["llama-mcp-models", "--dir", str(ws), "--prune-links", "list"])
     models_main()
+    assert (ws / "models.ini").is_file()
 
 
 def test_lmstudio_resolve_dir_missing_corrupt_gguf_and_dry_run(tmp_path: Path, monkeypatch) -> None:

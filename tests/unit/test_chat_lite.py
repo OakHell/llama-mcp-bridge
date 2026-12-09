@@ -513,6 +513,7 @@ def test_chat_loop_interactive_file_picker_and_unfile_commands(tmp_path: Path, m
         patch("llama_mcp_bridge.chat_lite.LlamaSupervisor"),
     ):
         chat_main()
+    assert (ws / "sessions").is_dir()
 
 
 def test_chat_lite_ipc_commands_and_session_helpers(tmp_path: Path, monkeypatch) -> None:
@@ -547,6 +548,7 @@ def test_chat_lite_ipc_commands_and_session_helpers(tmp_path: Path, monkeypatch)
     monkeypatch.setattr("sys.argv", ["llama-mcp-chat", "--ipc", "--preset", "digest", "--session", "ipc-test"])
     with patch("llama_mcp_bridge.chat_lite.LlamaSupervisor"):
         chat_main()
+    assert (ws / "sessions").is_dir()
 
 
 def test_chat_session_streaming_error_and_persistence_branches(tmp_path: Path, monkeypatch) -> None:

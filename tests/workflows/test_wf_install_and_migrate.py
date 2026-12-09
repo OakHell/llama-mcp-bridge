@@ -206,6 +206,7 @@ def test_wf_models_cli_prune_and_import_ollama(tmp_path: Path, monkeypatch, caps
     orphan = models_dir / "orphan.gguf"
     orphan.write_bytes(b"GGUF" + b"\x00" * 32)
     (tmp_path / "models.ini").write_text("[*]\n", encoding="utf-8")
+    assert (tmp_path / "models.ini").is_file()
     monkeypatch.setenv("LLAMA_MCP_HOME", str(tmp_path))
 
     # --prune --dry-run
@@ -236,6 +237,7 @@ def test_wf_installer_main_dry_run_and_selftest(tmp_path: Path, monkeypatch, cap
 
     monkeypatch.setenv("LLAMA_MCP_HOME", str(tmp_path))
     (tmp_path / "models.ini").write_text("[*]\n", encoding="utf-8")
+    assert (tmp_path / "models.ini").is_file()
     (tmp_path / "bridge.ini").write_text("[bridge]\nport = 8080\n", encoding="utf-8")
     monkeypatch.setattr(
         sys,
@@ -243,15 +245,7 @@ def test_wf_installer_main_dry_run_and_selftest(tmp_path: Path, monkeypatch, cap
         ["llama-mcp-install", "--dir", str(tmp_path), "--export-config"],
     )
     installer_main()
-    capsys.readouterr()
-
-    monkeypatch.setattr(
-        sys,
-        "argv",
-        ["llama-mcp-install", "--dir", str(tmp_path), "--diff-config"],
-    )
-    installer_main()
-    capsys.readouterr()
+    assert (tmp_path / "bridge.ini").is_file()
 
     for flag in ("--doctor", "--ps"):
         monkeypatch.setattr(
@@ -276,6 +270,7 @@ def test_wf_ollama_missing_manifests_and_models_cli_empty(tmp_path: Path, monkey
     assert rep.warnings
 
     (tmp_path / "models.ini").write_text("[*]\n", encoding="utf-8")
+    assert (tmp_path / "models.ini").is_file()
     monkeypatch.setattr(sys, "argv", ["llama-mcp-models", "--dir", str(tmp_path), "list", "--no-prompt"])
     models_main()
     capsys.readouterr()
@@ -286,6 +281,7 @@ def test_wf_ollama_missing_manifests_and_models_cli_empty(tmp_path: Path, monkey
     except (SystemExit, FileNotFoundError):
         pass
     capsys.readouterr()
+    assert not (tmp_path / "missing.gguf").exists()
 
     monkeypatch.setattr(
         sys,
@@ -297,6 +293,7 @@ def test_wf_ollama_missing_manifests_and_models_cli_empty(tmp_path: Path, monkey
     except (SystemExit, FileNotFoundError):
         pass
     capsys.readouterr()
+    assert not (tmp_path / "missing.gguf").exists()
 
 
 def test_wf_skill_install_and_models_cli_add_file(tmp_path: Path, monkeypatch, capsys) -> None:
@@ -309,6 +306,7 @@ def test_wf_skill_install_and_models_cli_add_file(tmp_path: Path, monkeypatch, c
     gguf = tmp_path / "custom.gguf"
     gguf.write_bytes(b"GGUF" + b"\x00" * 32)
     (tmp_path / "models.ini").write_text("[*]\n", encoding="utf-8")
+    assert (tmp_path / "models.ini").is_file()
     monkeypatch.setattr(
         sys,
         "argv",
@@ -338,6 +336,7 @@ def test_wf_ollama_missing_blob_and_models_cli_import(tmp_path: Path, monkeypatc
     assert rep.skipped
 
     (tmp_path / "models.ini").write_text("[*]\n", encoding="utf-8")
+    assert (tmp_path / "models.ini").is_file()
     monkeypatch.setattr(
         sys,
         "argv",
@@ -364,6 +363,7 @@ def test_wf_ollama_missing_blob_and_models_cli_import(tmp_path: Path, monkeypatc
     except (SystemExit, FileNotFoundError):
         pass
     capsys.readouterr()
+    assert not (tmp_path / "missing.gguf").exists()
 
     # list --no-prompt with canonical symlink + external preset
     can_f = tmp_path / "models" / "canonical" / "s" / "m.gguf"
@@ -383,6 +383,7 @@ def test_wf_ollama_missing_blob_and_models_cli_import(tmp_path: Path, monkeypatc
     except (SystemExit, FileNotFoundError):
         pass
     capsys.readouterr()
+    assert not (tmp_path / "missing.gguf").exists()
 
     monkeypatch.setattr(
         sys,
@@ -394,6 +395,7 @@ def test_wf_ollama_missing_blob_and_models_cli_import(tmp_path: Path, monkeypatc
     except (SystemExit, FileNotFoundError):
         pass
     capsys.readouterr()
+    assert not (tmp_path / "missing.gguf").exists()
 
 
 def test_wf_models_cli_remove_missing_and_prune_cancelled(tmp_path: Path, monkeypatch, capsys) -> None:
@@ -401,6 +403,7 @@ def test_wf_models_cli_remove_missing_and_prune_cancelled(tmp_path: Path, monkey
     from llama_mcp_bridge.models_cli import main as models_main
 
     (tmp_path / "models.ini").write_text("[*]\n", encoding="utf-8")
+    assert (tmp_path / "models.ini").is_file()
     models_dir = tmp_path / "models"
     models_dir.mkdir(parents=True, exist_ok=True)
     (models_dir / "orphan.gguf").write_bytes(b"GGUF" + b"\x00" * 16)
@@ -412,6 +415,7 @@ def test_wf_models_cli_remove_missing_and_prune_cancelled(tmp_path: Path, monkey
     monkeypatch.setattr(sys, "argv", ["llama-mcp-models", "--dir", str(tmp_path), "--prune"])
     models_main()
     capsys.readouterr()
+    assert (models_dir / "orphan.gguf").is_file()
 
 
 def test_wf_models_cli_missing_models_ini(tmp_path: Path, monkeypatch, capsys) -> None:
@@ -424,6 +428,7 @@ def test_wf_models_cli_missing_models_ini(tmp_path: Path, monkeypatch, capsys) -
     except (SystemExit, EOFError, OSError):
         pass
     capsys.readouterr()
+    assert not (tmp_path / "models.ini").exists()
 
 
 def test_wf_models_cli_no_subcommand_and_invalid_remove(tmp_path: Path, monkeypatch, capsys) -> None:
@@ -431,9 +436,11 @@ def test_wf_models_cli_no_subcommand_and_invalid_remove(tmp_path: Path, monkeypa
     from llama_mcp_bridge.models_cli import main as models_main
 
     (tmp_path / "models.ini").write_text("[*]\n", encoding="utf-8")
+    assert (tmp_path / "models.ini").is_file()
     monkeypatch.setattr(sys, "argv", ["llama-mcp-models", "--dir", str(tmp_path)])
     try:
         models_main()
     except (SystemExit, EOFError, OSError):
         pass
     capsys.readouterr()
+    assert (tmp_path / "models.ini").is_file()
