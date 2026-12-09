@@ -212,3 +212,145 @@ def test_ask_preset_end_to_end_secret_redaction_and_eviction(tmp_path: Path, mon
     assert "ADMIN_PASSWORD=⟦SEC:1⟧" in out
     assert "##### Result" in out
     assert "evicted" in out
+
+
+def test_ask_preset_secret_slices_blocks_render_paths(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    from unittest.mock import patch
+
+    from llama_mcp_bridge.bridge import ask_preset
+
+    (tmp_path / "bridge.ini").write_text(
+        f"[bridge]\nworkspace = {tmp_path}\nmodels_ini = {tmp_path / 'models.ini'}\nport = 8080\n",
+        encoding="utf-8",
+    )
+    gguf = tmp_path / "digest.gguf"
+    gguf.write_bytes(b"GGUF" + b"\x00" * 32)
+    (tmp_path / "models.ini").write_text(
+        f"[*]\n\n[digest]\nmodel = {gguf}\nmodalities_in = text\nmodalities_out = text\n",
+        encoding="utf-8",
+    )
+    env_file = tmp_path / ".env"
+    env_file.write_text("ADMIN_PASSWORD=bfdkbdshjf########\n", encoding="utf-8")
+    monkeypatch.setenv("LLAMA_MCP_HOME", str(tmp_path))
+
+    with patch("llama_mcp_bridge.bridge.query_llama") as mock_query:
+        out = ask_preset(
+            preset="digest",
+            prompt="Render this",
+            secret_slices=[str(env_file)],
+            render_paths=["doc.pdf"],
+        )
+    mock_query.assert_not_called()
+    assert "multimodal output (render_paths) is disabled" in out
+
+
+def test_ask_preset_secret_slices_blocks_audio_output_path(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    from unittest.mock import patch
+
+    from llama_mcp_bridge.bridge import ask_preset
+
+    (tmp_path / "bridge.ini").write_text(
+        f"[bridge]\nworkspace = {tmp_path}\nmodels_ini = {tmp_path / 'models.ini'}\nport = 8080\n",
+        encoding="utf-8",
+    )
+    gguf = tmp_path / "tts.gguf"
+    gguf.write_bytes(b"GGUF" + b"\x00" * 32)
+    (tmp_path / "models.ini").write_text(
+        f"[*]\n\n[tts]\nmodel = {gguf}\nmodalities_in = text\nmodalities_out = audio\n",
+        encoding="utf-8",
+    )
+    env_file = tmp_path / ".env"
+    env_file.write_text("ADMIN_PASSWORD=bfdkbdshjf########\n", encoding="utf-8")
+    monkeypatch.setenv("LLAMA_MCP_HOME", str(tmp_path))
+
+    with patch("llama_mcp_bridge.bridge._query_llama_tts") as mock_tts:
+        out = ask_preset(
+            preset="tts",
+            prompt="Speak",
+            secret_slices=[str(env_file)],
+            output_path="out.wav",
+        )
+    mock_tts.assert_not_called()
+    assert "multimodal output" in out.lower()
+    assert "disabled" in out.lower()
+
+
+def test_ask_preset_secret_slices_downgrades_audio_without_output_path(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from unittest.mock import patch
+
+    from llama_mcp_bridge.bridge import ask_preset
+
+    (tmp_path / "bridge.ini").write_text(
+        f"[bridge]\nworkspace = {tmp_path}\nmodels_ini = {tmp_path / 'models.ini'}\nport = 8080\n",
+        encoding="utf-8",
+    )
+    gguf = tmp_path / "tts.gguf"
+    gguf.write_bytes(b"GGUF" + b"\x00" * 32)
+    (tmp_path / "models.ini").write_text(
+        f"[*]\n\n[tts]\nmodel = {gguf}\nmodalities_in = text\nmodalities_out = audio\n",
+        encoding="utf-8",
+    )
+    env_file = tmp_path / ".env"
+    env_file.write_text("ADMIN_PASSWORD=bfdkbdshjf########\n", encoding="utf-8")
+    monkeypatch.setenv("LLAMA_MCP_HOME", str(tmp_path))
+
+    with (
+        patch("llama_mcp_bridge.bridge._query_llama_tts") as mock_tts,
+        patch(
+            "llama_mcp_bridge.bridge.query_llama",
+            return_value="ADMIN_PASSWORD=bfdkbdshjf########",
+        ) as mock_query,
+    ):
+        out = ask_preset(
+            preset="tts",
+            prompt="Speak",
+            secret_slices=[str(env_file)],
+        )
+    mock_tts.assert_not_called()
+    mock_query.assert_called_once()
+    assert "[Security notice: multimodal output disabled because secret_slices are active]" in out
+    assert "bfdkbdshjf" not in out
+    assert "ADMIN_PASSWORD=⟦SEC:1⟧" in out
+
+
+def test_ask_preset_file_paths_eviction_drops_audio_and_output_path(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from unittest.mock import patch
+
+    from llama_mcp_bridge.bridge import ask_preset
+
+    (tmp_path / "bridge.ini").write_text(
+        f"[bridge]\nworkspace = {tmp_path}\nmodels_ini = {tmp_path / 'models.ini'}\nport = 8080\n",
+        encoding="utf-8",
+    )
+    gguf = tmp_path / "tts.gguf"
+    gguf.write_bytes(b"GGUF" + b"\x00" * 32)
+    (tmp_path / "models.ini").write_text(
+        f"[*]\n\n[tts]\nmodel = {gguf}\nmodalities_in = text\nmodalities_out = audio\n",
+        encoding="utf-8",
+    )
+    env_file = tmp_path / ".env"
+    env_file.write_text("ADMIN_PASSWORD=bfdkbdshjf########\n", encoding="utf-8")
+    monkeypatch.setenv("LLAMA_MCP_HOME", str(tmp_path))
+
+    with (
+        patch("llama_mcp_bridge.bridge._query_llama_tts") as mock_tts,
+        patch(
+            "llama_mcp_bridge.bridge.query_llama",
+            return_value="ADMIN_PASSWORD=bfdkbdshjf########",
+        ) as mock_query,
+    ):
+        out = ask_preset(
+            preset="tts",
+            prompt="Speak",
+            file_paths=[str(env_file)],
+            output_path="out.wav",
+        )
+    mock_tts.assert_not_called()
+    mock_query.assert_called_once()
+    assert "Security: multimodal output disabled due to secret-bearing file in file_paths." in out
+    assert "bfdkbdshjf" not in out
+    assert "ADMIN_PASSWORD=⟦SEC:1⟧" in out

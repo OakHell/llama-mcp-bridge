@@ -1012,11 +1012,6 @@ def ask_preset(
         except ValueError as exc:
             return _fmt_err(f"Error: {exc}")
 
-    if is_audio_out and safe_out_path is not None:
-        if isinstance(prompt, list):
-            return json.dumps({"error": "TTS audio output is only supported for a single string prompt."})
-        return _query_llama_tts(preset, prompt, safe_out_path, timeout_s=timeout_s)
-
     image_uris: list[str] | None = None
     if image_paths:
         vis_err = _validate_vision_preset_preflight(cfg.models_ini, preset, meta)
@@ -1026,6 +1021,8 @@ def ask_preset(
         if img_err:
             return _fmt_err(img_err)
 
+    if render_paths and secret_slices:
+        return _fmt_err("Error: multimodal output (render_paths) is disabled while secret_slices are active.")
     if render_paths:
         vis_err = _validate_vision_preset_preflight(cfg.models_ini, preset, meta)
         if vis_err:
@@ -1060,6 +1057,24 @@ def ask_preset(
             inspect_mode=inspect_mode,
         )
     )
+    if secret_slices and is_audio_out:
+        if output_path:
+            _secret_vault.clear()
+            return _fmt_err("Error: multimodal output is disabled while secret_slices are active.")
+        is_audio_out = False
+        safe_out_path = None
+        _secret_warnings.append("[Security notice: multimodal output disabled because secret_slices are active]")
+    elif _custom_tools_suspended and (is_audio_out or safe_out_path is not None):
+        is_audio_out = False
+        safe_out_path = None
+        _secret_warnings.append("Security: multimodal output disabled due to secret-bearing file in file_paths.")
+
+    if is_audio_out and safe_out_path is not None:
+        _secret_vault.clear()
+        if isinstance(prompt, list):
+            return json.dumps({"error": "TTS audio output is only supported for a single string prompt."})
+        return _query_llama_tts(preset, prompt, safe_out_path, timeout_s=timeout_s)
+
     if _secrets_block:
         prompt = (
             f"{_secrets_block}\n\n{prompt}"
