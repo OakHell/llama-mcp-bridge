@@ -1261,9 +1261,10 @@ def test_supervisor_wait_for_healthy_and_ensure_running_branches(tmp_path: Path)
     proc.wait.side_effect = [subprocess.TimeoutExpired("llama-server", 10), 0]
     sup._process = proc
     sup._running = True
-    with patch("os.killpg") as m_killpg:
+    with patch("os.killpg", create=True) as m_killpg:
         assert sup.stop() is True
-        assert m_killpg.call_count == 2
+        if sys.platform != "win32":
+            assert m_killpg.call_count == 2
 
     pid_file = tmp_path / "llama-server.pid"
     pid_file.write_text("99999", encoding="utf-8")
