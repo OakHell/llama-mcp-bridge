@@ -856,6 +856,7 @@ def test_bridge_file_context_and_hygiene_edge_branches(tmp_path: Path, monkeypat
     sup._process = mock_proc_posix
     with (
         patch("os.name", "posix"),
+        patch("sys.platform", "linux"),
         patch.object(signal, "SIGKILL", 9, create=True),
         patch("os.killpg", create=True) as mock_kpg,
         patch("os.kill"),
