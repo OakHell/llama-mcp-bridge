@@ -229,3 +229,20 @@ def test_binary_gguf_nul_and_max_file_bytes_skipped(tmp_path: Path, monkeypatch:
     assert err2 is None
     assert len(capped) <= _MAX_SCAN_FILES or len(capped) == 2
 
+
+
+def test_sandbox_gitignore_and_oserror_edge_cases(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Exercise sandbox.py OSError guards in _load_gitignore_lines, find_confirmed_project_root, and collect_policy_gitignores."""
+    from llama_mcp_bridge import sandbox
+
+    gi = tmp_path / ".gitignore"
+    gi.write_text("*.log\n", encoding="utf-8")
+    monkeypatch.setattr(Path, "read_text", lambda *_a, **_k: (_ for _ in ()).throw(OSError("perm")))
+    assert sandbox._load_gitignore_lines(gi) is None
+
+    monkeypatch.setattr(Path, "resolve", lambda *_a, **_k: (_ for _ in ()).throw(OSError("res")))
+    assert sandbox.find_confirmed_project_root(tmp_path) is None
+    assert sandbox.collect_policy_gitignores(tmp_path, sandbox_root=None) == []

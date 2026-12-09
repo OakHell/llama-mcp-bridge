@@ -1214,6 +1214,131 @@ def test_build_file_slices_context_clamping_escaping_and_budget(tmp_path: Path) 
     assert "other.py" not in ctx_trunc
 
 
+def test_discovery_safe_output_and_render_validation_errors(tmp_path: Path) -> None:
+    from llama_mcp_bridge.discovery import render_ephemeral_images, resolve_safe_output_path
+
+    with pytest.raises(ValueError, match="not a directory"):
+        resolve_safe_output_path(str(tmp_path), tmp_path)
+
+    outside = tmp_path.parent / "outside_target.txt"
+    outside.write_text("hi", encoding="utf-8")
+    link = tmp_path / "esc.txt"
+    try:
+        link.symlink_to(outside)
+    except OSError:
+        pass
+    else:
+        with pytest.raises(ValueError, match="symlink escapes"):
+            resolve_safe_output_path(str(link), tmp_path)
+
+    with pytest.raises(ValueError, match="Render file not found"), render_ephemeral_images([str(tmp_path / "missing.pdf")]):
+        pass
+
+    with pytest.raises(ValueError, match="not a regular file"), render_ephemeral_images([str(tmp_path)]):
+        pass
+
+    txt = tmp_path / "note.txt"
+    txt.write_text("hello", encoding="utf-8")
+    with pytest.raises(ValueError, match="Unsupported render extension"), render_ephemeral_images([str(txt)]):
+        pass
+
+    big_pdf = tmp_path / "big.pdf"
+    big_pdf.write_bytes(b"%PDF-1.4" + b"0" * 50)
+    with pytest.raises(ValueError, match="exceeds maximum allowed size"), render_ephemeral_images([str(big_pdf)], max_bytes=5):
+        pass
+
+
+def test_presets_canonical_linking_and_import_edge_cases(tmp_path: Path) -> None:
+    from unittest.mock import patch
+
+    from llama_mcp_bridge.presets import import_to_canonical, link_canonical_to_preset
+
+    canon_dir = tmp_path / "models" / "canonical" / "m"
+    canon_dir.mkdir(parents=True)
+    canon_file = canon_dir / "m.gguf"
+    canon_file.write_bytes(b"GGUF" + b"\x00" * 16)
+    preset_dir = tmp_path / "models" / "digest"
+
+    lnk = link_canonical_to_preset(canon_file, preset_dir)
+    assert lnk.exists()
+    # Idempotent when already pointing to same canonical file
+    assert link_canonical_to_preset(canon_file, preset_dir) == lnk
+
+    # Fallback to shutil.copy2 when os.symlink and os.link raise OSError
+    preset_dir2 = tmp_path / "models" / "coder"
+    with (
+        patch("llama_mcp_bridge.presets.os.symlink", side_effect=OSError("no symlink")),
+        patch("llama_mcp_bridge.presets.os.link", side_effect=OSError("no hardlink")),
+    ):
+        copied = link_canonical_to_preset(canon_file, preset_dir2)
+        assert copied.is_file() and not copied.is_symlink()
+
+    # import_to_canonical with missing mmproj and valid mmproj
+    src_m = tmp_path / "src_m.gguf"
+    src_m.write_bytes(b"GGUF" + b"\x00" * 16)
+    with pytest.raises(FileNotFoundError, match="mmproj file not found"):
+        import_to_canonical(src_m, tmp_path / "models", mmproj_path=tmp_path / "missing_mm.gguf")
+
+    src_mm = tmp_path / "mm.gguf"
+    src_mm.write_bytes(b"GGUF" + b"\x00" * 16)
+    cm, cmm = import_to_canonical(src_m, tmp_path / "models", mmproj_path=src_mm, mode="copy")
+    assert cm.is_file() and cmm is not None and cmm.is_file()
+
+    from llama_mcp_bridge.presets import _parse_bool_flag
+
+    assert _parse_bool_flag(None) is None
+    assert _parse_bool_flag("yes") is True
+    assert _parse_bool_flag("off") is False
+    assert _parse_bool_flag("maybe") is None
+
+    from llama_mcp_bridge.discovery import _build_prompt_with_files
+
+    (tmp_path / "keep.py").write_text("def foo(): return 1\n", encoding="utf-8")
+    (tmp_path / "skip.tmp").write_text("temp\n", encoding="utf-8")
+    (tmp_path / "bin.dat").write_bytes(b"\x00\x01\x02\x03")
+    chunks, err = _build_prompt_with_files(
+        "find foo",
+        [str(tmp_path)],
+        include=["*.py", "*.dat"],
+        ignore=["*.tmp"],
+    )
+    assert err is None and len(chunks) >= 1
+
+    from llama_mcp_bridge.discovery import _safe_which, detect_renderers
+    from llama_mcp_bridge.presets import (
+        get_configured_presets,
+        get_selftest_preset,
+        preset_total_size_gb,
+    )
+
+    assert get_configured_presets(tmp_path / "no_models.ini") == set()
+    (tmp_path / "m_custom.ini").write_text("[*]\n\n[mycustom]\nmodel = m.gguf\n", encoding="utf-8")
+    assert "mycustom" in get_configured_presets(tmp_path / "m_custom.ini", include_custom=True)
+    assert preset_total_size_gb("8gb", "digest") > 0
+    assert get_selftest_preset(tmp_path / "no_models.ini") is None
+    assert get_selftest_preset(tmp_path / "m_custom.ini") is None
+
+    with patch("llama_mcp_bridge.discovery.shutil.which", side_effect=OSError("which err")):
+        assert _safe_which("pdftoppm") is None
+        assert detect_renderers() == {"pdf_renderer": "none", "svg_renderer": "none"}
+
+    from llama_mcp_bridge.hardware import SystemProfile
+    from llama_mcp_bridge.presets import generate_models_ini
+
+    prof_vk = SystemProfile(
+        os_name="linux",
+        arch="x86_64",
+        gpu_vendor="amd",
+        gpu_name="RX 7900",
+        vram_gb=24.0,
+        compute_cap="",
+        distro_family="ubuntu",
+        tier="24gb+",
+    )
+    ini_vk = generate_models_ini(prof_vk, tmp_path / "models", residency="snappy")
+    assert "[digest]" in ini_vk and "[coder]" in ini_vk
+
+
 
 def test_regenerate_models_ini_with_valid_gguf_and_dry_run(tmp_path: Path) -> None:
     """Exercise regenerate_models_ini with a valid GGUF file under dry_run=True and dry_run=False."""
@@ -1270,3 +1395,47 @@ def test_prune_dangling_model_links_and_canonical_shards(tmp_path: Path) -> None
     assert not canon_dead.exists()
     assert (canon_ok / real_file.name).is_symlink()
     assert (preset_dir / real_file.name).is_symlink()
+
+
+def test_presets_remove_and_prune_edge_cases(tmp_path: Path) -> None:
+    """Exercise remove_models_from_ini and prune_unreferenced_models with .part, broken symlinks, and empty dirs."""
+    from llama_mcp_bridge.presets import prune_unreferenced_models, remove_models_from_ini
+
+    models_dir = tmp_path / "models"
+    canon_dir = models_dir / "canonical" / "m1"
+    canon_dir.mkdir(parents=True)
+    gguf = canon_dir / "m1.gguf"
+    gguf.write_bytes(b"GGUF")
+
+    preset_dir = models_dir / "digest"
+    preset_dir.mkdir(parents=True)
+    link = preset_dir / "m1.gguf"
+    link.symlink_to(gguf)
+
+    # Unreferenced .gguf, .part, and hidden .part
+    orphan = models_dir / "orphan.gguf"
+    orphan.write_bytes(b"ORPHAN")
+    partial = models_dir / ".download.gguf.part"
+    partial.write_bytes(b"PART")
+    hidden_non_part = models_dir / ".keep"
+    hidden_non_part.write_bytes(b"KEEP")
+
+    ini = tmp_path / "models.ini"
+    ini.write_text(f"[digest]\nmodel = {link}\n", encoding="utf-8")
+
+    # Prune dry_run first
+    dry_pruned = prune_unreferenced_models(ini, models_dir, dry_run=True, include_partials=True)
+    assert any("orphan.gguf" in p for p in dry_pruned)
+    assert orphan.exists()
+
+    # Prune for real
+    pruned = prune_unreferenced_models(ini, models_dir, dry_run=False, include_partials=True)
+    assert any("orphan.gguf" in p for p in pruned)
+    assert not orphan.exists()
+    assert not partial.exists()
+    assert hidden_non_part.exists()
+
+    # Remove preset and delete files
+    deleted = remove_models_from_ini(ini, ["digest"], models_dir, delete_files=True)
+    assert "m1.gguf" in deleted
+    assert not gguf.exists()

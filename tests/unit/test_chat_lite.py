@@ -447,7 +447,7 @@ def test_chat_loop_interactive_file_picker_and_unfile_commands(tmp_path: Path, m
         encoding="utf-8",
     )
     (ws / "models.ini").write_text("[*]\n\n[digest]\nmodel = m.gguf\n\n[coder]\nmodel = m2.gguf\n", encoding="utf-8")
-    (ws / "tools.ini").write_text("[echo]\ncommand = echo hi\nenabled = true\n", encoding="utf-8")
+    (ws / "tools.ini").write_text("[tool:echo]\ncommand = echo hi\nenabled = true\n", encoding="utf-8")
     (ws / "hello.py").write_text("line1\nline2\nline3\n", encoding="utf-8")
     sec_file = ws / "sec.env"
     sec_file.write_text("API_KEY=demo_secret_val\n", encoding="utf-8")
@@ -486,15 +486,33 @@ def test_chat_loop_interactive_file_picker_and_unfile_commands(tmp_path: Path, m
         "/compact",
         "/compact bad",
         "/compact 999999",
+        "/file hello.py",
+        "hello",
         "/compact 512",
         "/folder .",
         "/folder nonexistent",
+        "/sessions",
+        "/sessions 1",
+        "/switch",
+        "/switch s2",
+        "/switch ../bad",
+        "/rename renamed-loop",
+        "/export",
+        "/file missing.py",
         "/autocompact bad",
         "/autocompact 999999",
         "/autocompact 10",
+        "/delete",
+        "/delete nonexistent",
+        "/delete ../bad",
+        "/unknowncmd",
         "/file",       # opens workspace file table
         "1:1-2",       # selects hello.py:1-2
         "/unfile 1",   # removes by index
+        "/file hello.py:1-2",
+        "/unfile hello",
+        "/file hello.py",
+        "/file clear",
         "/file",       # opens workspace file table again
         "1",           # selects hello.py
         "/unfile nope",  # non-matching
@@ -511,9 +529,24 @@ def test_chat_loop_interactive_file_picker_and_unfile_commands(tmp_path: Path, m
         patch("builtins.input", side_effect=["1"] + prompt_inputs),
         patch("prompt_toolkit.PromptSession", mock_ps),
         patch("llama_mcp_bridge.chat_lite.LlamaSupervisor"),
+        patch("requests.post", return_value=MagicMock(status_code=200, json=lambda: {"choices": [{"message": {"content": "hi"}}]})),
     ):
         chat_main()
     assert (ws / "sessions").is_dir()
+
+    # Bare command confirmation + EOFError exit
+    mock_ps2 = MagicMock()
+    mock_ps2.return_value.prompt.side_effect = ["help", EOFError()]
+    stdin_buf2 = io.StringIO("help\n")
+    stdin_buf2.isatty = lambda: True  # type: ignore[method-assign]
+    monkeypatch.setattr("sys.stdin", stdin_buf2)
+    monkeypatch.setattr("sys.argv", ["llama-mcp-chat", "--preset", "digest", "--session", "loop-test"])
+    with (
+        patch("builtins.input", side_effect=["help", "y", EOFError()]),
+        patch("prompt_toolkit.PromptSession", mock_ps2),
+        patch("llama_mcp_bridge.chat_lite.LlamaSupervisor"),
+    ):
+        assert chat_main() == 0
 
 
 def test_chat_lite_ipc_commands_and_session_helpers(tmp_path: Path, monkeypatch) -> None:
@@ -550,6 +583,20 @@ def test_chat_lite_ipc_commands_and_session_helpers(tmp_path: Path, monkeypatch)
         chat_main()
     assert (ws / "sessions").is_dir()
 
+    # Bare command confirmation + EOFError exit
+    mock_ps2 = MagicMock()
+    mock_ps2.return_value.prompt.side_effect = ["help", EOFError()]
+    stdin_buf2 = io.StringIO("help\n")
+    stdin_buf2.isatty = lambda: True  # type: ignore[method-assign]
+    monkeypatch.setattr("sys.stdin", stdin_buf2)
+    monkeypatch.setattr("sys.argv", ["llama-mcp-chat", "--preset", "digest", "--session", "loop-test"])
+    with (
+        patch("builtins.input", side_effect=["help", "y", EOFError()]),
+        patch("prompt_toolkit.PromptSession", mock_ps2),
+        patch("llama_mcp_bridge.chat_lite.LlamaSupervisor"),
+    ):
+        assert chat_main() == 0
+
 
 def test_chat_session_streaming_error_and_persistence_branches(tmp_path: Path, monkeypatch) -> None:
     from unittest.mock import MagicMock, patch
@@ -571,6 +618,9 @@ def test_chat_session_streaming_error_and_persistence_branches(tmp_path: Path, m
     tokens: list[str] = []
     sse_resp = MagicMock(status_code=200)
     sse_resp.iter_lines.return_value = [
+        "",
+        "event: ping",
+        "data: {bad_json",
         'data: {"choices": [{"delta": {"content": "Hello"}}]}',
         'data: {"choices": [{"delta": {"content": " world"}}]}',
         "data: [DONE]",
@@ -627,3 +677,113 @@ def test_chat_session_streaming_error_and_persistence_branches(tmp_path: Path, m
         ),
     ):
         assert "compact ok" in sess.send("another long message to trigger autocompact")
+
+    # IPC loop edge cases: bad json, unknown type, slash /clear
+    import io
+    import json as _json
+
+    from llama_mcp_bridge.chat_lite import run_ipc_loop
+
+    ipc_in = io.StringIO(
+        "{bad_json\n"
+        + _json.dumps({"type": "unknown"})
+        + "\n"
+        + _json.dumps({"type": "slash", "command": "/clear"})
+        + "\n"
+        + _json.dumps({"type": "message", "prompt": "hi ipc"})
+        + "\n"
+    )
+    ipc_out = io.StringIO()
+    with (
+        patch("llama_mcp_bridge.chat_lite.LlamaSupervisor"),
+        patch("requests.post", return_value=MagicMock(status_code=200, json=lambda: {"choices": [{"message": {"content": "ipc ok"}}]})),
+    ):
+        run_ipc_loop(sess, stdin=ipc_in, stdout=ipc_out)
+    assert "error" in ipc_out.getvalue().lower()
+
+
+def test_chat_completer_ctx_and_inline_ref_helpers(tmp_path: Path) -> None:
+    from types import SimpleNamespace
+
+    from prompt_toolkit.document import Document
+
+    from llama_mcp_bridge.chat_lite import (
+        ChatCompleter,
+        _expand_inline_at_refs,
+        _has_embeddings_configured,
+        _list_single_level,
+    )
+
+    comp = ChatCompleter(tmp_path, ctx_size_getter=lambda: 8192)
+    cands = list(comp.get_completions(Document("/ctx r"), None))
+    assert any(c.text == "reset" for c in cands)
+    cands_ac = list(comp.get_completions(Document("/autocompact o"), None))
+    assert any(c.text == "off" for c in cands_ac)
+
+    with pytest.raises(ValueError, match="escapes"):
+        _list_single_level(tmp_path, "../escape")
+    assert _list_single_level(tmp_path, "missing_dir") == ([], [])
+
+    (tmp_path / "a.py").write_text("x = 1\ny = 2\n", encoding="utf-8")
+    expanded = _expand_inline_at_refs("@a.py:1-2 hi", tmp_path)
+    assert "x = 1" in expanded
+
+    models_ini = tmp_path / "models.ini"
+    models_ini.write_text("[*]\n\n[digest]\nmodel = m.gguf\nembeddings_preset = embed\n", encoding="utf-8")
+    assert _has_embeddings_configured(SimpleNamespace(embeddings_preset="embed"), models_ini, "digest") is True
+    assert _has_embeddings_configured(SimpleNamespace(embeddings_preset=""), models_ini, "digest") is True
+
+
+def test_chat_lite_ls_find_and_compact_dict_pruning(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    """Exercise /ls (empty, populated, invalid), /find (empty, match, miss), and /compact dict pruning."""
+    import sys
+    from types import SimpleNamespace
+
+    from llama_mcp_bridge import chat_lite
+
+    empty_dir = tmp_path / "empty_sub"
+    empty_dir.mkdir()
+    (tmp_path / "alpha.py").write_text("x = 1\n", encoding="utf-8")
+
+    monkeypatch.chdir(tmp_path)
+    monkeypatch.setenv("HOME", str(tmp_path))
+    monkeypatch.setenv("USERPROFILE", str(tmp_path))
+    monkeypatch.setattr(sys, "stdin", SimpleNamespace(isatty=lambda: True))
+    monkeypatch.setattr("llama_mcp_bridge.chat_lite.resolve_active_preset", lambda *a, **k: ("digest", ["digest"]))
+    monkeypatch.setattr("llama_mcp_bridge.chat_lite.LlamaSupervisor", lambda cfg: SimpleNamespace(ensure_running=lambda: True))
+
+    sess = chat_lite.ChatSession(session_id="s_ls", workspace=tmp_path, preset="digest", ctx_size=8192)
+    sess.dict_table = {"[DICT:1]": "orphan_value"}
+    sess.messages = [
+        chat_lite.ChatMessage(role="user", content="msg " + ("word " * 80)),
+        chat_lite.ChatMessage(role="assistant", content="resp " + ("word " * 80)),
+        chat_lite.ChatMessage(role="user", content="latest"),
+    ]
+    sess.save()
+
+    cmds = iter([
+        "/ls empty_sub",
+        "/ls .",
+        "/ls ../escape",
+        "/find",
+        "/find alpha",
+        "/find zzzzz_nomatch",
+        "/compact 100",
+        "/autocompact 100",
+        "/quit",
+    ])
+    monkeypatch.setattr("builtins.input", lambda _prompt="": next(cmds))
+
+    rc = chat_lite.main(["--workspace", str(tmp_path), "--preset", "digest", "--session", "s_ls"])
+    assert rc == 0
+    out = capsys.readouterr().out
+    assert "(empty directory)" in out
+    assert "alpha.py" in out
+    assert "Usage: /find" in out
+    assert "No workspace files matching" in out
+    assert "Compressed" in out
+    assert "Auto-compact set to" in out

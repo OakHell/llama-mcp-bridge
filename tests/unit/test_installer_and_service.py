@@ -2857,7 +2857,7 @@ def test_diagnostics_and_installer_cli_branches(tmp_path: Path, monkeypatch) -> 
         install_main()
 
 
-def test_wait_with_idle_countdown_windows_and_posix(tmp_path: Path, monkeypatch) -> None:
+def test_wait_with_idle_countdown_windows_and_posix(tmp_path: Path, monkeypatch, capsys) -> None:
     import types
     from unittest.mock import MagicMock, patch
 
@@ -2925,8 +2925,286 @@ def test_wait_with_idle_countdown_windows_and_posix(tmp_path: Path, monkeypatch)
     (ws / "models.ini").write_text("[*]\n\n[digest]\nmodel = m.gguf\n", encoding="utf-8")
     assert run_profile_benchmark(cfg, presets_filter=["nonexistent"]) == 1
 
+    prof_resp = MagicMock(status_code=200)
+    prof_resp.json.return_value = {
+        "choices": [{"message": {"content": "ok"}}],
+        "usage": {"completion_tokens": 10},
+        "timings": {"predicted_per_second": 42.0, "predicted_n": 10},
+    }
+    with (
+        patch("llama_mcp_bridge.diagnostics.LlamaSupervisor") as mock_sup,
+        patch("llama_mcp_bridge.diagnostics.requests.post", return_value=prof_resp),
+        patch("llama_mcp_bridge.diagnostics._wait_with_idle_countdown", return_value=False),
+    ):
+        mock_sup.return_value.ensure_running.return_value = True
+        assert run_profile_benchmark(cfg, json_output=True, cooldown_s=0.0, quick=True, no_prompt=True) == 0
+
+    import importlib.metadata
+
+    from llama_mcp_bridge.installer import ps_main
+
+    monkeypatch.setattr("sys.argv", ["llama-mcp-ps", "--dir", str(ws), "--json"])
+    with (
+        patch("llama_mcp_bridge.installer.importlib.metadata.version", side_effect=importlib.metadata.PackageNotFoundError),
+        patch("llama_mcp_bridge.installer._ps_render") as mock_ps,
+    ):
+        ps_main(json_output=False)
+        mock_ps.assert_called_once_with(json_output=True)
+
+    from llama_mcp_bridge.installer import main as install_main
+
+    for argv in (
+        ["llama-mcp-install", "--dir", str(ws), "--unregister", "--dry-run"],
+        ["llama-mcp-install", "--dir", str(ws), "--unregister"],
+        ["llama-mcp-install", "--dir", str(ws), "--uninstall", "--dry-run"],
+    ):
+        monkeypatch.setattr("sys.argv", argv)
+        with (
+            patch("llama_mcp_bridge.installer.unregister_global_workspace", return_value=False),
+            patch("llama_mcp_bridge.installer._uninstall_bridge") as mock_un,
+        ):
+            install_main()
+            if "--uninstall" in argv:
+                mock_un.assert_called_once_with(dry_run=True, yes=False)
+
+    from llama_mcp_bridge.client_config import _configure_client
+    from llama_mcp_bridge.service_install import _uninstall_bridge
+
+    monkeypatch.setattr("sys.stdin.isatty", lambda: False)
+    _uninstall_bridge(dry_run=False, yes=False)
+    assert "aborting uninstall" in capsys.readouterr().out.lower()
+
+    for plat in ("win32", "darwin", "freebsd14"):
+        monkeypatch.setattr("sys.platform", plat)
+        with (
+            patch("llama_mcp_bridge.service_install.LlamaSupervisor"),
+            patch("llama_mcp_bridge.service_install.subprocess.run", return_value=MagicMock(returncode=0, stdout="0 * * * * /bin/x # llama-mcp-bridge\n")) as mock_sub,
+        ):
+            _uninstall_bridge(dry_run=False, yes=True)
+            if plat == "freebsd14":
+                assert mock_sub.called
+
+    (ws / "models.ini").write_text("[*]\n\n[embed]\nmodel = missing_embed.gguf\nmodalities_out = embedding\n", encoding="utf-8")
+    monkeypatch.setattr("sys.argv", ["llama-mcp-install", "--dir", str(ws), "--doctor", "--json"])
+    with pytest.raises(SystemExit):
+        install_main()
+
+    from llama_mcp_bridge.config import migrate_bridge_ini
+
+    (ws / "bridge.ini").write_text(
+        "[bridge]\nport = bad_int\ntimeout = 12.5\ninclude = *.py\ndefault_ignores = .git,node_modules\nllama_server_bin = llama-server\n",
+        encoding="utf-8",
+    )
+    monkeypatch.setenv("LLAMA_MCP_API_KEY", "k123")
+    cfg2 = load_config(ws)
+    assert cfg2.api_key == "k123" and "node_modules" in cfg2.default_ignores
+
+    ok_miss, _ = migrate_bridge_ini(tmp_path / "missing_b.ini")
+    assert ok_miss is False
+    no_sec = tmp_path / "no_sec.ini"
+    no_sec.write_text("[other]\n", encoding="utf-8")
+    ok_ns, _ = migrate_bridge_ini(no_sec, dry_run=True)
+    assert isinstance(ok_ns, bool)
+
+    bad_cfg = tmp_path / "bad_claude.json"
+    bad_cfg.write_text("{invalid json", encoding="utf-8")
+    with patch("llama_mcp_bridge.installer._resolve_harness_config_paths", return_value=[bad_cfg]):
+        _configure_client("claude-code", apply=True, dry_run=True)
+        assert "dry-run" in capsys.readouterr().out.lower()
+        _configure_client("claude-code", apply=True, dry_run=False)
+        assert "invalid json" in capsys.readouterr().out.lower()
+
     from llama_mcp_bridge.installer import _free_disk_gb
 
     with patch("llama_mcp_bridge.installer.shutil.disk_usage", side_effect=OSError("disk err")):
         assert _free_disk_gb(ws) is None
 
+
+
+def test_diagnostics_profile_non_json_and_error_branches(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    """Exercise run_profile_benchmark non-JSON output, empty presets, and error fallback."""
+    from llama_mcp_bridge.config import BridgeConfig
+    from llama_mcp_bridge.diagnostics import run_profile_benchmark
+
+    models_ini = tmp_path / "models.ini"
+    models_ini.write_text("[digest]\n", encoding="utf-8")
+    cfg = BridgeConfig(workspace=tmp_path, models_ini=models_ini)
+    rc_empty = run_profile_benchmark(cfg, json_output=False)
+    assert rc_empty == 1
+    out = capsys.readouterr().out
+    assert "failed to start" in out or "not running" in out
+
+
+def test_installer_check_update_export_diff_and_model_info(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    """Exercise installer.main --check-update, --export-config, --diff-config, and --model-info."""
+    from llama_mcp_bridge import installer
+    from llama_mcp_bridge.config import BridgeConfig
+
+    models_ini = tmp_path / "models.ini"
+    models_ini.write_text("[digest]\nmodel = m.gguf\n", encoding="utf-8")
+    cfg = BridgeConfig(workspace=tmp_path, models_ini=models_ini)
+    monkeypatch.setattr("llama_mcp_bridge.installer.load_config", lambda: cfg)
+
+    monkeypatch.setattr("llama_mcp_bridge.installer.check_for_update", lambda: ("1.0.0", "2.0.0", True))
+    monkeypatch.setattr(sys, "argv", ["llama-mcp-install", "--check-update", "--json"])
+    installer.main()
+    assert '"update_available": true' in capsys.readouterr().out
+
+    monkeypatch.setattr(sys, "argv", ["llama-mcp-install", "--check-update"])
+    installer.main()
+    assert "Update available: 1.0.0 -> 2.0.0" in capsys.readouterr().out
+
+    monkeypatch.setattr("llama_mcp_bridge.installer.check_for_update", lambda: ("2.0.0", "2.0.0", False))
+    monkeypatch.setattr(sys, "argv", ["llama-mcp-install", "--check-update"])
+    installer.main()
+    assert "Up to date (2.0.0)." in capsys.readouterr().out
+
+    monkeypatch.setattr(sys, "argv", ["llama-mcp-install", "--export-config"])
+    installer.main()
+    assert "[digest]" in capsys.readouterr().out
+
+    monkeypatch.setattr("llama_mcp_bridge.installer.diff_config_against_defaults", lambda *a, **k: "")
+    monkeypatch.setattr(sys, "argv", ["llama-mcp-install", "--diff-config"])
+    installer.main()
+    assert "No differences" in capsys.readouterr().out
+
+    monkeypatch.setattr("llama_mcp_bridge.installer.get_model_info", lambda *a, **k: {"preset": "digest", "flags": {"ctx": "8192"}, "gguf": {}})
+    monkeypatch.setattr(sys, "argv", ["llama-mcp-install", "--model-info", "digest", "--json"])
+    installer.main()
+    assert '"preset": "digest"' in capsys.readouterr().out
+
+    monkeypatch.setattr(sys, "argv", ["llama-mcp-install", "--model-info", "digest"])
+    installer.main()
+    assert "digest" in capsys.readouterr().out
+
+
+def test_diagnostics_profile_http_errors_and_fallback_tokens(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Exercise run_profile_benchmark HTTP 500s, RequestException, and missing completion_tokens fallback."""
+    from types import SimpleNamespace
+
+    import requests
+
+    from llama_mcp_bridge.config import BridgeConfig
+    from llama_mcp_bridge.diagnostics import run_profile_benchmark
+
+    models_ini = tmp_path / "models.ini"
+    models_ini.write_text(
+        "[p_txt]\nmodalities_in = text\nmodalities_out = text\n"
+        "[p_img]\nmodalities_in = text\nmodalities_out = image\n"
+        "[p_aud]\nmodalities_in = text\nmodalities_out = audio\n",
+        encoding="utf-8",
+    )
+    cfg = BridgeConfig(workspace=tmp_path, models_ini=models_ini)
+    monkeypatch.setattr(
+        "llama_mcp_bridge.diagnostics.LlamaSupervisor",
+        lambda _c: SimpleNamespace(ensure_running=lambda: True),
+    )
+
+    call_n = {"n": 0}
+
+    def _fake_post(_url: str, **_kw: object) -> SimpleNamespace:
+        call_n["n"] += 1
+        if call_n["n"] == 1:
+            return SimpleNamespace(status_code=500, content=b"err")
+        if call_n["n"] == 2:
+            return SimpleNamespace(
+                status_code=200,
+                json=lambda: {"choices": [{"message": {"content": "one two three"}}]},
+            )
+        if call_n["n"] in (3, 4):
+            return SimpleNamespace(status_code=503, content=b"err")
+        raise requests.RequestException("boom")
+
+    monkeypatch.setattr("llama_mcp_bridge.diagnostics.requests.post", _fake_post)
+    rc = run_profile_benchmark(cfg, json_output=True, cooldown_s=0.0, quick=True, no_prompt=True)
+    assert rc == 0
+
+
+def test_metrics_server_healthz_404_and_bind_oserror(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Exercise metrics.py /healthz, 404, and ThreadingHTTPServer OSError bind failure."""
+    import urllib.error
+    import urllib.request
+
+    from llama_mcp_bridge import metrics
+
+    monkeypatch.setattr(
+        metrics,
+        "ThreadingHTTPServer",
+        lambda *_a, **_k: (_ for _ in ()).throw(OSError("addr in use")),
+    )
+    assert metrics.start_metrics_server(host="127.0.0.1", port=0) is None
+
+    monkeypatch.undo()
+    srv = metrics.start_metrics_server(host="127.0.0.1", port=0)
+    assert srv is not None
+    try:
+        port = srv.server_address[1]
+        with urllib.request.urlopen(f"http://127.0.0.1:{port}/healthz", timeout=2) as resp:
+            assert resp.status == 200
+            assert b"ok" in resp.read()
+        with pytest.raises(urllib.error.HTTPError) as exc_info:
+            urllib.request.urlopen(f"http://127.0.0.1:{port}/unknown", timeout=2)
+        assert exc_info.value.code == 404
+    finally:
+        srv.shutdown()
+        srv.server_close()
+
+
+def test_model_download_probe_fail_and_unknown_size(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    """Exercise model_download.download_models_for_tier when probe fails (with HF alternatives) and when size is unknown."""
+    from llama_mcp_bridge import model_download
+
+    models_dir = tmp_path / "models"
+    models_dir.mkdir()
+    specs = [
+        {"preset": "digest", "filename": "missing-q4.gguf", "url": "https://example.com/missing.gguf", "size_gb": 0},
+    ]
+    monkeypatch.setattr("llama_mcp_bridge.installer.probe_model_metadata", lambda _u: (False, None, None))
+    monkeypatch.setattr("llama_mcp_bridge.installer.search_hf_gguf_models", lambda _s, limit=3: [{"id": "alt/repo"}])
+    res = model_download._download_spec_list(specs, models_dir)
+    assert res is None
+    out = capsys.readouterr().out
+    assert "Suggested HF GGUF alternatives: alt/repo" in out
+
+
+def test_client_config_unregister_dry_run_and_invalid_json(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    """Exercise _cleanup_harness_mcp_configs skipping invalid JSON, non-dict JSON, missing local-ai, and dry_run."""
+    from llama_mcp_bridge.client_config import _cleanup_harness_mcp_configs
+
+    monkeypatch.setenv("HOME", str(tmp_path))
+    monkeypatch.setenv("USERPROFILE", str(tmp_path))
+    cfg_dir = tmp_path / ".gemini" / "antigravity"
+    cfg_dir.mkdir(parents=True)
+    mcp_cfg = cfg_dir / "mcp_config.json"
+    mcp_cfg.write_text("{bad json", encoding="utf-8")
+    assert _cleanup_harness_mcp_configs(dry_run=True) == []
+
+    mcp_cfg.write_text("[]", encoding="utf-8")
+    assert _cleanup_harness_mcp_configs(dry_run=True) == []
+
+    mcp_cfg.write_text('{"mcpServers": {"other": {}}}', encoding="utf-8")
+    assert _cleanup_harness_mcp_configs(dry_run=True) == []
+
+    mcp_cfg.write_text('{"mcpServers": {"local-ai": {"command": "x"}}}', encoding="utf-8")
+    updated = _cleanup_harness_mcp_configs(dry_run=True)
+    assert mcp_cfg in updated
+    assert "[DRY-RUN] Would remove 'local-ai'" in capsys.readouterr().out

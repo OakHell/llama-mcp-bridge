@@ -1061,3 +1061,96 @@ def test_discovery_empty_repo_binary_files_and_tiny_budget(tmp_path: Path) -> No
     )
     assert err is None
     assert len(chunks) >= 1
+
+
+def test_search_keyword_slices_python_fallback_and_missing_path(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    from llama_mcp_bridge.discovery import search_keyword_slices
+
+    f = tmp_path / "code.py"
+    f.write_text("def target_fn():\n    return 123\n", encoding="utf-8")
+    bin_f = tmp_path / "blob.bin"
+    bin_f.write_bytes(b"\x00\x01target_fn\x02")
+
+    monkeypatch.setattr("llama_mcp_bridge.discovery._safe_which", lambda name: None)
+    ctx, accessed = search_keyword_slices("target_fn", [tmp_path], backend="python")
+    assert "target_fn" in ctx and len(accessed) >= 1
+
+    ctx_empty, _ = search_keyword_slices("no_such_symbol_xyz", [tmp_path], backend="python")
+    assert ctx_empty == ""
+
+    ctx_miss, _ = search_keyword_slices("target_fn", [tmp_path / "missing_dir"], backend="python")
+    assert "Error:" in ctx_miss or ctx_miss == ""
+
+    assert search_keyword_slices("", [tmp_path]) == ("", [])
+    (tmp_path / "dense.py").write_text("\n".join(f"x_{i} = {i}" for i in range(25)), encoding="utf-8")
+    ctx_lim, _ = search_keyword_slices(
+        "x_",
+        [tmp_path],
+        backend="python",
+        max_matches=1,
+        max_window=2,
+        ignore_patterns=["*.tmp"],
+    )
+    assert "x_" in ctx_lim
+
+
+def test_discovery_render_tools_and_output_path_guards(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Exercise resolve_safe_output_path guards and render_document_to_images tool chains."""
+    from types import SimpleNamespace
+
+    from llama_mcp_bridge.discovery import render_ephemeral_images, resolve_safe_output_path
+
+    ws = tmp_path / "ws"
+    ws.mkdir()
+    sub = ws / "adir"
+    sub.mkdir()
+    outside = tmp_path / "outside.txt"
+    outside.write_text("x", encoding="utf-8")
+
+    with pytest.raises(ValueError, match="directory"):
+        resolve_safe_output_path(str(sub), ws)
+
+    link = ws / "escape_link.txt"
+    link.symlink_to(outside)
+    with pytest.raises(ValueError, match="symlink escapes"):
+        resolve_safe_output_path(str(link), ws)
+
+    with pytest.raises(ValueError, match="escapes"):
+        resolve_safe_output_path(str(outside), ws)
+
+    pdf = ws / "doc.pdf"
+    pdf.write_bytes(b"%PDF-1.4")
+    svg = ws / "img.svg"
+    svg.write_text("<svg></svg>", encoding="utf-8")
+
+    cmds_seen: list[list[str]] = []
+    monkeypatch.setattr("llama_mcp_bridge.discovery.shutil.which", lambda t: f"/usr/bin/{t}")
+
+    def _fake_run(cmd: list[str], **_kw: object) -> SimpleNamespace:
+        cmds_seen.append(cmd)
+        return SimpleNamespace(returncode=0)
+
+    monkeypatch.setattr("llama_mcp_bridge.discovery.subprocess.run", _fake_run)
+
+    for pdf_tool in ("mutool", "gs", "magick"):
+        monkeypatch.setattr(
+            "llama_mcp_bridge.discovery.detect_renderers",
+            lambda t=pdf_tool: {"pdf_renderer": t, "svg_renderer": "inkscape"},
+        )
+        with render_ephemeral_images([str(pdf)]):
+            pass
+
+    for svg_tool in ("inkscape", "magick"):
+        monkeypatch.setattr(
+            "llama_mcp_bridge.discovery.detect_renderers",
+            lambda t=svg_tool: {"pdf_renderer": "pdftoppm", "svg_renderer": t},
+        )
+        with render_ephemeral_images([str(svg)]):
+            pass
+
+    assert any("mutool" in c[0] for c in cmds_seen)
+    assert any("gs" in c[0] for c in cmds_seen)
+    assert any("inkscape" in c[0] for c in cmds_seen)

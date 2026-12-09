@@ -117,3 +117,22 @@ def test_clean_mcp_output():
     )
     assert clean_mcp_output("$$x^2 + y^2 = z^2$$") == "$$x^2 + y^2 = z^2$$"
 
+
+
+def test_hygiene_keyword_markers_and_thematic_break() -> None:
+    """Exercise clean_mcp_output keyword-marker and thematic-break monologue extraction."""
+    from llama_mcp_bridge.hygiene import clean_mcp_output
+
+    marker_text = "Thinking Process:\nLet me check.\n\nFinal Answer:\n42"
+    out_marker = clean_mcp_output(marker_text)
+    assert "42" in out_marker
+    assert "Thinking Process" not in out_marker
+
+    hr_text = "Thinking Process:\nWait, let me verify.\n---\nActual answer here."
+    out_hr = clean_mcp_output(hr_text)
+    assert "Actual answer here." in out_hr
+    assert "Wait, let me verify." not in out_hr
+
+    non_mono = "Just a normal intro.\n---\nStill normal."
+    out_non = clean_mcp_output(non_mono)
+    assert "Just a normal intro." in out_non

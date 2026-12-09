@@ -773,3 +773,173 @@ def test_attempt_oom_fallback_guards_and_enterprise_flag_error(tmp_path: Path, m
     assert snap[1] is None and snap[2] is None
     assert isinstance(check_and_reload_models_ini(), bool)
 
+
+def test_bridge_file_context_and_hygiene_edge_branches(tmp_path: Path, monkeypatch) -> None:
+    from unittest.mock import MagicMock, patch
+
+    from llama_mcp_bridge.bridge import (
+        _parse_sse_stream,
+        _snapshot_models_ini,
+        ask_preset,
+    )
+    from llama_mcp_bridge.hygiene import clean_mcp_output
+
+    with patch.object(Path, "is_file", side_effect=OSError("stat err")):
+        assert _snapshot_models_ini(tmp_path / "models.ini")[1] is None
+
+    sse_resp = MagicMock()
+    sse_resp.iter_lines.return_value = ['data: {"choices": []}', "data: [DONE]"]
+    assert _parse_sse_stream(sse_resp) == ""
+
+    (tmp_path / "bridge.ini").write_text(f"[bridge]\nport = 8080\nsandbox_root = {tmp_path}\n", encoding="utf-8")
+    (tmp_path / "models.ini").write_text("[*]\n\n[digest]\nmodel = m.gguf\n", encoding="utf-8")
+    (tmp_path / "a.py").write_text("x = 1\n", encoding="utf-8")
+    monkeypatch.setenv("LLAMA_MCP_HOME", str(tmp_path))
+    with patch("llama_mcp_bridge.bridge.query_llama", return_value="ok"):
+        assert "Glob pattern matched no files" in ask_preset(preset="digest", prompt="hi", file_paths=["*.py"])
+        with pytest.raises(ValueError, match="Invalid line range"):
+            ask_preset(preset="digest", prompt="hi", file_paths=["a.py:10-2"])
+
+    assert "<think>abc" in clean_mcp_output("x" * 90 + "<think>abc")
+    assert clean_mcp_output("<think>reasoning\nAnswer: 42") == "42"
+    assert clean_mcp_output("<think>reasoning\n---\nFinal") == "Final"
+
+    from llama_mcp_bridge.bridge import main as bridge_main
+
+    for argv in (
+        ["llama-mcp-bridge", "--dir", str(tmp_path), "--status"],
+        ["llama-mcp-bridge", "--dir", str(tmp_path), "--stop"],
+        ["llama-mcp-bridge", "--dir", str(tmp_path), "--enterprise", "--tenant", "acme", "--status"],
+    ):
+        monkeypatch.setattr("sys.argv", argv)
+        with patch("llama_mcp_bridge.bridge.LlamaSupervisor") as mock_sup:
+            mock_sup.return_value.get_status.return_value = {"healthy": False, "loaded_models": []}
+            bridge_main()
+            assert mock_sup.called
+
+    from llama_mcp_bridge.bridge import search_files, unload_model, warmup_model
+
+    assert '"ok": false' in search_files(query="", file_paths=["a.py"]).lower()
+    assert "x = 1" in search_files(query="x", file_paths=["a.py"])
+    assert "not configured" in warmup_model("missing").lower() or "error" in warmup_model("missing").lower()
+    assert "standby" in unload_model("missing")
+
+    # ask_preset with secret_slices + output_path refusal
+    sec_env = tmp_path / "sec.env"
+    sec_env.write_text("TOKEN=canary_tok_12345\n", encoding="utf-8")
+    out_file = tmp_path / "out.txt"
+    assert "saved output" in ask_preset(
+        preset="digest",
+        prompt="hi",
+        secret_slices=[str(sec_env)],
+        output_path=str(out_file),
+    ).lower()
+    assert out_file.is_file()
+
+    # supervisor.stop() with running process + TimeoutExpired -> SIGKILL
+    from llama_mcp_bridge.supervisor import LlamaServerConfig, LlamaSupervisor
+
+    sup = LlamaSupervisor(LlamaServerConfig(models_ini=tmp_path / "models.ini", host="127.0.0.1", port=8080))
+    mock_proc = MagicMock(pid=12345)
+    mock_proc.poll.return_value = None
+    mock_proc.wait.side_effect = [__import__("subprocess").TimeoutExpired("cmd", 1), None]
+    sup._process = mock_proc
+    with (
+        patch("os.killpg", create=True) as mock_kpg,
+        patch("os.kill"),
+    ):
+        sup.stop()
+        assert sup._process is None and mock_kpg.called
+
+    # ask_preset with use_embeddings=True when no embed preset is configured
+    with patch("llama_mcp_bridge.bridge.query_llama", return_value="ok"):
+        res_no_emb = ask_preset(preset="digest", prompt="hi", use_embeddings=True)
+        assert "ok" in res_no_emb
+        res_schema = ask_preset(preset="digest", prompt="hi", json_schema='{"type": "object"}')
+        assert "ok" in res_schema
+
+    from llama_mcp_bridge.bridge import check_and_reload_models_ini
+
+    async def _async_notify() -> None:
+        return None
+
+    fake_ctx = MagicMock()
+    fake_ctx.session.send_tool_list_changed = _async_notify
+    (tmp_path / "models.ini").write_text("[*]\n\n[digest]\nmodel = m2.gguf\n", encoding="utf-8")
+    assert isinstance(check_and_reload_models_ini(ctx=fake_ctx), bool)
+
+    with patch("llama_mcp_bridge.bridge.query_llama", return_value="chunk ok"):
+        res_chunk = ask_preset(
+            preset="digest",
+            prompt="hi",
+            file_paths=["a.py"],
+            overflow_strategy="chunk",
+        )
+        assert isinstance(res_chunk, str) and len(res_chunk) > 0
+
+    # ask_preset multi-prompt with use_embeddings=True and output_path, plus single-prompt file_paths + output_path
+    out_batch = tmp_path / "batch_out.json"
+    out_single = tmp_path / "single_out.txt"
+    with patch("llama_mcp_bridge.bridge.query_llama", return_value="ok"):
+        res_b = ask_preset(
+            preset="digest",
+            prompt=["p1", "p2"],
+            file_paths=["a.py"],
+            use_embeddings=True,
+            output_path=str(out_batch),
+        )
+        assert "Saved output" in res_b and out_batch.is_file()
+        res_s = ask_preset(
+            preset="digest",
+            prompt="hi",
+            file_paths=["a.py"],
+            output_path=str(out_single),
+        )
+        assert "Saved output" in res_s and out_single.is_file()
+
+
+
+def test_bridge_image_uris_and_progress_heartbeat(tmp_path: Path) -> None:
+    """Exercise _collect_image_uris validation/encoding and _start_progress_heartbeat."""
+    import threading
+    from types import SimpleNamespace
+
+    from llama_mcp_bridge import bridge
+
+    uris, err = bridge._collect_image_uris()
+    assert uris == [] and "At least one image path" in (err or "")
+
+    uris, err = bridge._collect_image_uris(image_paths=["a.png", "b.png"], max_images=1)
+    assert uris == [] and "Too many images" in (err or "")
+
+    uris, err = bridge._collect_image_uris(image_path=str(tmp_path / "missing.png"))
+    assert uris == [] and "Error reading image file" in (err or "")
+
+    raw_img = tmp_path / "blob.unknownext"
+    raw_img.write_bytes(b"PNGDATA")
+    uris, err = bridge._collect_image_uris(image_path=str(raw_img))
+    assert err is None and len(uris) == 1
+    assert uris[0].startswith("data:image/png;base64,")
+
+    stop = threading.Event()
+    calls: list[tuple[int, str]] = []
+
+    def _sync_cb(progress: int, total: int | None, message: str) -> None:
+        calls.append((progress, message))
+        if len(calls) >= 1:
+            stop.set()
+
+    t = bridge._start_progress_heartbeat(SimpleNamespace(report_progress=_sync_cb), stop, threshold_s=0.01)
+    assert t is not None
+    t.join(timeout=2.0)
+    assert len(calls) >= 1
+
+    stop2 = threading.Event()
+
+    async def _async_cb(progress: int, total: int | None, message: str) -> None:
+        stop2.set()
+
+    t2 = bridge._start_progress_heartbeat(SimpleNamespace(report_progress=_async_cb), stop2, threshold_s=0.01)
+    assert t2 is not None
+    t2.join(timeout=2.0)
+    assert stop2.is_set()
