@@ -4,8 +4,10 @@ from __future__ import annotations
 
 import base64
 import json
+import math
 import os
 import re
+import unicodedata
 import urllib.parse
 from dataclasses import dataclass
 from pathlib import Path
@@ -88,21 +90,27 @@ def _derive_variants(secret: str) -> list[str]:
     if raw_bytes:
         variants.add(base64.b64encode(raw_bytes).decode("ascii"))
         variants.add(base64.urlsafe_b64encode(raw_bytes).decode("ascii"))
+        if len(raw_bytes) >= 8:
+            hex_l = raw_bytes.hex()
+            variants.add(hex_l)
+            variants.add(hex_l.upper())
     url_q = urllib.parse.quote(secret, safe="")
     if url_q != secret:
         variants.add(url_q)
     json_esc = json.dumps(secret)[1:-1]
     if json_esc != secret:
         variants.add(json_esc)
+    if len(secret) >= 8 and len(set(secret)) >= 3:
+        variants.add(secret[::-1])
 
-    # 1. Exact prefix/suffix slices of length >= 8 with len(set(slice)) >= 3 (for non-URL/single-token secrets)
-    if len(secret) >= 8 and not _DELIM_SPLIT_RE.search(secret):
-        for length in range(len(secret) - 1, 7, -1):
+    # 1. Exact prefix/suffix slices (>= 8 chars, or 7 chars when >= 3 char classes)
+    if len(secret) >= 7 and not _DELIM_SPLIT_RE.search(secret):
+        for length in range(len(secret) - 1, 6, -1):
             pref = secret[:length]
-            if len(set(pref)) >= 3:
+            if len(set(pref)) >= 3 and (length >= 8 or _char_classes(pref) >= 3):
                 variants.add(pref)
             suff = secret[-length:]
-            if len(set(suff)) >= 3:
+            if len(set(suff)) >= 3 and (length >= 8 or _char_classes(suff) >= 3):
                 variants.add(suff)
 
     # 2. URL/connection-string credential password extraction (handles unescaped '@' in password)
@@ -120,6 +128,7 @@ def _derive_variants(secret: str) -> list[str]:
     for seg in _DELIM_SPLIT_RE.split(secret):
         if len(seg) >= 8 and len(set(seg)) >= 3 and _char_classes(seg) >= 2:
             variants.add(seg)
+            variants.add(seg[::-1])
 
     return sorted((v for v in variants if v), key=len, reverse=True)
 
@@ -130,6 +139,9 @@ class SecretVault:
     def __init__(self) -> None:
         self._value_to_token: dict[str, str] = {}
         self._token_to_value: dict[str, str] = {}
+        self._cached_literal_re: re.Pattern[str] | None = None
+        self._cached_variant_map: dict[str, str] = {}
+        self._cached_spaced_res: list[tuple[re.Pattern[str], str]] | None = None
 
     def register_value(self, value: str) -> str:
         """Register a single secret value and return its deterministic ``⟦SEC:N⟧`` token."""
@@ -138,6 +150,8 @@ class SecretVault:
         token = f"⟦SEC:{len(self._value_to_token) + 1}⟧"
         self._value_to_token[value] = token
         self._token_to_value[token] = value
+        self._cached_literal_re = None
+        self._cached_spaced_res = None
         return token
 
     _URI_IN_TEXT_RE = re.compile(r"[a-zA-Z][a-zA-Z0-9+.-]*://[^\s\"']+")
@@ -207,6 +221,10 @@ class SecretVault:
     def register_text(self, text: str) -> list[str]:
         """Extract and register only secret values (never key names) from *text*."""
         tokens: list[str] = []
+        for m_pem in _PEM_BLOCK_RE.finditer(text):
+            body = "".join(ln.strip() for ln in m_pem.group(1).splitlines() if ln.strip())
+            if body:
+                tokens.append(self.register_value(body))
         for line in text.splitlines():
             code_part, comment_part = self._split_inline_comment(line)
             if code_part:
@@ -215,29 +233,95 @@ class SecretVault:
                 tokens.extend(self._extract_segment(comment_part, allow_raw_fallback=False))
         return tokens
 
+    def _ensure_matchers(self) -> None:
+        if self._cached_literal_re is not None and self._cached_spaced_res is not None:
+            return
+        vmap: dict[str, str] = {}
+        spaced: list[tuple[re.Pattern[str], str]] = []
+        for val, tok in self._value_to_token.items():
+            for variant in _derive_variants(val):
+                vmap.setdefault(variant, tok)
+            if len(val) >= 8 and len(set(val)) >= 3:
+                chars = [re.escape(ch) for ch in val]
+                sep = r"[\W_\u200b-\u200d\ufeff\u00ad]{0,3}"
+                pat = r"(?<![A-Za-z0-9])" + sep.join(chars) + r"(?![A-Za-z0-9])"
+                spaced.append((re.compile(pat), tok))
+        sorted_variants = sorted(vmap.keys(), key=len, reverse=True)
+        self._cached_variant_map = vmap
+        self._cached_literal_re = (
+            re.compile("|".join(re.escape(v) for v in sorted_variants)) if sorted_variants else None
+        )
+        self._cached_spaced_res = spaced
+
     def redact(self, text: str) -> str:
         """Deterministically scrub all registered secret values and safe structural variants."""
         if not text or not self._value_to_token:
             return text
-        pairs: list[tuple[str, str]] = []
-        for val, tok in self._value_to_token.items():
-            for variant in _derive_variants(val):
-                pairs.append((variant, tok))
-        pairs.sort(key=lambda kv: len(kv[0]), reverse=True)
+        self._ensure_matchers()
         out = text
-        for variant, tok in pairs:
-            if variant in out:
-                out = out.replace(variant, tok)
+        if self._cached_literal_re is not None:
+            vmap = self._cached_variant_map
+            out = self._cached_literal_re.sub(lambda m: vmap[m.group(0)], out)
+        for sp_re, tok in self._cached_spaced_res or ():
+            out = sp_re.sub(tok, out)
         return out
 
     def clear(self) -> None:
         """Clear all in-memory secret values."""
         self._value_to_token.clear()
         self._token_to_value.clear()
+        self._cached_literal_re = None
+        self._cached_variant_map.clear()
+        self._cached_spaced_res = None
 
     def tokens(self) -> list[str]:
         """Return registered ``⟦SEC:n⟧`` token IDs."""
         return list(self._token_to_value.keys())
+
+
+_ZERO_WIDTH_RE = re.compile(r"[\u200b\u200c\u200d\ufeff\u00ad]")
+_PROVIDER_TOKEN_RE = re.compile(
+    r"(?:"
+    r"gh[pousr]_[A-Za-z0-9_]{20,}"
+    r"|sk-(?:live|test|proj)-[A-Za-z0-9_-]{20,}"
+    r"|AKIA[0-9A-Z]{16}"
+    r"|xox[baprs]-[0-9A-Za-z-]{10,}"
+    r"|eyJ[A-Za-z0-9_-]{10,}\.eyJ[A-Za-z0-9_-]{10,}\.[A-Za-z0-9_-]{10,}"
+    r"|https://hooks\.slack\.com/services/[A-Za-z0-9/_-]{10,}"
+    r"|postgres(?:ql)?://[^:\s]+:[^@\s]+@"
+    r")"
+)
+_QUOTED_ASSIGN_RE = re.compile(
+    r"""[A-Za-z_][A-Za-z0-9_]*\s*[:=]\s*["']([^"'\s/]{20,})["']"""
+)
+_PEM_BLOCK_RE = re.compile(
+    r"-----BEGIN [^-]+-----\s*(.*?)\s*-----END [^-]+-----",
+    re.DOTALL,
+)
+
+
+def _normalise_shadow(text: str) -> str:
+    """Return NFKC-normalised text with zero-width/format characters stripped."""
+    return _ZERO_WIDTH_RE.sub("", unicodedata.normalize("NFKC", text))
+
+
+def _shannon_entropy(s: str) -> float:
+    """Compute Shannon entropy (bits per character) of *s*."""
+    if not s:
+        return 0.0
+    length = len(s)
+    counts: dict[str, int] = {}
+    for ch in s:
+        counts[ch] = counts.get(ch, 0) + 1
+    return -sum((c / length) * math.log2(c / length) for c in counts.values())
+
+
+def _has_high_entropy_assignment(shadow: str) -> bool:
+    """Return True if *shadow* assigns a high-entropy (>= 4.3 bits/char) literal >= 20 chars."""
+    for m in _QUOTED_ASSIGN_RE.finditer(shadow):
+        if _shannon_entropy(m.group(1)) >= 4.3:
+            return True
+    return False
 
 
 _SECRET_CONTENT_RE = re.compile(
@@ -255,7 +339,14 @@ def looks_like_secret_file(path: str | Path, content: str = "") -> bool:
         return True
     if name.startswith("secrets.") or name.endswith((".pem", ".key")):
         return True
-    return bool(content and _SECRET_CONTENT_RE.search(content))
+    if not content:
+        return False
+    shadow = _normalise_shadow(content)
+    return bool(
+        _SECRET_CONTENT_RE.search(shadow)
+        or _PROVIDER_TOKEN_RE.search(shadow)
+        or _has_high_entropy_assignment(shadow)
+    )
 
 
 def prepare_secret_request(
@@ -284,12 +375,12 @@ def prepare_secret_request(
     if file_paths is not None:
         kept: list[str] = []
         for fp in file_paths:
-            if looks_like_secret_file(fp):
-                spec = parse_secret_slice_spec(fp)
-                try:
-                    content = load_secret_slice(spec.path, spec.start_line, spec.end_line)
-                except OSError:
-                    content = ""
+            spec = parse_secret_slice_spec(fp)
+            try:
+                content = load_secret_slice(spec.path, spec.start_line, spec.end_line)
+            except OSError:
+                content = ""
+            if looks_like_secret_file(fp, content):
                 loaded.append((str(spec.path), content))
                 effective_inspect = False
                 custom_tools_suspended = True

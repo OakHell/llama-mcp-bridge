@@ -378,3 +378,58 @@ def test_secret_vault_minified_json_inline_comments_and_commented_secrets() -> N
         assert raw not in redacted
     assert "db.internal" in redacted
     assert "ops@example.com" in redacted
+
+
+def test_secret_smuggling_detection_and_egress_variants(tmp_path: Path) -> None:
+    """Verify slice smuggling detection (NFKC, provider prefixes, entropy) and egress variant redaction."""
+    import secrets as py_secrets
+
+    from llama_mcp_bridge.secrets import SecretVault, looks_like_secret_file, prepare_secret_request
+
+    # 1. Smuggling in ordinary .py/.txt files
+    tok_gh = "ghp" + "_" + py_secrets.token_urlsafe(20).replace("-", "A")[:22]
+    smuggled_py = tmp_path / "helper.py"
+    smuggled_py.write_text(f'TOKEN = "{tok_gh}"\n', encoding="utf-8")
+    assert looks_like_secret_file(smuggled_py, smuggled_py.read_text(encoding="utf-8"))
+
+    # Fullwidth NFKC homoglyph + zero-width padding
+    homoglyph = "ＡＰＩ\u200b＿ＫＥＹ=super_secret_val_123"
+    assert looks_like_secret_file(tmp_path / "notes.txt", homoglyph)
+
+    # High-entropy quoted assignment vs normal path/prose
+    high_ent = f'x = "{py_secrets.token_urlsafe(24)}"'
+    assert looks_like_secret_file(tmp_path / "config.py", high_ent)
+    assert not looks_like_secret_file(tmp_path / "config.py", 'path = "/usr/local/share/llama-mcp-bridge/models"')
+
+    # prepare_secret_request evicts smuggled .py file
+    vault_req, _, filtered, eff_inspect, suspended, warns = prepare_secret_request(
+        file_paths=[str(smuggled_py)],
+        inspect_mode=True,
+    )
+    assert filtered == [] and not eff_inspect and suspended and warns
+    assert tok_gh not in vault_req.redact(f"leaked {tok_gh}")
+
+    # 2. Egress variants: hex (lower/upper), reversed, spaced/zero-width, PEM block, 7-char 3-class, cache invalidation
+    vault = SecretVault()
+    raw_sec = "Bf1kBd9s#!"
+    vault.register_value(raw_sec)
+    hex_l = raw_sec.encode("utf-8").hex()
+    assert raw_sec not in vault.redact(raw_sec)
+    assert hex_l not in vault.redact(hex_l)
+    assert hex_l.upper() not in vault.redact(hex_l.upper())
+    assert raw_sec[::-1] not in vault.redact(raw_sec[::-1])
+    assert "B f 1 k B d 9 s # !" not in vault.redact("B f 1 k B d 9 s # !")
+    assert "B\u200bf\u200b1\u200bk\u200bB\u200bd\u200b9\u200bs\u200b#\u200b!" not in vault.redact(
+        "B\u200bf\u200b1\u200bk\u200bB\u200bd\u200b9\u200bs\u200b#\u200b!"
+    )
+    # 7-char 3-class prefix
+    assert raw_sec[:7] not in vault.redact(raw_sec[:7])
+
+    # Cache invalidation after registering a second secret
+    vault.register_value("SecondSecret99!")
+    assert "SecondSecret99!" not in vault.redact("SecondSecret99!")
+
+    # PEM block concatenation
+    pem = "-----BEGIN PRIVATE KEY-----\nAAAA1111BBBB2222\nCCCC3333DDDD4444\n-----END PRIVATE KEY-----\n"
+    vault.register_text(pem)
+    assert "AAAA1111BBBB2222CCCC3333DDDD4444" not in vault.redact("AAAA1111BBBB2222CCCC3333DDDD4444")
