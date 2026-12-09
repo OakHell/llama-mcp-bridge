@@ -516,3 +516,16 @@ def test_enterprise_tenant_symlink_guards_and_nonempty_lock(tmp_path: Path) -> N
     ):
         pass
     assert lock_file.read_bytes() == b"\x01"
+
+
+def test_gui_integration_schema_valid_and_covers_all_scripts() -> None:
+    """Validate docs/gui-integration-schema.json parses cleanly and documents all [project.scripts]."""
+    import json
+    import tomllib
+
+    root = Path(__file__).resolve().parents[2]
+    schema = json.loads((root / "docs" / "gui-integration-schema.json").read_text(encoding="utf-8"))
+    pyproject = tomllib.loads((root / "pyproject.toml").read_text(encoding="utf-8"))
+    assert schema["schema_version"] == pyproject["project"]["version"]
+    scripts = set(pyproject["project"]["scripts"].keys())
+    assert scripts.issubset(set(schema["binaries"].keys()))

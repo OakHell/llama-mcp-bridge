@@ -1,5 +1,20 @@
 # Changelog
 
+## [1.13.0] - 2026-12-10
+- **Added (Enterprise Control Plane — `1.x` SemVer Stable):**
+  - Per-tenant concurrency, rolling-window token, and VRAM quotas (`TenantQuotaManager`, `QuotaExceededError` in `enterprise/quotas.py`).
+  - Policy-selectable anti-tamper modes (`[enterprise] integrity_mode = none | static | chained`), TOCTOU-safe pre-parse raw-byte HMAC verification (`signing.py`, `enterprise/policy.py`), append-only signed hash-chained ledger (`audit_chain.jsonl` + `.head.json` anchor in `enterprise/audit.py`), and external floor (`--min-integrity-mode` / `LLAMA_MCP_MIN_INTEGRITY_MODE`) + high-water-mark ratchet failing closed into `STANDBY` quarantine on unverified downgrades.
+  - Fleet Prometheus exposition (`/metrics/prometheus`) emitting `llama_mcp_chain_head_info{seq,block_hash}`, `llama_mcp_integrity_mode`, and per-tenant quota gauges (`metrics.py`, `enterprise/probes.py`).
+  - `llama-mcp-admin` CLI (`init-chain`, `verify-chain`, `audit-rewind`, `set-integrity-mode`, `--break-glass-reset-integrity`) and `--enterprise` `1.x` stability graduation (`enterprise/admin_cli.py`, `STABILITY.md`, `docs/enterprise.md`).
+  - Machine-readable GUI CLI/IPC integration contract (`docs/gui-integration-schema.json` and `docs/gui-integration.md`).
+- **Improved:**
+  - `llama-mcp-install --profile`: live streaming progress output, shared global bar scaling across rows, `[VRAM]` vs `[RAM-SPILL]` spillover diagnostics, and interactive `models.ini.bak` backup + preset-tuning prompt (`diagnostics.py`).
+  - Aligned `FEATURES.md` with full test-verified feature depth across all 554+ tests.
+- **Security:**
+  - Deepened `secrets.py` smuggling and egress defences: slice-content inspection during `prepare_secret_request()`, Unicode `NFKC` + zero-width normalisation, provider token-prefix and Shannon-entropy assignment detection, multi-pair minified JSON extraction, inline comment `@` isolation without dropping commented secrets, concatenated PEM block redaction (skipping framing headers and short padding lines), hex/reversed/7-char-3-class/spaced-character egress variants, and cached single-pass regex redaction on `SecretVault`.
+- **CI & Testing:**
+  - Enforced `>= 95.0%` OS-aware branch coverage across `enterprise/` and `100.0%` branch coverage on `enterprise/audit.py` and `enterprise/policy.py`, normalised Windows backslash paths in `scripts/check_per_file_coverage.py`, and isolated `astral-sh/setup-uv` cache keys across matrix jobs in `.github/workflows/ci.yml`.
+
 ## [1.12.1] - 2026-12-09
 - **Security:**
   - Disable multimodal outputs (`output_path` / file-write leakage) when `secret_slices` are active or secrets are detected (`109c13d`).

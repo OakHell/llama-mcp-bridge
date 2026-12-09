@@ -1,0 +1,74 @@
+{
+  "schema_version": "1.13.0",
+  "binaries": {
+    "llama-mcp-bridge": {
+      "entrypoint": "llama_mcp_bridge.bridge:main",
+      "non_interactive": true,
+      "flags": ["--status", "--stop", "--warmup", "--enterprise", "--tenant", "--min-integrity-mode", "--audit-log", "--watchdog", "--shared-models-dir"],
+      "exit_codes": {"0": "success", "1": "runtime or policy failure"}
+    },
+    "llama-mcp-install": {
+      "entrypoint": "llama_mcp_bridge.installer:main",
+      "non_interactive": true,
+      "flags": ["--dry-run", "--yes", "--no-prompt", "--json", "--doctor", "--selftest", "--profile", "--tune", "--configure-devices", "--migrate-config", "--check-update", "--export-config", "--diff-config", "--model-info"],
+      "exit_codes": {"0": "success or standby", "1": "check or install failure"}
+    },
+    "llama-mcp-ps": {
+      "entrypoint": "llama_mcp_bridge.installer:ps_main",
+      "non_interactive": true,
+      "flags": ["--json"],
+      "exit_codes": {"0": "success", "1": "failure"}
+    },
+    "llama-mcp-models": {
+      "entrypoint": "llama_mcp_bridge.models_cli:main",
+      "non_interactive": true,
+      "subcommands": ["list", "add", "remove", "prune", "import-ollama", "import-lmstudio"],
+      "flags": ["--json", "--yes", "--no-prompt", "--bench", "--verify-draft", "--with-draft"],
+      "exit_codes": {"0": "success", "1": "failure"}
+    },
+    "llama-mcp-config": {
+      "entrypoint": "llama_mcp_bridge.config_cli:main",
+      "non_interactive": true,
+      "flags": ["--json", "--check"],
+      "exit_codes": {"0": "valid", "1": "invalid"}
+    },
+    "llama-mcp-chat": {
+      "entrypoint": "llama_mcp_bridge.chat_lite:main",
+      "non_interactive": true,
+      "flags": ["--workspace", "--preset", "--session", "--ipc", "--prompt"],
+      "exit_codes": {"0": "success", "1": "error"}
+    },
+    "llama-mcp-admin": {
+      "entrypoint": "llama_mcp_bridge.enterprise.admin_cli:main",
+      "non_interactive": true,
+      "subcommands": ["init-chain", "verify-chain", "audit-rewind", "set-integrity-mode"],
+      "flags": ["--ledger", "--ratchet", "--signing-key", "--break-glass-reset-integrity", "--recovery-token"],
+      "exit_codes": {"0": "success", "1": "verification or policy failure"}
+    }
+  },
+  "http_endpoints": {
+    "/livez": {"method": "GET", "content_type": "application/json", "keys": ["status"]},
+    "/readyz": {"method": "GET", "content_type": "application/json", "keys": ["status", "reason"]},
+    "/healthz": {"method": "GET", "content_type": "application/json", "keys": ["status"]},
+    "/metrics/prometheus": {
+      "method": "GET",
+      "content_type": "text/plain; version=0.0.4; charset=utf-8",
+      "metrics": ["llama_mcp_requests_total", "llama_mcp_request_duration_seconds", "llama_mcp_model_loads_total", "llama_mcp_oom_events_total", "llama_mcp_chain_head_info", "llama_mcp_integrity_mode", "llama_mcp_tenant_active_requests", "llama_mcp_tenant_window_tokens"]
+    }
+  },
+  "state_files": {
+    "bridge.ini": {"format": "ini", "signed_when": ["static", "chained"], "admin_cli_required": false},
+    "models.ini": {"format": "ini", "signed_when": [], "admin_cli_required": false},
+    "tools.ini": {"format": "ini", "signed_when": ["static", "chained"], "admin_cli_required": false},
+    "telemetry.json": {"format": "json", "signed_when": [], "admin_cli_required": false},
+    "audit_chain.jsonl": {"format": "jsonl", "signed_when": ["chained"], "admin_cli_required": true},
+    "audit_chain.head.json": {"format": "json", "signed_when": ["chained"], "admin_cli_required": true}
+  },
+  "mcp_tools": [
+    {"name": "get_bridge_status", "params": []},
+    {"name": "ask_preset", "params": ["preset", "prompt", "prompts", "file_paths", "secret_slices", "inspect_mode", "use_embeddings", "json_schema", "show_thinking", "output_path", "enable_custom_tools"]},
+    {"name": "search_files", "params": ["pattern", "path", "max_matches", "max_window", "ignore_patterns"]},
+    {"name": "warmup_model", "params": ["preset"]},
+    {"name": "unload_model", "params": ["preset"]}
+  ]
+}

@@ -57,8 +57,10 @@ def test_no_stale_dynamic_per_preset_tool_references_in_docs() -> None:
 def test_console_scripts_documented_in_docs() -> None:
     pyproject = tomllib.loads((ROOT / "pyproject.toml").read_text(encoding="utf-8"))
     scripts = list(pyproject["project"]["scripts"].keys())
+    cli_doc = (ROOT / "docs" / "cli-and-troubleshooting.md").read_text(encoding="utf-8")
     all_docs = "\n".join(p.read_text(encoding="utf-8") for p in (ROOT / "docs").glob("*.md"))
     for script in scripts:
+        assert script in cli_doc, f"Console script {script!r} not documented in docs/cli-and-troubleshooting.md"
         assert script in all_docs, f"Console script {script!r} not documented in docs/"
 
 

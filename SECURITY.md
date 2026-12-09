@@ -6,9 +6,9 @@ Security fixes are applied to the latest `main` release line:
 
 | Version | Supported |
 | :--- | :--- |
-| `1.12.x` | Yes |
-| `1.11.x` | Critical fixes only |
-| `< 1.11.0` | No |
+| `1.13.x` | Yes |
+| `1.12.x` | Critical fixes only |
+| `< 1.12.0` | No |
 
 ## Reporting a Vulnerability
 
@@ -32,7 +32,8 @@ We aim to acknowledge reports within 72 hours and provide a remediation timeline
 
 ### Secret-Bearing File Redaction (`secrets.py`)
 - **`secret_slices` & `⟦SEC:n⟧`:** `ask_preset(..., secret_slices=[...])` grants single-file, non-traversing read access (including out-of-sandbox or symlinked `.env`, `.pem`, `.key`, etc.) into an ephemeral `SecretVault`, injects `[SECRETS]...[/SECRETS]` for local inference only, and deterministically redacts all secret values and structural substrings from tool outputs using `⟦SEC:n⟧` with dictionary-free structural collision guards.
-- **Automatic `file_paths` Eviction Penalties:** Passing secret-bearing files in `file_paths` automatically evicts them into `[SECRETS]`, forces `inspect_mode=False` and suspends `custom_tools` for that turn, emits an explicit penalty warning, and records `unsafe_secret_in_file_slice` in `AuditLogger`.
+- **Automatic `file_paths` Eviction & Multimodal Suppression:** Passing secret-bearing files in `file_paths` automatically evicts them into `[SECRETS]`, forces `inspect_mode=False`, suspends `custom_tools`, suppresses multimodal file-write outputs (`output_audio`, `audio_output_path`, `output_image`, `image_output_path`, `render_paths`) when `secret_slices` are active or secrets are detected, emits an explicit penalty warning, and records `unsafe_secret_in_file_slice` in `AuditLogger`.
+- **Hardened Extraction & Smuggling Detection:** Scans minified JSON multi-pair lines, splits inline comments into `(code, comment)` without discarding secrets in comments, applies Unicode `NFKC` + zero-width character normalization for smuggling detection, and filters standard PEM header/footer framing and short base64 padding lines.
 - **Chat TUI (`chat_lite.py`):** `/secrets` registers slices in-memory and `session.json` is automatically scrubbed of registered secrets on disk.
 
 ### Optional Custom Tools (`custom_tools.py`)

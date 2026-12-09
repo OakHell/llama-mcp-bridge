@@ -2,6 +2,12 @@
 
 For upcoming milestones, see [ROADMAP.md](ROADMAP.md). For the full issue and feature checklist, see [TRACKER.md](TRACKER.md).
 
+### `v1.13.0` — Enterprise Control Plane, Hardened Secret Egress & GUI Integration Schema (Shipped)
+Added per-tenant concurrency, token, and VRAM quotas (`enterprise/quotas.py`), policy-selectable integrity verification (`none | static | chained`) with pre-parse raw-byte signature verification and anti-downgrade ratchet (`enterprise/policy.py`, `signing.py`), `/metrics/prometheus` fleet exposition with chain-head witness (`enterprise/probes.py`, `metrics.py`), and `llama-mcp-admin` CLI (`init-chain`, `verify-chain`, `audit-rewind`, `set-integrity-mode`, `--break-glass-reset-integrity`), graduating `--enterprise` to `1.x` SemVer stability (`STABILITY.md`). Hardened secret extraction and smuggling detection in `secrets.py` (minified JSON multi-pair scanning, inline comment splitting, NFKC/zero-width normalization, PEM framing filtering), added `docs/gui-integration-schema.json` and `docs/gui-integration.md`, and upgraded CI/coverage enforcement (`95%` enterprise floor, `100%` on `audit.py` and `policy.py`).
+
+### `v1.12.1` — Multimodal Secret-Egress Suppression & Cross-Platform Hardening (Shipped)
+Disabled multimodal outputs (`output_audio`, `audio_output_path`, `output_image`, `image_output_path`, `render_paths`) whenever `secret_slices` are active or secrets are detected in `file_paths`, added `sys.version_info >= (3, 12)` PEP 706 `filter="tar"` to `tarfile.extractall()` to silence Python 3.14 deprecation warnings, and hardened cross-platform process-group signaling and `enterprise/probes.py` tests.
+
 ### `v1.12.0` — Stateful Slice Integrity, TUI `/folder`, Multi-GPU Tiering, 5-Pass Profiling/Benchmarks, `draft-model` & `--ipc` (Shipped)
 Added 5-pass modality-permutative `--profile` with cold-load isolation and thermal cool-down (`B27`), multi-GPU `effective_preset_tier` resolution (`F47`), BLAKE2b `[STALE]`/`[BROKEN]` slice lifecycle (`F48`), TUI `/folder` expansion (`F49`), canonical/BYO `draft-model` pairing & `--verify-draft` (`F50`), pre-work `--bench` KV-cache/recall suite (`F51`), headless `--ipc` JSON-lines + SSE `on_token` streaming (`F52`), and OS-aware 85/90 coverage enforcement.
 

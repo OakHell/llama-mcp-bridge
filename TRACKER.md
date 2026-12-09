@@ -1,6 +1,6 @@
 # Issue & Feature Tracker — `llama-mcp-bridge`
 
-> **Release Ledger:** Items shipped in `v1.0.0`–`v1.1.0` are summarized in [`SHIPPED.md`](SHIPPED.md) and archived by tracker code in the collapsible sections at the bottom of this file. Open `[ ]` items below represent the active `v1.7.0`–`v1.10.0` code, CI, test, and documentation backlog.
+> **Release Ledger:** Items shipped in `v1.0.0`–`v1.13.0` are summarized in [`SHIPPED.md`](SHIPPED.md) and archived by tracker code in the collapsible sections at the bottom of this file. Open `[ ]` items below represent the active backlog.
 
 ---
 
@@ -10,47 +10,9 @@
 
 ---
 
-## Active Backlog (`v1.12.0` – `v1.13.0`)
+## Active Backlog
 
-### `v1.12.0` — Stateful Slice Integrity, TUI Folder Picker, Multi-GPU Tiering, 5-Pass Modality-Permutative Profiling/Benchmarks, Draft-Model Pairing & `--ipc`
-- [x] **B27 — 5-pass modality-permutative profiling, cold-load separation, thermal cool-down & TUI variance bars (`diagnostics.py`, `installer.py`, `profiler.py`):**
-  - Replace single-pass cold HTTP wall-clock `tok/s` with a 5-pass per-cell sequence (Pass 1 cold-load warm-up reporting `cold_load_s` separately + Passes 2–5 steady-state measured runs with cache-busting nonces) comparing `llama.cpp` `timings.predicted_per_second` vs. detected HTTP `tok/s`.
-  - Expand multimodal presets across their `modalities_in × modalities_out` Cartesian product (`text->text`, `image->text` with synthetic stdlib PNG, `audio->text` with synthetic stdlib WAV, `text/audio->audio` TTS/audio-out, `text->embedding` chunks/s), displaying an up-front runtime estimate warning before starting and configurable inter-preset thermal cool-down windows (`--cooldown`, `--presets`, `--quick`).
-  - Render live `rich` progress + dual horizontal comparison bars (`llama.cpp` vs. detected) and per-pass sparklines (`▁▃▆█`), followed in interactive TTY mode by a post-profile tuning assistant with an idle auto-close countdown cancelled by **any** keypress/navigation event.
-- [x] **F47 — Multi-GPU / multi-architecture `effective_preset_tier` resolution (`hardware.py`, `presets.py`):**
-  - Compute rig-level and per-preset effective VRAM tiers across heterogeneous multi-GPU setups (`isolated`, `combined`, `multi-server`) rather than only `devices[0]`, gating curated draft-model eligibility on the assigned device's effective tier (`>= 12gb`).
-- [x] **F48 — Per-snippet mini-hash `[STALE]` / `[BROKEN]` slice lifecycle (`chat_lite.py`, `dict_interner.py`):**
-  - Store a BLAKE2b mini-hash (`blake2b(digest_size=6)`) of each slice's exact line range alongside `(canonical_path, start, end)`; mark missing/unreadable targets `[BROKEN]` and line-range hash mismatches `[STALE]` while keeping unchanged slices valid when edits occur elsewhere in the file.
-- [x] **F49 — TUI folder selection & `.gitignore`-filtered expansion (`chat_lite.py`, `discovery.py`):**
-  - Add `/folder <path[:start-end]>` (and `@dir/` completion) in `llama-mcp-chat` reusing `ask_preset`'s sandboxed, `.gitignore`-filtered traversal and token budget.
-- [x] **F50 — Optional family-matched + BYO speculative `draft-model` pairing & `--verify-draft` (`presets.py`, `config.py`, `supervisor.py`, `models_cli.py`):**
-  - Store draft GGUFs in `models/canonical/<slug>/` with `models/<preset>/` symlinks (`draft-model = ...` in `models.ini`, deduplicated and pruned alongside `model` and `mmproj`), offer optional curated drafts only on `>= 12gb` family-matched presets (e.g. `Qwen2.5-Coder-0.5B` for `coder-fast`), and support BYO `draft-model` on any preset with static GGUF vocab/tokenizer parity + combined VRAM headroom checks and live `--verify-draft <preset>` acceptance-rate benchmarking.
-- [x] **F51 — Pre-work empirical KV-cache & context-rot benchmark (`models_cli.py`, `profiler.py`):**
-  - Add `llama-mcp-models --bench` running a fast pre-work stress/recall suite (near-target-context spillover check + 5-probe needle/symbol/round-trip recall across `f16` vs. `q8_0` vs. `q4_0` KV-cache settings and `[DICT]` compression) before real work begins, persisting results to `telemetry.json` for `--tune`.
-- [x] **F52 — Headless `--ipc` JSON-lines & SSE streaming hook for `llama-mcp-gui` (`chat_lite.py`):**
-  - Add `on_token` SSE streaming callback to `ChatSession._complete()` and `--ipc` JSON-lines stdin/stdout mode so the sibling native Dear ImGui wrapper (`llama-mcp-gui`) can drive `ChatSession` with zero duplicated Python logic.
-- [x] **T47 — Unit & workflow tests for 5-pass modality-permutative `--profile`, multi-GPU `effective_preset_tier`, `[STALE]`/`[BROKEN]` slices, TUI `/folder`, `draft-model` + `--verify-draft`, `--bench`, and `--ipc` (`tests/`).**
-- [x] **D71 — Document 5-pass profiling/`--bench`, multi-GPU tiering, slice staleness badges, TUI `/folder`, opt-in/BYO `draft-model`, `--ipc`, and redaction demo (`docs/`, `examples/`, `README.md`).**
-
-### `v1.13.0` — Enterprise Control Plane & Multi-Tenant Operations
-- [ ] **E13 — Per-tenant concurrency, token & VRAM quotas (`enterprise/quotas.py`):**
-  - Enforce per-tenant concurrency, token budget, and VRAM quotas across active devices and `multi-server` backends.
-- [ ] **E14 — Policy-selectable anti-tamper, hash-chained file lifetime verification & anti-downgrade ratchet (`enterprise/policy.py`, `signing.py`, `enterprise/audit.py`):**
-  - Support `[enterprise] integrity_mode = none | static | chained` with out-of-band floor & anti-downgrade protection:
-    - `static`: Verify detached raw-byte cryptographic signatures on `bridge.ini` and `[custom_tools]` policies *before* parsing to prevent TOCTOU races.
-    - `chained`: Maintain a signed, append-only block-crypto hash ledger (`audit_chain.jsonl` with genesis/head anchoring) tracking full file lifetimes across config, policy, and canonical model mutations.
-    - **Anti-Downgrade Ratchet & External Floor:** Enforce `effective_mode = max(external_floor, bridge.ini[integrity_mode])` via `--min-integrity-mode` / `LLAMA_MCP_MIN_INTEGRITY_MODE` and a signed local high-water-mark anchor (or OS credential store) so editing `bridge.ini` to `integrity_mode = none` fails closed into `STANDBY` quarantine rather than bypassing checks.
-- [ ] **E15 — Fleet Prometheus exposition & chain-head witness (`enterprise/probes.py`, `metrics.py`):**
-  - Expose `/metrics/prometheus` for fleet-wide observability, including `llama_mcp_chain_head_info` (`seq` + `block_hash` prefix) and `llama_mcp_integrity_mode` as external witnesses against local ledger tail-truncation and unauthorized downgrade attacks.
-- [ ] **E16 — `llama-mcp-admin` CLI, transaction rollback, signed downgrade ceremony & `--enterprise` 1.x graduation (`enterprise/admin_cli.py`, `STABILITY.md`):**
-  - Add `llama-mcp-admin` CLI with `init-chain`, `verify-chain`, `audit-rewind` (reverse-walking block transactions to pinpoint out-of-band edits, mid-chain rewrites, or tail truncation), `set-integrity-mode <none|static|chained>` (requiring valid chain verification and appending a signed transition block + ratchet update so deliberate operator downgrades are non-brittle), and `--break-glass-reset-integrity` (interactive TTY / offline recovery token reset with persistent startup audit warnings).
-  - Graduate `--enterprise` from Pre-1.0 Provisional into the `1.x` SemVer contract.
-- [ ] **T45 — Enterprise quota, block-crypto ledger, anti-downgrade, rollback & Prometheus tests (`tests/`):**
-  - Cover quota enforcement, `static` vs. `chained` integrity modes, pre-parse raw-byte signature verification failures (TOCTOU prevention), anti-downgrade ratchet & external floor enforcement against `bridge.ini` tampering, signed `set-integrity-mode` transitions and break-glass resets, reverse-walk `audit-rewind` discrepancy detection, tail-truncation detection, `/metrics/prometheus`, and `llama-mcp-admin`.
-- [ ] **D69 — Document enterprise control plane (`docs/enterprise.md`, `STABILITY.md`, `README.md`):**
-  - Document quotas, `static` vs. `chained` anti-tamper policies, anti-downgrade floors & ratchet recovery, `audit-rewind` forensics, Prometheus metrics, and `1.x` stability guarantees.
-
----
+*All `v1.12.0` and `v1.13.0` items have been shipped and archived below. See [`ROADMAP.md`](ROADMAP.md) for upcoming milestones.*
 
 ---
 
@@ -64,21 +26,48 @@
 
 ## ID Registry & Next Available Codes
 
-| Prefix | Category | Shipped (`v1.0.0`–`v1.11.0`) | Active (`v1.12.0`–`v1.13.0`) | Next Free ID |
+| Prefix | Category | Shipped (`v1.0.0`–`v1.13.0`) | Active | Next Free ID |
 | :--- | :--- | :--- | :--- | :--- |
-| **B** | Bugs | `B0`–`B26` *(B5 retracted)* | `B27` | **`B28`** |
+| **B** | Bugs | `B0`–`B27` *(B5 retracted)* | — | **`B28`** |
 | **S** | Security | `S1`–`S14` | — | **`S15`** |
 | **M** | Medium Edge Cases | `M1`–`M28` | — | **`M29`** |
 | **N** | Nits & Audits | `N1`–`N20` *(N18 open)* | — | **`N21`** |
-| **F** | Features | `F1`–`F46` | `F47`–`F52` | **`F53`** |
+| **F** | Features | `F1`–`F52` | — | **`F53`** |
 | **C** | Chores & CI | `C1`–`C25` *(C22 retracted)* | — | **`C26`** |
-| **T** | Testing Gaps | `T0`–`T44` | `T45`, `T47` | **`T48`** |
-| **D** | Documentation | `D1`–`D68` *(D43 open)* | `D69`, `D71` | **`D72`** |
-| **E** | Enterprise | `E1`–`E12` | `E13`–`E16` | **`E17`** |
+| **T** | Testing Gaps | `T0`–`T45`, `T47` | — | **`T48`** |
+| **D** | Documentation | `D1`–`D69`, `D71` *(D43 done)* | — | **`D72`** |
+| **E** | Enterprise | `E1`–`E16` | — | **`E17`** |
 
 ---
 
-## Completed Archive (`v1.0.0` – `v1.11.0`)
+## Completed Archive (`v1.0.0` – `v1.13.0`)
+
+<details>
+<summary><strong>v1.13.0 Enterprise Control Plane, Hardened Secret Egress &amp; GUI Integration Schema (<code>E13</code>–<code>E16</code>, <code>T45</code>, <code>D69</code>)</strong> — 6 completed</summary>
+
+- [x] **E13 — Per-tenant concurrency, token &amp; VRAM quotas (`enterprise/quotas.py`):** Enforced thread-safe per-tenant concurrency, rolling-window token budgets, and VRAM ceilings across active devices and `multi-server` backends.
+- [x] **E14 — Policy-selectable anti-tamper, hash-chained file lifetime verification &amp; anti-downgrade ratchet (`enterprise/policy.py`, `signing.py`, `enterprise/audit.py`):** Added `[enterprise] integrity_mode = none | static | chained` with pre-parse raw-byte signature verification, `audit_chain.jsonl` block-crypto ledger, and `--min-integrity-mode` / `LLAMA_MCP_MIN_INTEGRITY_MODE` + high-water-mark ratchet.
+- [x] **E15 — Fleet Prometheus exposition &amp; chain-head witness (`enterprise/probes.py`, `metrics.py`):** Exposed `/metrics/prometheus` with `llama_mcp_chain_head_info` and `llama_mcp_integrity_mode`.
+- [x] **E16 — `llama-mcp-admin` CLI, transaction rollback, signed downgrade ceremony &amp; `--enterprise` 1.x graduation (`enterprise/admin_cli.py`, `STABILITY.md`):** Added `llama-mcp-admin` (`init-chain`, `verify-chain`, `audit-rewind`, `set-integrity-mode`, `--break-glass-reset-integrity`) and graduated `--enterprise` to `1.x` SemVer stability.
+- [x] **T45 — Enterprise quota, block-crypto ledger, anti-downgrade, rollback &amp; Prometheus tests (`tests/unit/test_enterprise.py`).**
+- [x] **D69 — Document enterprise control plane (`docs/enterprise.md`, `STABILITY.md`, `docs/gui-integration-schema.json`, `docs/gui-integration.md`).**
+
+</details>
+
+<details>
+<summary><strong>v1.12.0 Stateful Slice Integrity, TUI Folder Picker, Multi-GPU Tiering, 5-Pass Profiling/Benchmarks, Draft-Model Pairing &amp; <code>--ipc</code> (<code>B27</code>, <code>F47</code>–<code>F52</code>, <code>T47</code>, <code>D71</code>)</strong> — 9 completed</summary>
+
+- [x] **B27 — 5-pass modality-permutative profiling, cold-load separation, thermal cool-down &amp; TUI variance bars (`diagnostics.py`, `installer.py`, `profiler.py`).**
+- [x] **F47 — Multi-GPU / multi-architecture `effective_preset_tier` resolution (`hardware.py`, `presets.py`).**
+- [x] **F48 — Per-snippet mini-hash `[STALE]` / `[BROKEN]` slice lifecycle (`chat_lite.py`, `dict_interner.py`).**
+- [x] **F49 — TUI folder selection &amp; `.gitignore`-filtered expansion (`chat_lite.py`, `discovery.py`).**
+- [x] **F50 — Optional family-matched + BYO speculative `draft-model` pairing &amp; `--verify-draft` (`presets.py`, `config.py`, `supervisor.py`, `models_cli.py`).**
+- [x] **F51 — Pre-work empirical KV-cache &amp; context-rot benchmark (`models_cli.py`, `profiler.py`).**
+- [x] **F52 — Headless `--ipc` JSON-lines &amp; SSE streaming hook for `llama-mcp-gui` (`chat_lite.py`).**
+- [x] **T47 — Unit &amp; workflow tests for `v1.12.0` features (`tests/`).**
+- [x] **D71 — Document `v1.12.0` features (`docs/`, `examples/`, `README.md`).**
+
+</details>
 
 <details>
 <summary><strong>v1.11.0 Transparent Deterministic Secret Redaction (<code>S14</code>)</strong> — 1 completed</summary>
