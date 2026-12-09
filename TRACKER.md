@@ -30,7 +30,7 @@
 - [x] **F52 — Headless `--ipc` JSON-lines & SSE streaming hook for `llama-mcp-gui` (`chat_lite.py`):**
   - Add `on_token` SSE streaming callback to `ChatSession._complete()` and `--ipc` JSON-lines stdin/stdout mode so the sibling native Dear ImGui wrapper (`llama-mcp-gui`) can drive `ChatSession` with zero duplicated Python logic.
 - [x] **T47 — Unit & workflow tests for 5-pass modality-permutative `--profile`, multi-GPU `effective_preset_tier`, `[STALE]`/`[BROKEN]` slices, TUI `/folder`, `draft-model` + `--verify-draft`, `--bench`, and `--ipc` (`tests/`).**
-- [ ] **D71 — Document 5-pass profiling/`--bench`, multi-GPU tiering, slice staleness badges, TUI `/folder`, opt-in/BYO `draft-model`, `--ipc`, and redaction demo (`docs/`, `examples/`, `README.md`).**
+- [x] **D71 — Document 5-pass profiling/`--bench`, multi-GPU tiering, slice staleness badges, TUI `/folder`, opt-in/BYO `draft-model`, `--ipc`, and redaction demo (`docs/`, `examples/`, `README.md`).**
 
 ### `v1.13.0` — Enterprise Control Plane & Multi-Tenant Operations
 - [ ] **E13 — Per-tenant concurrency, token & VRAM quotas (`enterprise/quotas.py`):**

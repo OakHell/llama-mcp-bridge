@@ -11,6 +11,8 @@ Set Theme "Catppuccin Mocha"
 Hide
 Type "export LANG=C.UTF-8 LC_ALL=C.UTF-8 PROMPT='%F{green}➜%f %F{cyan}%1~%f '"
 Enter
+Type "source .venv/bin/activate"
+Enter
 Type "clear"
 Enter
 Wait+Line /➜/

@@ -23,7 +23,7 @@ def _send(proc: subprocess.Popen[str], payload: dict[str, object]) -> dict[str, 
 def main() -> None:
     tool_name = sys.argv[1] if len(sys.argv) > 1 else "get_bridge_status"
     proc = subprocess.Popen(
-        ["uv", "run", "llama-mcp-bridge"],
+        ["llama-mcp-bridge"],
         stdin=subprocess.PIPE,
         stdout=subprocess.PIPE,
         stderr=subprocess.DEVNULL,

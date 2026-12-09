@@ -15,20 +15,6 @@ Hardware-aware local LLM MCP bridge powered by `llama.cpp` router mode.
 > **Sub-linear context growth across multi-turn full-repo queries.**  
 > With `/inspect on`, `/autocompact 4k`, and hybrid BM25 + embeddings active, `llama-mcp-chat` locates `hygiene.py` and `clean_mcp_output` with zero manual `@file` hints, switches presets mid-session (`digest` → `coder`), interns repeated stems via `[DICT]`, and discards raw file payloads after each turn; keeping session usage minimal in the live bottom toolbar instead of blowing past VRAM limits.
 
-<details>
-<summary>Demo: Install & Preset Inventory (llama-mcp-models)</summary>
-
-![Install & Preset Inventory Demo](https://github.com/OakHell/llama-mcp-bridge/releases/download/demo-assets/setup.gif)
-
-</details>
-
-<details>
-<summary>Demo: MCP Bridge & Bounded File Context</summary>
-
-![MCP Bridge Demo](https://github.com/OakHell/llama-mcp-bridge/releases/download/demo-assets/mcp.gif)
-
-</details>
-
 ---
 
 ## Quick Start
@@ -82,12 +68,20 @@ llama-mcp-install --doctor
 
 Or let your coding agent bootstrap itself via `llama-mcp-install --install-skill` (see [docs/installation.md](docs/installation.md) and [SKILL.md](skills/llama-mcp-setup/SKILL.md)).
 
+![Install & Preset Inventory Demo](https://github.com/OakHell/llama-mcp-bridge/releases/download/demo-assets/setup.gif)
+> **Hardware-tiered setup and deduplicated preset inventory.**  
+> `llama-mcp-install` probes GPU and system RAM tiers, generates inspectable `bridge.ini` and `models.ini` configs, and deduplicates shared GGUF weights across specialist presets via canonical symlinks.
+
 ## What It Deliberately Does *Not* Do
 
 * **No autonomous model tool-calling by default:** Specialists have zero shell or network access; even optional `tools.ini` commands require three separate opt-in gates (`bridge.ini` → `models.ini` → `enable_custom_tools=True`) and run with `shell=False`.
 * **No silent cloud fallback:** Inference stays on local `127.0.0.1` `llama-server` unless you explicitly point it elsewhere.
 * **No multi-node cluster orchestration:** Built for 6 GB–24 GB+ single-workstation and multi-GPU local rigs, not distributed data-center serving (use vLLM or TGI for that).
 * **No opaque modelfiles or bloated session logs:** Everything lives in plain-text `bridge.ini` / `models.ini`, raw `@file` payloads are never saved to `session.json`, and registered secrets are scrubbed before disk writes.
+
+![Secret Redaction Demo](https://github.com/OakHell/llama-mcp-bridge/releases/download/demo-assets/redaction.gif)
+> **In-memory secret injection with deterministic egress and disk redaction.**  
+> `secret_slices` isolates `.env` and key material inside an ephemeral `SecretVault` (`⟦SEC:1⟧`, `⟦SEC:2⟧`), accidental `.env` inclusions in `file_paths` trigger automatic eviction and capability penalties, and `llama-mcp-chat` scrubs secrets before writing `session.json`.
 
 ---
 
@@ -104,6 +98,10 @@ Or let your coding agent bootstrap itself via `llama-mcp-install --install-skill
 | `reasoner` | Step-by-step logic & math | Proofs, invariants, root-cause analysis |
 | `analyst` | Thorough technical auditing | Edge-case analysis and specification checks |
 | `generalist` | General-purpose local chat | Open-ended local Q&A |
+
+![MCP Bridge Demo](https://github.com/OakHell/llama-mcp-bridge/releases/download/demo-assets/mcp.gif)
+> **Standard MCP stdio transport with agency-free specialist tools.**  
+> Exposes `ask_preset`, `search_files`, and `get_bridge_status` over JSON-RPC stdio so frontier coding agents can offload local analysis without granting shell or network access to local models.
 
 ## Hardware Tiers
 
