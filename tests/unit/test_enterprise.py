@@ -71,3 +71,45 @@ def test_s9_audit_hashes_files_accessed_and_n14_enterprise_exports(tmp_path: Pat
 
     assert entry["files_accessed"] != ["/secret/dir/file.py"]
     assert len(entry["files_accessed"][0]) == 16
+
+
+def test_enterprise_probes_af_unix_and_watchdog_loop() -> None:
+    """Exercise sd_notify AF_UNIX/OSError paths and start_watchdog_loop explicit interval_s."""
+    import socket
+    import threading
+    from unittest.mock import MagicMock, patch
+
+    from llama_mcp_bridge.enterprise.probes import sd_notify, start_watchdog_loop
+
+    mock_sock = MagicMock()
+    mock_sock.__enter__.return_value = mock_sock
+    with (
+        patch.object(socket, "AF_UNIX", 1, create=True),
+        patch.object(socket, "socket", return_value=mock_sock),
+    ):
+        assert sd_notify("READY=1", notify_socket="@abstract_sock") is True
+        mock_sock.connect.assert_called_once_with("\0abstract_sock")
+        mock_sock.sendall.assert_called_once_with(b"READY=1")
+
+    err_sock = MagicMock()
+    err_sock.__enter__.return_value = err_sock
+    err_sock.connect.side_effect = OSError("conn refused")
+    with (
+        patch.object(socket, "AF_UNIX", 1, create=True),
+        patch.object(socket, "socket", return_value=err_sock),
+    ):
+        assert sd_notify("READY=1", notify_socket="/tmp/missing.sock") is False
+
+    ev = threading.Event()
+    called = threading.Event()
+
+    def _fake_sd_notify(_state: str, notify_socket: str | None = None) -> bool:
+        called.set()
+        ev.set()
+        return True
+
+    with patch("llama_mcp_bridge.enterprise.probes.sd_notify", side_effect=_fake_sd_notify):
+        t = start_watchdog_loop(interval_s=0.01, notify_socket="/tmp/s", stop_event=ev)
+        assert t is not None
+        assert called.wait(timeout=2.0)
+        t.join(timeout=2.0)
