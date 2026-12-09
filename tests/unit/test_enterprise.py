@@ -276,3 +276,104 @@ def test_enterprise_admin_cli_error_and_break_glass_branches(tmp_path: Path) -> 
 
     # Break-glass without TTY or recovery-token
     assert admin_cli.main([*base_args, "--break-glass-reset-integrity"]) == 1
+
+
+def test_enterprise_audit_policy_admin_and_tenant_100pct(
+    tmp_path: Path,
+    monkeypatch: object,
+) -> None:
+    """Cover every remaining branch in audit.py, policy.py, admin_cli.py, and tenant.py."""
+    import json
+    import sys
+    from types import SimpleNamespace
+
+    import pytest
+
+    from llama_mcp_bridge.enterprise import admin_cli
+    from llama_mcp_bridge.enterprise.audit import ChainedAuditLedger
+    from llama_mcp_bridge.enterprise.policy import evaluate_integrity_policy
+    from llama_mcp_bridge.enterprise.tenant import resolve_tenant_workspace
+
+    key = b"k-100pct-enterprise"
+    ledger = ChainedAuditLedger(tmp_path / "chain.jsonl", key)
+    ledger.append("ev1", {"a": 1})
+    orig = ledger.ledger_path.read_text(encoding="utf-8")
+
+    # 1. Invalid JSON in ledger
+    ledger.ledger_path.write_text("{bad\n", encoding="utf-8")
+    assert not ledger.verify_chain()[0]
+
+    # 2. Empty ledger while head exists
+    ledger.ledger_path.write_text("", encoding="utf-8")
+    assert "truncated" in ledger.verify_chain()[1]
+
+    # 3. Sequence mismatch
+    blk = json.loads(orig.splitlines()[0])
+    blk_seq = dict(blk, seq=9)
+    ledger.ledger_path.write_text(json.dumps(blk_seq) + "\n", encoding="utf-8")
+    assert "Sequence mismatch" in ledger.verify_chain()[1]
+
+    # 4. Block hash mismatch
+    blk_hash = dict(blk, block_hash="0" * 64)
+    ledger.ledger_path.write_text(json.dumps(blk_hash) + "\n", encoding="utf-8")
+    assert "Block hash mismatch" in ledger.verify_chain()[1]
+
+    # 5. Invalid block signature
+    blk_sig = dict(blk, signature="0" * 64)
+    ledger.ledger_path.write_text(json.dumps(blk_sig) + "\n", encoding="utf-8")
+    assert "Invalid block signature" in ledger.verify_chain()[1]
+
+    # 6. Missing head anchor
+    ledger.ledger_path.write_text(orig, encoding="utf-8")
+    head_bak = ledger.head_path.read_text(encoding="utf-8")
+    ledger.head_path.unlink()
+    assert "Missing signed head anchor" in ledger.verify_chain()[1]
+
+    # 7. Corrupt head anchor
+    ledger.head_path.write_text("{bad", encoding="utf-8")
+    assert "Corrupt head anchor" in ledger.verify_chain()[1]
+
+    # 8. Invalid head signature
+    head_obj = json.loads(head_bak)
+    head_obj["signature"] = "0" * 64
+    ledger.head_path.write_text(json.dumps(head_obj), encoding="utf-8")
+    assert "Invalid head anchor signature" in ledger.verify_chain()[1]
+    ledger.head_path.write_text(head_bak, encoding="utf-8")
+
+    # Policy: corrupt ratchet, invalid ratchet sig, no-ledger quarantine
+    ratchet = tmp_path / "ratchet.json"
+    ratchet.write_text("{bad", encoding="utf-8")
+    res_corrupt = evaluate_integrity_policy("static", ratchet_path=ratchet, key=key, ledger=ledger)
+    assert res_corrupt.quarantined
+    assert evaluate_integrity_policy("static", ratchet_path=ratchet, key=key, ledger=None).quarantined
+
+    ratchet.write_text(json.dumps({"hwm": "chained", "signature": "0" * 64}), encoding="utf-8")
+    assert evaluate_integrity_policy("static", ratchet_path=ratchet, key=key).quarantined
+
+    # No-ledger floor & hwm violations
+    ratchet.unlink()
+    evaluate_integrity_policy("chained", ratchet_path=ratchet, key=key)
+    assert not evaluate_integrity_policy("chained", ratchet_path=ratchet, key=key).quarantined
+    assert evaluate_integrity_policy("static", ratchet_path=ratchet, key=key, ledger=None).quarantined
+    assert evaluate_integrity_policy("none", external_floor="static", ledger=None).quarantined
+
+    # admin_cli: default key + interactive TTY break-glass abort & confirm
+    mp = monkeypatch  # type: ignore[assignment]
+    mp.delenv("LLAMA_MCP_SIGNING_KEY", raising=False)
+    mp.setattr(sys, "stdin", SimpleNamespace(isatty=lambda: True))
+    mp.setattr("builtins.input", lambda _p="": "no")
+    assert admin_cli.main(["--ledger", str(tmp_path / "a.jsonl"), "--ratchet", str(ratchet), "--break-glass-reset-integrity"]) == 1
+    mp.setattr("builtins.input", lambda _p="": "RESET-INTEGRITY")
+    assert admin_cli.main(["--ledger", str(tmp_path / "a.jsonl"), "--ratchet", str(ratchet), "--break-glass-reset-integrity"]) == 0
+
+    # tenant.py edge cases
+    from unittest.mock import patch
+
+    with patch("os.chmod", side_effect=OSError("perm")):
+        assert resolve_tenant_workspace(tmp_path, "acme").is_dir()
+    with patch("llama_mcp_bridge.enterprise.tenant.os.name", "nt"):
+        assert resolve_tenant_workspace(tmp_path, "acme").is_dir()
+    with pytest.raises(ValueError, match="Invalid tenant"):
+        resolve_tenant_workspace(tmp_path, "../bad")
+    with pytest.raises(ValueError, match="Invalid tenant"):
+        resolve_tenant_workspace(tmp_path, "   ")

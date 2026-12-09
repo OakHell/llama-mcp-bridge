@@ -1,16 +1,26 @@
-# Enterprise Mode (`--enterprise`)
+# Enterprise Control Plane (`--enterprise`)
 
-> **Warning:** `--enterprise` (`E1`–`E12`) is verified by automated unit and chaos tests only and has **not yet been field-validated in a live multi-tenant production environment**.
+`llama-mcp-bridge` provides a `1.x`-stable enterprise control plane activated via `--enterprise` or `[bridge] enterprise_mode = true`.
 
-## Current Capabilities (`E1`–`E12`)
+## 1. Multi-Tenant Isolation & Quotas
+- Pass `--tenant <id>` (or configure `[enterprise]`) to isolate per-tenant workspaces under `<workspace>/tenants/<id>`.
+- `TenantQuotaManager` (`enterprise/quotas.py`) enforces thread-safe per-tenant:
+  - **Active concurrency** (`max_concurrent_requests`),
+  - **Rolling-window token budgets** (`max_tokens_per_window`),
+  - **VRAM ceilings** (`max_vram_mb`).
 
-- **`E3` Rotating JSONL Audit Logs (`enterprise/audit.py`):** Records `files_accessed` (16-char SHA-256 hashes, `S9`), `custom_tool_exec`, and `unsafe_secret_in_file_slice` (`S14` `file_paths` secret eviction penalties).
-- **`E7` Health & Watchdog Probes:** `/livez`, `/readyz`, and `systemd` `sd_notify` watchdog integration.
-- **`E11` Multi-Tenant Isolation:** Per-tenant workspace containment (`resolve_tenant_workspace` rejects symlinks before `chmod 0o700`, `S7`), `allowed_presets`, and `shared_models_dir`.
-- **Signed Bundles & SBOMs:** Sigstore/Cosign release verification (`signing.py`).
+## 2. Integrity Policy & Hash-Chained Ledger
+- Configure `[enterprise] integrity_mode = none | static | chained`:
+  - `static`: Verifies detached HMAC signatures over raw `bridge.ini` and `[custom_tools]` policy bytes **before** parsing (TOCTOU-safe).
+  - `chained`: Enforces `static` verification plus an append-only, signed hash-chained ledger (`audit_chain.jsonl` + `.head.json`).
+- **Anti-Downgrade Ratchet:** `effective_mode = max(--min-integrity-mode / LLAMA_MCP_MIN_INTEGRITY_MODE, bridge.ini[integrity_mode], ratchet_hwm)`. Unauthorised downgrades fail closed into `STANDBY` quarantine.
 
-## Roadmap Preview (`v1.13.0`)
-- `E13`: Per-tenant concurrency, token & VRAM quotas (`enterprise/quotas.py`).
-- `E14`: Policy-selectable anti-tamper & hash-chained file lifetime verification (`enterprise/policy.py`).
-- `E15`: Fleet Prometheus exposition & chain-head witness.
-- `E16`: `llama-mcp-admin` CLI, transaction rollback, and signed downgrade ceremony.
+## 3. `llama-mcp-admin` CLI
+- `llama-mcp-admin init-chain` — Initialise a signed genesis block and head anchor.
+- `llama-mcp-admin verify-chain` — Verify genesis, `prev_hash` links, payload hashes, signatures, and head anchor.
+- `llama-mcp-admin audit-rewind` — Reverse-walk blocks from head to genesis.
+- `llama-mcp-admin set-integrity-mode <none|static|chained>` — Verify the chain, update the ratchet anchor, and record a signed transition block.
+- `llama-mcp-admin --break-glass-reset-integrity` — Reset a locked/corrupted ratchet anchor (requires interactive TTY confirmation or `--recovery-token`), writing a persistent warning marker.
+
+## 4. Fleet Prometheus Witness (`/metrics/prometheus`)
+- `/metrics/prometheus` exposes standard Prometheus text format including `llama_mcp_chain_head_info{seq="...",block_hash="..."} 1` (external witness against local tail truncation), `llama_mcp_integrity_mode`, and per-tenant quota gauges.

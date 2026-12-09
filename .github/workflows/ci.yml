@@ -7,6 +7,10 @@ on:
     branches: [ dev, main ]
   workflow_dispatch:
 
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: ${{ github.ref != 'refs/heads/main' && github.ref != 'refs/heads/release' }}
+
 jobs:
   build:
     runs-on: ${{ matrix.os }}
@@ -21,6 +25,8 @@ jobs:
 
       - name: Setup UV
         uses: astral-sh/setup-uv@v7
+        with:
+          cache-suffix: ${{ github.job }}-${{ matrix.os }}
 
       - name: Sync UV
         run: uv sync --dev
@@ -42,6 +48,8 @@ jobs:
 
       - name: Setup UV
         uses: astral-sh/setup-uv@v7
+        with:
+          cache-suffix: ${{ github.job }}-${{ matrix.os }}
 
       - name: Sync UV
         run: uv sync --dev

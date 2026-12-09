@@ -186,7 +186,21 @@ def check_coverage(
 
     failures: list[str] = []
     file_thresholds: dict[str, float] = {}
+    dir_rules: list[tuple[str, float]] = []
+    exact_rules: list[tuple[str, float]] = []
     for key, pct in group_map.items():
+        prefix = key.rstrip("/") + "/"
+        if key not in key_to_files and any(fn.startswith(prefix) for fn in files_dict):
+            dir_rules.append((prefix, pct))
+        else:
+            exact_rules.append((key, pct))
+
+    for prefix, pct in dir_rules:
+        for fn in sorted(files_dict.keys()):
+            if fn.startswith(prefix):
+                file_thresholds[fn] = pct
+
+    for key, pct in exact_rules:
         matches = key_to_files.get(key, [])
         if not matches:
             failures.append(f"Group target {key!r} not found in {coverage_path}")
