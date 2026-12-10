@@ -2,6 +2,9 @@
 
 For upcoming milestones, see [ROADMAP.md](ROADMAP.md). For the full issue and feature checklist, see [TRACKER.md](TRACKER.md).
 
+### `v1.13.1` — Tiered Cross-Platform `--uninstall`, `--dry-run` & `--purge` (Shipped)
+Upgraded `llama-mcp-install --uninstall` with `--dry-run` (zero side effects + `reclaimed_bytes` / `--json` report), default safe removal of OS desktop launchers (`.desktop`/`.svg` + `update-desktop-database` on Linux/FreeBSD, `.app` on macOS, `.lnk`/`.ico` on Windows), background services (`systemd`, `launchd`, `schtasks`, and `@reboot` crontab stripping), MCP client server entries, installed agent skills (`remove_installed_skills()`), and transient runtime state while preserving `models/canonical/`, config INIs, and `audit_chain.jsonl`, plus `--purge` for full workspace wipe with active audit-ledger warning.
+
 ### `v1.13.0` — Enterprise Control Plane, Hardened Secret Egress & GUI Integration Schema (Shipped)
 Added per-tenant concurrency, token, and VRAM quotas (`enterprise/quotas.py`), policy-selectable integrity verification (`none | static | chained`) with pre-parse raw-byte signature verification and anti-downgrade ratchet (`enterprise/policy.py`, `signing.py`), `/metrics/prometheus` fleet exposition with chain-head witness (`enterprise/probes.py`, `metrics.py`), and `llama-mcp-admin` CLI (`init-chain`, `verify-chain`, `audit-rewind`, `set-integrity-mode`, `--break-glass-reset-integrity`), graduating `--enterprise` to `1.x` SemVer stability (`STABILITY.md`). Hardened secret extraction and smuggling detection in `secrets.py` (minified JSON multi-pair scanning, inline comment splitting, NFKC/zero-width normalization, PEM framing filtering), added `docs/gui-integration-schema.json` and `docs/gui-integration.md`, and upgraded CI/coverage enforcement (`95%` enterprise floor, `100%` on `audit.py` and `policy.py`).
 

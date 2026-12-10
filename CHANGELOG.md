@@ -1,5 +1,11 @@
 # Changelog
 
+## [1.13.1] - 2026-12-10
+- **Added / Improved (`llama-mcp-install --uninstall`):**
+  - Tiered cross-platform uninstallation with `--dry-run` (zero side effects + `reclaimed_bytes` / `--json` report).
+  - Default safe removal of OS desktop launchers (`.desktop`/`.svg` + `update-desktop-database` on Linux/FreeBSD, `.app` on macOS, `.lnk`/`.ico` on Windows), background services (`systemd`, `launchd`, `schtasks`, and `@reboot` crontab stripping), MCP client server entries, installed agent skills (`remove_installed_skills()`), and transient runtime state while preserving `models/canonical/`, config INIs, and `audit_chain.jsonl`.
+  - Added `--purge` for full workspace wipe with active audit-ledger warning.
+
 ## [1.13.0] - 2026-12-10
 - **Added (Enterprise Control Plane — `1.x` SemVer Stable):**
   - Per-tenant concurrency, rolling-window token, and VRAM quotas (`TenantQuotaManager`, `QuotaExceededError` in `enterprise/quotas.py`).

@@ -4,7 +4,7 @@ For shipped milestones (`v0.1.0`–`v1.2.1`), see [SHIPPED.md](SHIPPED.md) and [
 
 ## Current Release
 
-### `v1.13.0` — Enterprise Control Plane, Aligned Live Profiler & Deepened Secret Defences
+### `v1.13.1` — Enterprise Control Plane, Aligned Live Profiler & Deepened Secret Defences
 Added in-memory `SecretVault` and `secret_slices` (`secrets.py`, `hygiene.py`, `bridge.py`, `chat_lite.py` `/secrets`) with out-of-sandbox/symlink single-file read isolation, key-preserving deterministic redaction (`⟦SEC:n⟧`), automatic `file_slices` secret eviction penalties, and enterprise `unsafe_secret_in_file_slice` audit flagging.
 - Active `1.x` stability contract ([STABILITY.md](STABILITY.md)) across CLI entrypoints, `--json` schemas, `bridge.ini` `schema_version = 3`, and the 5 static MCP tools (`--enterprise` / `enterprise_mode = true` remains **Pre-1.0 Provisional**).
 
