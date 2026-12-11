@@ -787,3 +787,152 @@ def test_chat_lite_ls_find_and_compact_dict_pruning(
     assert "No workspace files matching" in out
     assert "Compressed" in out
     assert "Auto-compact set to" in out
+
+
+def test_chat_scoped_tools_cli_and_model_tool_loop(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Verify --tools / --tool scoping, disabled-by-default behavior, and undeclared tool blocking."""
+    import sys
+    from types import SimpleNamespace
+
+    from llama_mcp_bridge import chat_lite
+
+    (tmp_path / "models.ini").write_text("[digest]\nmodel = m.gguf\n", encoding="utf-8")
+    (tmp_path / "tools.ini").write_text(
+        "[tool:echo_ok]\n"
+        f"command = {sys.executable}\n"
+        'args_template = -c "print(\'hello_tool\')"\n'
+        "description = Echo test\n"
+        "enabled = true\n"
+        "\n"
+        "[tool:hidden_tool]\n"
+        f"command = {sys.executable}\n"
+        'args_template = -c "print(\'should_not_run\')"\n'
+        "enabled = true\n",
+        encoding="utf-8",
+    )
+
+    captured_payloads: list[dict[str, object]] = []
+    call_idx = {"n": 0}
+
+    def _fake_post(_url: str, payload: dict[str, object], **_kw: object) -> tuple[object, None]:
+        captured_payloads.append(payload)
+        call_idx["n"] += 1
+        if call_idx["n"] == 1 and "tools" in payload:
+            return (
+                SimpleNamespace(
+                    status_code=200,
+                    json=lambda: {
+                        "choices": [
+                            {
+                                "message": {
+                                    "content": "",
+                                    "tool_calls": [
+                                        {"id": "c1", "function": {"name": "echo_ok", "arguments": "{}"}},
+                                        {"id": "c2", "function": {"name": "undeclared_rm", "arguments": "{}"}},
+                                    ],
+                                }
+                            }
+                        ]
+                    },
+                ),
+                None,
+            )
+        return (
+            SimpleNamespace(
+                status_code=200,
+                json=lambda: {"choices": [{"message": {"content": "done_with_tools"}}]},
+            ),
+            None,
+        )
+
+    monkeypatch.setattr("llama_mcp_bridge.chat_lite.post_json_with_error_classification", _fake_post)
+    monkeypatch.setattr(
+        "llama_mcp_bridge.chat_lite.load_config",
+        lambda: SimpleNamespace(
+            workspace=str(tmp_path),
+            models_ini=str(tmp_path / "models.ini"),
+            host="127.0.0.1",
+            port=8080,
+            api_key="",
+            default_preset="digest",
+        ),
+    )
+    monkeypatch.setattr("llama_mcp_bridge.chat_lite.LlamaSupervisor.ensure_running", lambda _self: True)
+
+    # Disabled by default
+    rc_off = chat_lite.main(["--workspace", str(tmp_path), "--preset", "digest", "--session", "s_off", "hi"])
+    assert rc_off == 0
+    assert "tools" not in captured_payloads[0]
+
+    # Enabled with --tool echo_ok scoping
+    captured_payloads.clear()
+    call_idx["n"] = 0
+    rc_on = chat_lite.main(
+        ["--workspace", str(tmp_path), "--preset", "digest", "--session", "s_on", "--tool", "echo_ok", "run tool"]
+    )
+    assert rc_on == 0
+    assert len(captured_payloads) == 2
+    sent_tools = captured_payloads[0]["tools"]
+    assert isinstance(sent_tools, list)
+    assert [t["function"]["name"] for t in sent_tools] == ["echo_ok"]
+    tool_msgs = [m for m in captured_payloads[1]["messages"] if isinstance(m, dict) and m.get("role") == "tool"]  # type: ignore[index]
+    assert any("hello_tool" in str(m.get("content")) for m in tool_msgs)
+    assert any("Unknown custom tool" in str(m.get("content")) for m in tool_msgs)
+
+
+def test_chat_tui_tool_slash_and_shell_commands(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    """Verify /tool list|on|off|<name> and live TUI !<cmd> / /sh <cmd> execution."""
+    import sys
+    from types import SimpleNamespace
+
+    from llama_mcp_bridge import chat_lite
+
+    (tmp_path / "models.ini").write_text("[digest]\nmodel = m.gguf\n", encoding="utf-8")
+    (tmp_path / "tools.ini").write_text(
+        "[tool:ping]\n"
+        f"command = {sys.executable}\n"
+        'args_template = -c "print(\'pong_ok\')"\n'
+        "description = Ping tool\n"
+        "enabled = true\n",
+        encoding="utf-8",
+    )
+
+    monkeypatch.setattr(
+        "llama_mcp_bridge.chat_lite.load_config",
+        lambda: SimpleNamespace(
+            workspace=str(tmp_path),
+            models_ini=str(tmp_path / "models.ini"),
+            host="127.0.0.1",
+            port=8080,
+            api_key="",
+            default_preset="digest",
+        ),
+    )
+    monkeypatch.setattr(sys, "stdin", SimpleNamespace(isatty=lambda: True))
+    cmds = iter([
+        "/tool list",
+        "/tool on",
+        "/tool off",
+        "/tool ping {}",
+        f"!{sys.executable} -c \"print('bang_shell_ok')\"",
+        f"/sh {sys.executable} -c \"print('slash_sh_ok')\"",
+        "/quit",
+    ])
+    monkeypatch.setattr("builtins.input", lambda _prompt="": next(cmds))
+
+    rc = chat_lite.main(["--workspace", str(tmp_path), "--preset", "digest", "--session", "s_tui_tools"])
+    assert rc == 0
+    out = capsys.readouterr().out
+    assert "Model tool-calling:" in out
+    assert "ping" in out
+    assert "pong_ok" in out
+    assert "bang_shell_ok" in out
+    assert "slash_sh_ok" in out
+    assert "exit code: 0" in out

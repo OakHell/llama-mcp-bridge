@@ -6,6 +6,7 @@ import builtins
 import json
 import os
 import re
+import subprocess
 import sys
 from dataclasses import asdict, dataclass, field
 from datetime import datetime
@@ -415,6 +416,82 @@ class ChatSession:
             secret_vault=getattr(self, "_secret_vault", None),
         )
 
+    def _complete_with_tools(
+        self,
+        messages: list[ChatMessage],
+        *,
+        active_preset: str,
+        server_url: str,
+        api_key: str,
+        timeout_s: float,
+        registry: Any,
+        max_tool_rounds: int = 4,
+    ) -> str:
+        from llama_mcp_bridge.custom_tools import CustomToolError
+
+        working: list[dict[str, Any]] = [{"role": m.role, "content": m.content} for m in messages]
+        openai_tools = _build_openai_tools(registry)
+        for _ in range(max(1, max_tool_rounds)):
+            payload: dict[str, Any] = {
+                "model": active_preset,
+                "messages": working,
+                "tools": openai_tools,
+                "stream": False,
+            }
+            resp, err = post_json_with_error_classification(
+                f"{server_url.rstrip('/')}/v1/chat/completions",
+                payload,
+                headers=build_auth_headers(api_key),
+                timeout=timeout_s,
+            )
+            if err is not None:
+                return f"Error: {err[1]}"
+            if resp is None or getattr(resp, "status_code", 500) >= 400:
+                code = getattr(resp, "status_code", "unknown")
+                text = getattr(resp, "text", "")
+                return f"Error: HTTP {code}: {text}"
+            try:
+                body = resp.json()
+                msg = body["choices"][0]["message"]
+            except (ValueError, KeyError, IndexError, TypeError) as exc:
+                return f"Error: malformed upstream JSON: {exc}"
+
+            tool_calls = msg.get("tool_calls") or []
+            if not tool_calls:
+                return clean_mcp_output(
+                    str(msg.get("content") or ""),
+                    include_audit_notice=False,
+                    secret_vault=getattr(self, "_secret_vault", None),
+                )
+
+            working.append({"role": "assistant", "content": msg.get("content") or "", "tool_calls": tool_calls})
+            for tc in tool_calls:
+                fn = tc.get("function") or {}
+                fn_name = str(fn.get("name") or "")
+                raw_args = fn.get("arguments") or "{}"
+                try:
+                    parsed_args = json.loads(raw_args) if isinstance(raw_args, str) else dict(raw_args)
+                    if not isinstance(parsed_args, dict):
+                        raise TypeError("Tool arguments must be a JSON object.")
+                    tool_res = registry.execute(
+                        fn_name,
+                        parsed_args,
+                        workspace_root=self.workspace,
+                        global_enabled=True,
+                        runtime_opt_in=True,
+                    )
+                except (CustomToolError, TypeError, ValueError, OSError, subprocess.SubprocessError) as exc:
+                    tool_res = {"tool": fn_name, "error": str(exc)}
+                working.append(
+                    {
+                        "role": "tool",
+                        "tool_call_id": str(tc.get("id") or ""),
+                        "name": fn_name,
+                        "content": json.dumps(tool_res),
+                    }
+                )
+        return "Error: exceeded maximum tool-call rounds."
+
     def send(
         self,
         user_prompt: str,
@@ -428,6 +505,10 @@ class ChatSession:
         max_inspect_steps: int = 4,
         use_embeddings: bool = False,
         models_ini: Path | str | None = None,
+        enable_tools: bool = False,
+        allowed_tools: list[str] | None = None,
+        tools_ini: Path | str | None = None,
+        max_tool_rounds: int = 4,
     ) -> str:
         """Append user turn, shrink context to budget, optionally run bounded inspection, query llama-server, and persist."""
         active_preset = preset or self.preset
@@ -482,13 +563,37 @@ class ChatSession:
                 )
                 self.messages.append(ChatMessage(role="tool", content=f"[inspect_mode] {clean_reply[:240]}"))
             else:
-                clean_reply = self._complete(
-                    self.messages,
-                    active_preset=active_preset,
-                    server_url=server_url,
-                    api_key=api_key,
-                    timeout_s=timeout_s,
-                )
+                if enable_tools:
+                    t_ini = Path(tools_ini) if tools_ini is not None else (
+                        (Path(models_ini).parent if models_ini is not None else self.workspace) / "tools.ini"
+                    )
+                    registry = _load_scoped_tools(self.workspace, tools_ini=t_ini, allowed_tools=allowed_tools)
+                    if registry.tools:
+                        clean_reply = self._complete_with_tools(
+                            self.messages,
+                            active_preset=active_preset,
+                            server_url=server_url,
+                            api_key=api_key,
+                            timeout_s=timeout_s,
+                            registry=registry,
+                            max_tool_rounds=max_tool_rounds,
+                        )
+                    else:
+                        clean_reply = self._complete(
+                            self.messages,
+                            active_preset=active_preset,
+                            server_url=server_url,
+                            api_key=api_key,
+                            timeout_s=timeout_s,
+                        )
+                else:
+                    clean_reply = self._complete(
+                        self.messages,
+                        active_preset=active_preset,
+                        server_url=server_url,
+                        api_key=api_key,
+                        timeout_s=timeout_s,
+                    )
         except Exception:
             del self.messages[turn_start_idx:]
             raise
@@ -564,6 +669,8 @@ _COMMAND_HINTS: dict[str, tuple[str, str]] = {
     "/autocompress": ("Alias for /autocompact", "[tokens|%|off]"),
     "/ctx": ("Override or reset session ctx_size", "[tokens|reset]"),
     "/tools": ("List configured custom tools", ""),
+    "/tool": ("Manage or run tools.ini tools", "[list|on|off|<name> [json]]"),
+    "/sh": ("Run a shell command in cwd", "<command>"),
     "/secrets": ("Manage in-memory session secrets", "<add|list|clear> [path]"),
     "/clear": ("Clear terminal screen (keeps history)", ""),
     "/history": ("Show current session messages", ""),
@@ -1075,6 +1182,65 @@ def _print_tui_help(console: Any | None = None) -> None:
     c.print("[dim]Tip: Type @path or @path:start-end inline in any prompt for one-turn attachment.[/dim]")
 
 
+def _load_scoped_tools(
+    workspace: Path,
+    *,
+    tools_ini: Path | None = None,
+    allowed_tools: list[str] | None = None,
+) -> Any:
+    """Load enabled tools from *tools_ini*, optionally scoped to *allowed_tools*."""
+    from llama_mcp_bridge.custom_tools import CustomToolRegistry, load_custom_tools
+
+    ini_path = tools_ini if tools_ini is not None else (workspace / "tools.ini")
+    all_tools = load_custom_tools(ini_path)
+    allow_set = set(allowed_tools) if allowed_tools else None
+    scoped = {
+        name: spec
+        for name, spec in all_tools.items()
+        if spec.enabled and (allow_set is None or name in allow_set)
+    }
+    return CustomToolRegistry(scoped)
+
+
+def _build_openai_tools(registry: Any) -> list[dict[str, Any]]:
+    """Convert a CustomToolRegistry into OpenAI function-calling tool schemas."""
+    out: list[dict[str, Any]] = []
+    for name, spec in sorted(registry.tools.items()):
+        out.append(
+            {
+                "type": "function",
+                "function": {
+                    "name": name,
+                    "description": spec.description or spec.command,
+                    "parameters": spec.schema or {"type": "object", "properties": {}},
+                },
+            }
+        )
+    return out
+
+
+def _run_tui_shell_command(command: str, console: Any) -> int:
+    """Execute a shell command in Path.cwd() for the live TUI without touching LLM history."""
+    if not command.strip():
+        console.print("[yellow]Usage: !<command> or /sh <command>[/yellow]")
+        return 2
+    proc = subprocess.run(
+        command,
+        shell=True,
+        cwd=str(Path.cwd()),
+        env=os.environ.copy(),
+        capture_output=True,
+        text=True,
+        check=False,
+    )
+    if proc.stdout:
+        console.print(proc.stdout.rstrip("\n"))
+    if proc.stderr:
+        console.print(f"[red]{proc.stderr.rstrip(chr(10))}[/red]")
+    console.print(f"[dim]exit code: {proc.returncode}[/dim]")
+    return proc.returncode
+
+
 def run_interactive_tui(
     session: ChatSession,
     *,
@@ -1086,6 +1252,8 @@ def run_interactive_tui(
     use_embeddings: bool = False,
     models_ini: Path | None = None,
     default_workspace: Path | None = None,
+    enable_tools: bool = False,
+    allowed_tools: list[str] | None = None,
 ) -> int:
     """Run an interactive REPL/TUI loop for llama-mcp-chat."""
     from rich.markdown import Markdown
@@ -1095,6 +1263,8 @@ def run_interactive_tui(
     console = _get_console()
     active_inspect = inspect_mode
     active_embeddings = use_embeddings
+    active_tools = enable_tools
+    active_allowed_tools = list(allowed_tools or [])
     active_sandbox = sandbox_root if sandbox_root is not None else Path.cwd()
     state_ws = default_workspace or session.workspace
     last_delta_tokens = 0
@@ -1143,6 +1313,10 @@ def run_interactive_tui(
             return 0
 
         if not line:
+            continue
+
+        if line.startswith("!"):
+            _run_tui_shell_command(line[1:].strip(), console)
             continue
 
         if not line.startswith("/") and line.split()[0].lower() in _BARE_COMMANDS:
@@ -1398,18 +1572,52 @@ def run_interactive_tui(
                         console.print(f"[green]Registered {len(added)} secret(s) in memory.[/green]")
                     else:
                         console.print("[yellow]Usage: /secrets <add <path>|list|clear>[/yellow]")
-                elif cmd == "/tools":
-                    from llama_mcp_bridge.custom_tools import load_custom_tools
+                elif cmd in ("/tools", "/tool"):
+                    from llama_mcp_bridge.custom_tools import (
+                        CustomToolError,
+                        CustomToolRegistry,
+                        load_custom_tools,
+                    )
 
                     tools_ini_path = (models_ini.parent if models_ini is not None else session.workspace) / "tools.ini"
                     tools_map = load_custom_tools(tools_ini_path)
-                    if not tools_map:
-                        console.print("[dim]No custom tools configured in tools.ini.[/dim]")
+                    sub_parts = arg.strip().split(None, 1) if arg.strip() else []
+                    sub_cmd = sub_parts[0].lower() if sub_parts else "list"
+                    if cmd == "/tools" or sub_cmd == "list":
+                        mode_tag = "[green]ON[/green]" if active_tools else "[dim]OFF[/dim]"
+                        console.print(f"Model tool-calling: {mode_tag}")
+                        if not tools_map:
+                            console.print("[dim]No custom tools configured in tools.ini.[/dim]")
+                        else:
+                            for t_name, t_spec in sorted(tools_map.items()):
+                                state = "[green]enabled[/green]" if t_spec.enabled else "[yellow]disabled[/yellow]"
+                                wr = "rw" if t_spec.allow_write else "ro"
+                                console.print(f"• [bold]{t_name}[/bold] ({state}, {wr}): {t_spec.description or t_spec.command}")
+                    elif sub_cmd in ("on", "enable"):
+                        active_tools = True
+                        console.print("[green]Scoped tools.ini model tool-calling enabled for this session.[/green]")
+                    elif sub_cmd in ("off", "disable"):
+                        active_tools = False
+                        console.print("[yellow]Scoped tools.ini model tool-calling disabled for this session.[/yellow]")
                     else:
-                        for t_name, t_spec in sorted(tools_map.items()):
-                            state = "[green]enabled[/green]" if t_spec.enabled else "[yellow]disabled[/yellow]"
-                            wr = "rw" if t_spec.allow_write else "ro"
-                            console.print(f"• [bold]{t_name}[/bold] ({state}, {wr}): {t_spec.description or t_spec.command}")
+                        t_name = sub_parts[0]
+                        raw_t_args = sub_parts[1].strip() if len(sub_parts) > 1 else "{}"
+                        try:
+                            parsed_t_args = json.loads(raw_t_args) if raw_t_args else {}
+                            if not isinstance(parsed_t_args, dict):
+                                raise TypeError("Tool arguments must be a JSON object.")
+                            res = CustomToolRegistry(tools_map).execute(
+                                t_name,
+                                parsed_t_args,
+                                workspace_root=session.workspace,
+                                global_enabled=True,
+                                runtime_opt_in=True,
+                            )
+                            console.print(f"[bold]{t_name}[/bold] (exit={res['exit_code']}):\n{res['output']}")
+                        except (CustomToolError, TypeError, ValueError, OSError, subprocess.SubprocessError) as exc:
+                            console.print(f"[red]Error: {exc}[/red]")
+                elif cmd == "/sh":
+                    _run_tui_shell_command(arg.strip(), console)
                 elif cmd == "/ctx":
                     preset_ctx = _resolve_preset_ctx_size(models_ini, session.preset, fallback=8192)
                     if not arg:
@@ -1559,6 +1767,8 @@ def run_interactive_tui(
                     max_inspect_steps=max_inspect_steps,
                     use_embeddings=active_embeddings,
                     models_ini=models_ini,
+                    enable_tools=active_tools,
+                    allowed_tools=active_allowed_tools,
                 )
         else:
             reply = session.send(
@@ -1569,6 +1779,8 @@ def run_interactive_tui(
                 max_inspect_steps=max_inspect_steps,
                 use_embeddings=active_embeddings,
                 models_ini=models_ini,
+                enable_tools=active_tools,
+                allowed_tools=active_allowed_tools,
             )
         last_delta_tokens = max(0, sum(estimate_message_tokens(m) for m in session.messages) - before_turn_toks)
         console.print(Markdown(reply))
@@ -1634,6 +1846,8 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--delete", action="store_true", help="Delete the target session.")
     parser.add_argument("--json", action="store_true", help="Emit JSON output.")
     parser.add_argument("--ipc", action="store_true", help="Run headless JSON-lines stdin/stdout IPC loop for llama-mcp-gui.")
+    parser.add_argument("--tools", "--enable-tools", dest="tools", action="store_true", help="Enable scoped tools.ini tool calling for the local model.")
+    parser.add_argument("--tool", dest="allowed_tools", action="append", default=[], help="Repeatable tool name from tools.ini to expose (implies --tools).")
     args = parser.parse_args(argv)
 
     cfg = load_config()
@@ -1714,6 +1928,8 @@ def main(argv: list[str] | None = None) -> int:
                 use_embeddings=_has_embeddings_configured(cfg, models_ini, sess.preset),
                 models_ini=models_ini,
                 default_workspace=default_ws,
+                enable_tools=bool(args.tools or args.allowed_tools),
+                allowed_tools=list(args.allowed_tools),
             )
         parser.error("No prompt provided.")
 
@@ -1727,6 +1943,8 @@ def main(argv: list[str] | None = None) -> int:
         inspect_mode=args.inspect,
         sandbox_root=args.sandbox_root or None,
         max_inspect_steps=args.max_inspect_steps,
+        enable_tools=bool(args.tools or args.allowed_tools),
+        allowed_tools=list(args.allowed_tools),
     )
     if args.json:
         print(json.dumps({"session": target_session, "preset": sess.preset, "reply": reply}))
