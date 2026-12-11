@@ -814,7 +814,7 @@ def main() -> None:
     parser.add_argument("--verify-all", action="store_true", help="Run both --verify-models and --doctor.")
     parser.add_argument("--no-cache", action="store_true", help="Bypass the 1-hour --verify-models TTL cache.")
     parser.add_argument("--max-workers", type=int, default=8, help="Max concurrent workers for --verify-models.")
-    parser.add_argument("--tier", type=str, help="Target VRAM tier for --verify-models.")
+    parser.add_argument("--tier", type=str, help="Target VRAM tier (minimal, 4gb, 6gb, 8gb, 12gb, 16gb, 24gb+) for --verify-models.")
     parser.add_argument(
         "--residency",
         choices=["stingy", "moderate", "snappy"],

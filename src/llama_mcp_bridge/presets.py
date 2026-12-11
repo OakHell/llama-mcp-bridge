@@ -160,6 +160,44 @@ def generate_models_ini(
     base_config = _build_base_preset_config(models_dir)
 
     tier_map: dict[str, dict[str, Any]] = {
+        "minimal": {
+            "cache-k": "q4_0",
+            "cache-v": "q4_0",
+            "parallel": "1",
+            "no_mmproj_offload": "true",
+            "ctx_overrides": {
+                "coder-fast": "2048",
+                "coder": "2048",
+                "coder-long": "4096",
+                "vision-deep": "2048",
+                "vision": "2048",
+                "reasoner": "2048",
+                "analyst": "2048",
+                "generalist": "2048",
+                "digest": "4096",
+            },
+            "model_overrides": {},
+            "mmproj_overrides": {},
+        },
+        "4gb": {
+            "cache-k": "q8_0",
+            "cache-v": "q8_0",
+            "parallel": "1",
+            "no_mmproj_offload": "true",
+            "ctx_overrides": {
+                "coder-fast": "4096",
+                "coder": "4096",
+                "coder-long": "8192",
+                "vision-deep": "4096",
+                "vision": "2048",
+                "reasoner": "4096",
+                "analyst": "4096",
+                "generalist": "4096",
+                "digest": "8192",
+            },
+            "model_overrides": {},
+            "mmproj_overrides": {},
+        },
         "6gb": {
             "cache-k": "q4_0",
             "cache-v": "q4_0",
@@ -578,6 +616,21 @@ _STANDARD_SPECS: list[dict[str, Any]] = [
     {"role": "digest", "filename": "LFM3-1.7B-Q8_0.gguf", "repo": "LiquidAI/LFM3-1.7B-GGUF", "size_gb": 1.8},
 ]
 
+_MINIMAL_SPECS: list[dict[str, Any]] = [
+    {"role": "coder-fast", "filename": "qwen2.5-coder-0.5b-instruct-q4_k_m.gguf", "repo": "Qwen/Qwen2.5-Coder-0.5B-Instruct-GGUF", "size_gb": 0.4},
+    {"role": "coder", "filename": "qwen2.5-coder-1.5b-instruct-q4_k_m.gguf", "repo": "Qwen/Qwen2.5-Coder-1.5B-Instruct-GGUF", "size_gb": 1.1},
+    {"role": "generalist", "filename": "SmolLM2-360M-Instruct-Q8_0.gguf", "repo": "HuggingFaceTB/SmolLM2-360M-Instruct-GGUF", "size_gb": 0.4},
+    {"role": "digest", "filename": "LFM3-1.2B-Q4_K_M.gguf", "repo": "LiquidAI/LFM3-1.2B-GGUF", "size_gb": 0.8},
+]
+
+_COMPACT_4GB_SPECS: list[dict[str, Any]] = [
+    {"role": "coder-fast", "filename": "qwen2.5-coder-1.5b-instruct-q4_k_m.gguf", "repo": "Qwen/Qwen2.5-Coder-1.5B-Instruct-GGUF", "size_gb": 1.1},
+    {"role": "coder", "filename": "qwen2.5-coder-3b-instruct-q4_k_m.gguf", "repo": "Qwen/Qwen2.5-Coder-3B-Instruct-GGUF", "size_gb": 2.0},
+    {"role": "reasoner", "filename": "PrismML-2B-Q4_K_M.gguf", "repo": "PrismML/PrismML-2B-GGUF", "size_gb": 1.4},
+    {"role": "generalist", "filename": "PrismML-2B-Q4_K_M.gguf", "repo": "PrismML/PrismML-2B-GGUF", "size_gb": 1.4},
+    {"role": "digest", "filename": "LFM3-1.7B-Q8_0.gguf", "repo": "LiquidAI/LFM3-1.7B-GGUF", "size_gb": 1.8},
+]
+
 _COMPACT_6GB_SPECS: list[dict[str, Any]] = [
     {"role": "coder-fast", "filename": "qwen2.5-coder-1.5b-instruct-q4_k_m.gguf", "repo": "Qwen/Qwen2.5-Coder-1.5B-Instruct-GGUF", "size_gb": 1.1},
     {"role": "coder", "filename": "qwen2.5-coder-3b-instruct-q4_k_m.gguf", "repo": "Qwen/Qwen2.5-Coder-3B-Instruct-GGUF", "size_gb": 2.0},
@@ -597,6 +650,8 @@ _LARGE_24GB_SPECS: list[dict[str, Any]] = [
 ]
 
 TIER_MODEL_REGISTRY: dict[str, list[dict[str, Any]]] = {
+    "minimal": _with_urls(_MINIMAL_SPECS),
+    "4gb": _with_urls(_COMPACT_4GB_SPECS),
     "6gb": _with_urls(_COMPACT_6GB_SPECS),
     "8gb": _with_urls(_STANDARD_SPECS),
     "12gb": _with_urls(_STANDARD_SPECS),
@@ -1056,6 +1111,8 @@ def resolve_hf_gguf_repo(
         chosen_model = model_files[0]
     else:
         tier_quant_prefs: dict[str, tuple[str, ...]] = {
+            "minimal": ("q4_k_s", "q4_k_m", "iq4_xs"),
+            "4gb": ("q4_k_s", "q4_k_m", "iq4_xs"),
             "6gb": ("q4_k_s", "q4_k_m", "iq4_xs"),
             "8gb": ("q4_k_m", "q4_k_s", "q5_k_m"),
             "12gb": ("q4_k_m", "q5_k_m", "q6_k"),
@@ -1132,6 +1189,8 @@ def merge_custom_preset_ini(
         merged["*"] = dict(fresh["*"])
 
     tier_ctx_defaults = {
+        "minimal": "2048",
+        "4gb": "4096",
         "6gb": "4096",
         "8gb": "8192",
         "12gb": "12288",
@@ -1602,7 +1661,7 @@ def get_selftest_preset(models_ini: Path) -> str | None:
     return min(candidates, key=lambda item: item[1])[0]
 
 
-_TIER_ORDER: dict[str, int] = {"6gb": 0, "8gb": 1, "12gb": 2, "16gb": 3, "24gb+": 4}
+_TIER_ORDER: dict[str, int] = {"minimal": 0, "4gb": 1, "6gb": 2, "8gb": 3, "12gb": 4, "16gb": 5, "24gb+": 6}
 
 
 def resolve_effective_preset_tier(

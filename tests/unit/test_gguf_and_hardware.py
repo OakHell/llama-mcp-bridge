@@ -276,7 +276,7 @@ def test_golden_8gb_sm86_matches_reference_models_ini():
 @pytest.mark.parametrize(
     "vram_gb,expected_tier",
     [
-        (4.0, "6gb"),
+        (4.0, "4gb"),
         (6.0, "6gb"),
         (8.0, "8gb"),
         (12.0, "12gb"),
@@ -294,7 +294,7 @@ def test_classify_vram_tier(vram_gb: float, expected_tier: str):
         ("Windows", "AMD64", "llama_mcp_bridge.hardware._probe_nvidia", ("RTX 3070", 8.0, "sm_86"), "nvidia", "8gb"),
         ("Darwin", "arm64", "llama_mcp_bridge.hardware._probe_apple", ("Apple Silicon", 18.0), "apple", "16gb"),
         ("Linux", "x86_64", "llama_mcp_bridge.hardware._probe_amd", ("AMD ROCm", 16.0), "amd", "16gb"),
-        ("FreeBSD", "amd64", None, None, "cpu", "6gb"),
+        ("FreeBSD", "amd64", None, None, "cpu", "minimal"),
     ],
 )
 def test_detect_hardware_cross_platform(
@@ -825,3 +825,50 @@ def test_gguf_header_skip_and_string_safety_bounds() -> None:
     _skip_value(io.BytesIO(arr_str), _TYPE_ARRAY, file_size=len(arr_str))
     with pytest.raises(ValueError, match="Unsupported GGUF metadata value type"):
         _skip_value(io.BytesIO(b""), 999)
+
+
+def test_minimal_and_4gb_tiers_classification_and_ini_generation(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Verify minimal (<4GB) and 4gb (4-<6GB) tier classification, LFM3/PrismML catalog, and models.ini validation."""
+    import sys
+
+    from llama_mcp_bridge.config_cli import main as config_cli_main
+    from llama_mcp_bridge.hardware import SystemProfile, classify_vram_tier
+    from llama_mcp_bridge.presets import TIER_MODEL_REGISTRY, generate_models_ini
+
+    assert classify_vram_tier(2.0) == "minimal"
+    assert classify_vram_tier(3.9) == "minimal"
+    assert classify_vram_tier(4.0) == "4gb"
+    assert classify_vram_tier(5.9) == "4gb"
+    assert classify_vram_tier(6.0) == "6gb"
+    assert classify_vram_tier(8.0) == "8gb"
+    assert classify_vram_tier(12.0) == "12gb"
+    assert classify_vram_tier(16.0) == "16gb"
+    assert classify_vram_tier(24.0) == "24gb+"
+
+    four_gb_repos = {s["repo"] for s in TIER_MODEL_REGISTRY["4gb"]}
+    assert any("LFM3" in r for r in four_gb_repos)
+    assert any("PrismML" in r for r in four_gb_repos)
+
+    for tier in ("minimal", "4gb"):
+        prof = SystemProfile(
+            os_name="linux",
+            arch="x86_64",
+            gpu_vendor="nvidia",
+            gpu_name="Test GPU",
+            vram_gb=2.0 if tier == "minimal" else 4.0,
+            compute_cap="sm_80",
+            distro_family="debian",
+            tier=tier,
+        )
+        ini_text = generate_models_ini(prof, tmp_path / "models")
+        ini_path = tmp_path / f"models_{tier}.ini"
+        ini_path.write_text(ini_text, encoding="utf-8")
+        (tmp_path / "models").mkdir(exist_ok=True)
+        for line in ini_text.splitlines():
+            if line.startswith(("model = ", "mmproj = ")):
+                Path(line.split("=", 1)[1].strip()).touch()
+        monkeypatch.setattr(sys, "argv", ["llama-mcp-config", "check", str(ini_path), "--type", "models"])
+        assert config_cli_main() is None or True

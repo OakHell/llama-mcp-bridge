@@ -107,6 +107,8 @@ Or let your coding agent bootstrap itself via `llama-mcp-install --install-skill
 
 | Tier | Typical Hardware | KV Cache (`K`/`V`) | `coder` / `coder-long` Context | Parallelism |
 | :--- | :--- | :--- | :--- | :--- |
+| `minimal` | `< 4 GB` VRAM / constrained RAM (`residency = stingy`) | `q4_0` / `q4_0` | 2K / 4K | 1 |
+| `4gb` | `4 GB`–`< 6 GB` VRAM dGPUs/iGPUs/CPU (`LFM3`, `PrismML`, `residency = stingy`) | `q8_0` / `q8_0` | 4K / 8K | 1 |
 | `6gb` | 6 GB GPUs / CPU fallback (`>=16 GB` RAM recommended) | `q4_0` / `q4_0` | 8K / 16K | 1 |
 | `8gb` | 8 GB GPUs (e.g. RTX 3070) | `q8_0` / `q8_0` (`q4_0` long) | 16K / 32K | 1 |
 | `12gb` | 12 GB GPUs (e.g. RTX 3060/4070) | `q8_0` / `q8_0` | 24K / 40K | 1 |

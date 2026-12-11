@@ -82,6 +82,10 @@ class SystemProfile:
 
 def classify_vram_tier(vram_gb: float) -> str:
     """Classifies VRAM into standard tiers based on capacity."""
+    if vram_gb < 4.0:
+        return "minimal"
+    if vram_gb < 6.0:
+        return "4gb"
     if vram_gb <= 6.5:
         return "6gb"
     if vram_gb <= 9.0:
