@@ -16,6 +16,7 @@ import logging
 import mimetypes
 import os
 import re
+import sys
 import threading
 import time
 from collections.abc import Sequence
@@ -61,6 +62,23 @@ from llama_mcp_bridge.supervisor import (
     classify_inference_error,
     materialize_server_models_ini,
 )
+
+
+def _trim_process_memory(response_len: int = 0) -> None:
+    """Release large transient arenas back to the OS after large tool responses."""
+    if response_len < 65536:
+        return
+    import gc
+
+    gc.collect()
+    if sys.platform.startswith("linux"):
+        try:
+            import ctypes
+
+            ctypes.CDLL("libc.so.6").malloc_trim(0)
+        except (OSError, AttributeError):
+            pass
+
 
 mcp = FastMCP("Local Model Specialist")
 _LOGGER = logging.getLogger(__name__)
@@ -1091,6 +1109,7 @@ def ask_preset(
             return redacted
         finally:
             _secret_vault.clear()
+            _trim_process_memory(len(text))
 
     if inspect_mode:
         if isinstance(prompt, list):

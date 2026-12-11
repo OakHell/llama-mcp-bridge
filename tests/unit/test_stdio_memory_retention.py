@@ -52,3 +52,56 @@ def test_stdio_ask_preset_memory_retention_bounded(
     # Verify config caches are bounded
     assert len(config._CONFIG_CACHE) <= 64
     assert len(config._INI_SNAPSHOT_CACHE) <= 64
+
+
+def test_fastmcp_stdio_transport_memory_and_rss_bounded(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """260 real FastMCP call_tool dispatches with 128 KiB payloads must bound heap and RSS."""
+    import anyio
+
+    from llama_mcp_bridge import bridge
+
+    payload_128k = "A" * 131072
+    resp_128k = "B" * 131072
+
+    def _fake_post(*_args: object, **_kwargs: object) -> SimpleNamespace:
+        return SimpleNamespace(
+            status_code=200,
+            json=lambda: {"choices": [{"message": {"content": resp_128k}}]},
+        )
+
+    def _vmrss_kb() -> int | None:
+        proc_status = Path("/proc/self/status")
+        if not proc_status.is_file():
+            return None
+        for line in proc_status.read_text(encoding="utf-8").splitlines():
+            if line.startswith("VmRSS:"):
+                return int(line.split()[1])
+        return None
+
+    monkeypatch.setattr("requests.post", _fake_post)
+    monkeypatch.setattr("llama_mcp_bridge.bridge.LlamaSupervisor.ensure_running", lambda _self: True)
+
+    async def _soak() -> tuple[int, int | None, int | None]:
+        for _ in range(5):
+            await bridge.mcp.call_tool("ask_preset", {"preset": "digest", "prompt": payload_128k})
+        gc.collect()
+        rss_before = _vmrss_kb()
+        tracemalloc.start()
+        try:
+            snap_before = tracemalloc.take_snapshot()
+            for i in range(260):
+                await bridge.mcp.call_tool("ask_preset", {"preset": "digest", "prompt": f"{i}:{payload_128k}"})
+            gc.collect()
+            snap_after = tracemalloc.take_snapshot()
+        finally:
+            tracemalloc.stop()
+        rss_after = _vmrss_kb()
+        net_delta = sum(stat.size_diff for stat in snap_after.compare_to(snap_before, "lineno"))
+        return net_delta, rss_before, rss_after
+
+    net_delta_bytes, rss_before, rss_after = anyio.run(_soak)
+    assert net_delta_bytes < 5 * 1024 * 1024, f"Retained {net_delta_bytes / (1024 * 1024):.2f} MiB (> 5 MiB)"
+    if rss_before is not None and rss_after is not None:
+        assert (rss_after - rss_before) < 16 * 1024, f"VmRSS grew by {rss_after - rss_before} kB"
