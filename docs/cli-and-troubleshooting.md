@@ -56,6 +56,7 @@ Stateful CLI and interactive terminal UI.
 | `--session <id>`, `--list`, `--reset`, `--delete` | Manage persistent chat sessions |
 | `--preset <name>`, `--workspace <path>`, `--sandbox-root <path>` | Override target preset or workspace containment |
 | `--inspect {on\|off}`, `--file <path[:start-end]>` | Control read-only workspace inspection and attach file slices |
+| `--tools`, `--tool <name>` | Enable scoped `tools.ini` tool-calling for the local model (disabled by default) |
 | `--ipc`, `--json` | Run headless JSON-lines IPC mode (for `llama-mcp-gui`) or emit JSON output |
 
 ### `llama-mcp-admin`

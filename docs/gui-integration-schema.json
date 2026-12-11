@@ -1,5 +1,5 @@
 {
-  "schema_version": "1.13.1",
+  "schema_version": "1.13.2",
   "binaries": {
     "llama-mcp-bridge": {
       "entrypoint": "llama_mcp_bridge.bridge:main",

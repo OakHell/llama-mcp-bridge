@@ -2,6 +2,9 @@
 
 For upcoming milestones, see [ROADMAP.md](ROADMAP.md). For the full issue and feature checklist, see [TRACKER.md](TRACKER.md).
 
+### `v1.13.2` — `minimal`/`4gb` Tiers, Scoped Chat Tools, Live TUI Shell & Memory Soak Suite (Shipped)
+Added `minimal` (`< 4 GB`) and `4gb` (`4 GB`–`< 6 GB`, `LFM3` & `PrismML`) hardware tiers, `llama-mcp-chat --tools`/`--tool` scoped `tools.ini` model tool-calling, `/tool` slash commands, hardened live TUI shell execution (`!<cmd>`, `/sh <cmd>`), full-package AST import DAG + dynamic import-order meta-tests, bounded config caches + `_trim_process_memory()`, and dedicated `tests/memory/` soak suite (`make test-memory` + CI `memory` runner).
+
 ### `v1.13.1` — Tiered Cross-Platform `--uninstall`, `--dry-run` & `--purge` (Shipped)
 Upgraded `llama-mcp-install --uninstall` with `--dry-run` (zero side effects + `reclaimed_bytes` / `--json` report), default safe removal of OS desktop launchers (`.desktop`/`.svg` + `update-desktop-database` on Linux/FreeBSD, `.app` on macOS, `.lnk`/`.ico` on Windows), background services (`systemd`, `launchd`, `schtasks`, and `@reboot` crontab stripping), MCP client server entries, installed agent skills (`remove_installed_skills()`), and transient runtime state while preserving `models/canonical/`, config INIs, and `audit_chain.jsonl`, plus `--purge` for full workspace wipe with active audit-ledger warning.
 

@@ -1,5 +1,13 @@
 # Changelog
 
+## [1.13.2] - 2026-12-12
+- **Added:**
+  - `minimal` (`< 4 GB` VRAM / constrained RAM) and `4gb` (`4 GB`–`< 6 GB` VRAM / CPU) hardware tiers in `hardware.py` and `presets.py`, featuring **LFM3** and **PrismML** presets with `residency = stingy`.
+  - `llama-mcp-chat` `--tools` / `--tool <name>` CLI flags for scoped `tools.ini` model tool-calling, `/tool [list|on|off|<name> [json]]` slash commands, and live TUI shell execution (`!<cmd>`, `/sh <cmd>`) hardened with `stdin=DEVNULL`, `PAGER=cat`/`GIT_PAGER=cat`, timeout handling, and cross-OS shell selection.
+  - Full-package AST import DAG + dynamic `pkgutil.walk_packages` import-order meta-tests (`tests/meta/test_import_dag_and_isolation.py`).
+- **Performance & CI:**
+  - Bounded `_CONFIG_CACHE` and `_INI_SNAPSHOT_CACHE` (`64` entries), added `_trim_process_memory()` (`gc.collect()` + Linux `malloc_trim(0)`) for large MCP responses, and split memory soak tests into `tests/memory/` (`make test-memory` + dedicated CI `memory` job while `make test` runs `-m "not memory"`).
+
 ## [1.13.1] - 2026-12-10
 - **Added / Improved (`llama-mcp-install --uninstall`):**
   - Tiered cross-platform uninstallation with `--dry-run` (zero side effects + `reclaimed_bytes` / `--json` report).
