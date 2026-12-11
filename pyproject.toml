@@ -51,7 +51,10 @@ packages = ["src/llama_mcp_bridge"]
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]
-markers = ["live_server: opt-in integration test requiring a real llama-server binary (set LLAMA_SERVER_BIN)"]
+markers = [
+    "live_server: opt-in integration test requiring a real llama-server binary (set LLAMA_SERVER_BIN)",
+    "memory: slow memory and RSS retention soak tests",
+]
 
 [tool.ruff]
 target-version = "py311"

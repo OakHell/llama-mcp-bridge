@@ -9,6 +9,8 @@ from types import SimpleNamespace
 
 import pytest
 
+pytestmark = pytest.mark.memory
+
 
 def test_stdio_ask_preset_memory_retention_bounded(
     tmp_path: Path,
