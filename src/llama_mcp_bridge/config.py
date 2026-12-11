@@ -275,6 +275,8 @@ def load_config(explicit_dir: Path | str | None = None) -> BridgeConfig:
             bin_path = f"{bin_path}.exe"
         config.llama_server_bin = bin_path
 
+    if len(_CONFIG_CACHE) >= 64 and cache_key not in _CONFIG_CACHE:
+        _CONFIG_CACHE.pop(next(iter(_CONFIG_CACHE)), None)
     _CONFIG_CACHE[cache_key] = config
     return replace(config)
 
@@ -491,6 +493,8 @@ def get_models_ini_snapshot(models_ini: Path | str) -> IniSnapshot:
         if cached is not None and cached.mtime_ns == mtime_ns and cached.size == size:
             return cached
         snap = _build_ini_snapshot(p, mtime_ns, size)
+        if len(_INI_SNAPSHOT_CACHE) >= 64 and key not in _INI_SNAPSHOT_CACHE:
+            _INI_SNAPSHOT_CACHE.pop(next(iter(_INI_SNAPSHOT_CACHE)), None)
         _INI_SNAPSHOT_CACHE[key] = snap
         return snap
 
