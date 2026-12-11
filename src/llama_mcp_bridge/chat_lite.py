@@ -6,6 +6,7 @@ import builtins
 import json
 import os
 import re
+import shutil
 import subprocess
 import sys
 from dataclasses import asdict, dataclass, field
@@ -1219,20 +1220,60 @@ def _build_openai_tools(registry: Any) -> list[dict[str, Any]]:
     return out
 
 
-def _run_tui_shell_command(command: str, console: Any) -> int:
+def _run_tui_shell_command(
+    command: str,
+    console: Any,
+    *,
+    timeout_s: float = 30.0,
+    platform_override: str | None = None,
+    env_override: dict[str, str] | None = None,
+) -> int:
     """Execute a shell command in Path.cwd() for the live TUI without touching LLM history."""
     if not command.strip():
         console.print("[yellow]Usage: !<command> or /sh <command>[/yellow]")
         return 2
-    proc = subprocess.run(
-        command,
-        shell=True,
-        cwd=str(Path.cwd()),
-        env=os.environ.copy(),
-        capture_output=True,
-        text=True,
-        check=False,
-    )
+
+    platform_name = platform_override or sys.platform
+    child_env = dict(os.environ if env_override is None else env_override)
+    child_env["PAGER"] = "cat"
+    child_env["GIT_PAGER"] = "cat"
+    child_env.setdefault("PYTHONIOENCODING", "utf-8")
+
+    if platform_name == "win32":
+        ps_exe = (
+            (shutil.which("pwsh") or shutil.which("powershell"))
+            if child_env.get("PSModulePath") and not command.lstrip().lower().startswith("cmd")
+            else None
+        )
+        if ps_exe:
+            run_target: str | list[str] = [ps_exe, "-NoProfile", "-Command", command]
+            use_shell = False
+        else:
+            run_target = f"chcp 65001 >nul & {command}"
+            use_shell = True
+    else:
+        shell_exe = child_env.get("SHELL") or "/bin/sh"
+        run_target = [shell_exe, "-c", command]
+        use_shell = False
+
+    try:
+        proc = subprocess.run(
+            run_target,
+            shell=use_shell,
+            cwd=str(Path.cwd()),
+            env=child_env,
+            stdin=subprocess.DEVNULL,
+            capture_output=True,
+            text=True,
+            encoding="utf-8",
+            errors="replace",
+            timeout=timeout_s,
+            check=False,
+        )
+    except subprocess.TimeoutExpired:
+        console.print(f"[red]Error: Shell command timed out after {timeout_s:g}s.[/red]")
+        return 124
+
     if proc.stdout:
         console.print(proc.stdout.rstrip("\n"))
     if proc.stderr:

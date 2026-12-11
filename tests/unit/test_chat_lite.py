@@ -936,3 +936,72 @@ def test_chat_tui_tool_slash_and_shell_commands(
     assert "bang_shell_ok" in out
     assert "slash_sh_ok" in out
     assert "exit code: 0" in out
+
+
+def test_tui_shell_command_cross_os_pager_and_timeout(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Verify stdin=DEVNULL, PAGER/GIT_PAGER=cat, timeout handling, and Windows vs POSIX shell selection."""
+    import subprocess
+    from types import SimpleNamespace
+
+    from llama_mcp_bridge.chat_lite import _run_tui_shell_command
+
+    printed: list[str] = []
+    console = SimpleNamespace(print=lambda msg: printed.append(str(msg)))
+    recorded: list[tuple[object, dict[str, object]]] = []
+
+    def _fake_run(target: object, **kwargs: object) -> SimpleNamespace:
+        recorded.append((target, kwargs))
+        return SimpleNamespace(returncode=0, stdout="ok\n", stderr="")
+
+    monkeypatch.setattr("llama_mcp_bridge.chat_lite.subprocess.run", _fake_run)
+
+    # 1. POSIX uses $SHELL and sets PAGER/GIT_PAGER/DEVNULL
+    rc_posix = _run_tui_shell_command(
+        "git status",
+        console,
+        platform_override="linux",
+        env_override={"SHELL": "/bin/zsh"},
+    )
+    assert rc_posix == 0
+    tgt_p, kw_p = recorded[-1]
+    assert tgt_p == ["/bin/zsh", "-c", "git status"]
+    assert kw_p["shell"] is False
+    assert kw_p["stdin"] is subprocess.DEVNULL
+    assert kw_p["env"]["PAGER"] == "cat"  # type: ignore[index]
+    assert kw_p["env"]["GIT_PAGER"] == "cat"  # type: ignore[index]
+
+    # 2. Windows PowerShell when PSModulePath is set
+    monkeypatch.setattr("llama_mcp_bridge.chat_lite.shutil.which", lambda name: f"C:/pwsh/{name}.exe" if name == "pwsh" else None)
+    rc_ps = _run_tui_shell_command(
+        "Get-Location",
+        console,
+        platform_override="win32",
+        env_override={"PSModulePath": "C:\\Modules"},
+    )
+    assert rc_ps == 0
+    tgt_ps, kw_ps = recorded[-1]
+    assert tgt_ps == ["C:/pwsh/pwsh.exe", "-NoProfile", "-Command", "Get-Location"]
+    assert kw_ps["shell"] is False
+
+    # 3. Windows cmd.exe fallback with UTF-8 chcp
+    rc_cmd = _run_tui_shell_command(
+        "dir",
+        console,
+        platform_override="win32",
+        env_override={},
+    )
+    assert rc_cmd == 0
+    tgt_cmd, kw_cmd = recorded[-1]
+    assert tgt_cmd == "chcp 65001 >nul & dir"
+    assert kw_cmd["shell"] is True
+
+    # 4. Timeout handling
+    def _timeout_run(*_a: object, **_kw: object) -> None:
+        raise subprocess.TimeoutExpired(cmd="sleep 10", timeout=1.0)
+
+    monkeypatch.setattr("llama_mcp_bridge.chat_lite.subprocess.run", _timeout_run)
+    rc_to = _run_tui_shell_command("sleep 10", console, timeout_s=1.0, platform_override="linux", env_override={})
+    assert rc_to == 124
+    assert any("timed out" in m for m in printed)
