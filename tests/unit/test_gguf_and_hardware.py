@@ -872,3 +872,111 @@ def test_minimal_and_4gb_tiers_classification_and_ini_generation(
                 Path(line.split("=", 1)[1].strip()).touch()
         monkeypatch.setattr(sys, "argv", ["llama-mcp-config", "check", str(ini_path), "--type", "models"])
         assert config_cli_main() is None or True
+
+
+def test_gguf_tokenizer_and_block_count_bounds(tmp_path: Path) -> None:
+    """parse_gguf_header retains tokenizer metadata, rejects invalid block_count types, and bounds layers."""
+    from llama_mcp_bridge.gguf_header import validate_draft_compatibility
+
+    t_gguf = _write_synthetic_gguf(
+        tmp_path / "target_tok.gguf",
+        [
+            ("general.architecture", 8, "llama"),
+            ("llama.block_count", 4, 8),
+            ("tokenizer.ggml.model", 8, "llama"),
+        ],
+    )
+    d_gguf = _write_synthetic_gguf(
+        tmp_path / "draft_tok.gguf",
+        [
+            ("general.architecture", 8, "llama"),
+            ("llama.block_count", 4, 4),
+            ("tokenizer.ggml.model", 8, "gpt2"),
+        ],
+    )
+    t_meta = parse_gguf_header(t_gguf)
+    assert t_meta.tokenizer_model == "llama"
+
+    ok, msg = validate_draft_compatibility(t_gguf, d_gguf)
+    assert ok is False
+    assert "Tokenizer mismatch" in msg
+
+    bad_type = _write_synthetic_gguf(
+        tmp_path / "bad_type.gguf",
+        [
+            ("general.architecture", 8, "llama"),
+            ("llama.block_count", 9, (4, [8])),
+        ],
+    )
+    with pytest.raises(ValueError, match="type"):
+        parse_gguf_header(bad_type)
+
+    too_many = _write_synthetic_gguf(
+        tmp_path / "too_many.gguf",
+        [
+            ("general.architecture", 8, "llama"),
+            ("llama.block_count", 4, 10000),
+        ],
+    )
+    with pytest.raises(ValueError, match="block_count"):
+        parse_gguf_header(too_many)
+
+
+def test_wave3_spark_unified_memory_and_egpu_selection(monkeypatch: pytest.MonkeyPatch) -> None:
+    """_probe_nvidia handles DGX Spark GB10 / RTX Spark unified memory and prefers highest-VRAM eGPU."""
+    from types import SimpleNamespace
+
+    from llama_mcp_bridge import hardware
+
+    monkeypatch.setattr(hardware, "_probe_system_ram_gb", lambda: 128.0)
+    monkeypatch.setattr("platform.system", lambda: "Linux")
+    monkeypatch.setattr("platform.machine", lambda: "aarch64")
+    monkeypatch.setattr(
+        "subprocess.run",
+        lambda *_a, **_k: SimpleNamespace(returncode=0, stdout="NVIDIA GB10, [N/A], 12.1\n"),
+    )
+    dgx = hardware._probe_nvidia()
+    assert dgx is not None
+    assert dgx[0] == "NVIDIA GB10"
+    assert dgx[1] == pytest.approx(102.4, rel=0.01)
+
+    # Prefer highest-VRAM discrete/eGPU over smaller GPU
+    monkeypatch.setattr(
+        "subprocess.run",
+        lambda *_a, **_k: SimpleNamespace(
+            returncode=0,
+            stdout="RTX 4060 Laptop, 8192, 8.9\nRTX 4090 eGPU, 24576, 8.9\n",
+        ),
+    )
+    egpu = hardware._probe_nvidia()
+    assert egpu is not None
+    assert egpu[0] == "RTX 4090 eGPU"
+    assert egpu[1] == pytest.approx(24.0, rel=0.01)
+
+    # Windows ARM64 RTX Spark (65% ratio) + real _probe_system_ram_gb()
+    monkeypatch.setattr("platform.system", lambda: "Windows")
+    monkeypatch.setattr("platform.machine", lambda: "ARM64")
+    monkeypatch.setattr(
+        "subprocess.run",
+        lambda *_a, **_k: SimpleNamespace(returncode=0, stdout="NVIDIA RTX Spark, Not Supported, 12.1\n"),
+    )
+    rtx_spark = hardware._probe_nvidia()
+    assert rtx_spark is not None
+    assert rtx_spark[1] == pytest.approx(83.2, rel=0.01)
+    assert hardware._probe_system_ram_gb() >= 0.0
+
+
+def test_gguf_array_nesting_depth_limit() -> None:
+    """Verify _skip_value and _read_value reject GGUF arrays nested deeper than 8 levels."""
+    import io
+    import struct
+
+    from llama_mcp_bridge.gguf_header import _read_value, _skip_value
+
+    # 9-deep nested array of type 9 (array) with 1 element each
+    buf = io.BytesIO(struct.pack("<IQ", 9, 1) * 9)
+    with pytest.raises(ValueError, match="safety depth"):
+        _skip_value(buf, 9)
+    buf.seek(0)
+    with pytest.raises(ValueError, match="safety depth"):
+        _read_value(buf, 9)

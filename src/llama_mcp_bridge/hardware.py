@@ -129,8 +129,28 @@ def _detect_distro_family() -> str:
     return "linux"
 
 
+def _probe_system_ram_gb() -> float:
+    """Return total host RAM in GiB (0.0 if unavailable) for unified-memory GPUs (DGX/RTX Spark, UMA/GTT)."""
+    import os
+
+    try:
+        if hasattr(os, "sysconf") and "SC_PAGE_SIZE" in os.sysconf_names and "SC_PHYS_PAGES" in os.sysconf_names:
+            return (os.sysconf("SC_PAGE_SIZE") * os.sysconf("SC_PHYS_PAGES")) / (1024**3)
+    except (OSError, ValueError):
+        pass
+    try:
+        with open("/proc/meminfo", encoding="utf-8") as fh:
+            for ln in fh:
+                if ln.startswith("MemTotal:"):
+                    kb = float(ln.split()[1])
+                    return kb / (1024**2)
+    except (OSError, ValueError):
+        pass
+    return 0.0
+
+
 def _probe_nvidia() -> tuple[str, float, str] | None:
-    """Probes NVIDIA GPU details using nvidia-smi."""
+    """Probes NVIDIA GPU details using nvidia-smi, supporting unified-memory DGX/RTX Spark."""
     try:
         result = subprocess.run(
             [
@@ -147,13 +167,36 @@ def _probe_nvidia() -> tuple[str, float, str] | None:
         )
         if result.returncode == 0 and result.stdout.strip():
             lines = result.stdout.strip().splitlines()
-            if lines:
-                parts = [p.strip() for p in lines[0].split(",")]
+            best: tuple[str, float, str] | None = None
+            sys_name = platform.system().lower()
+            arch_low = platform.machine().lower()
+            is_arm64 = arch_low in ("arm64", "aarch64")
+            for line in lines:
+                parts = [p.strip() for p in line.split(",")]
+                if len(parts) < 2:
+                    continue
                 name = parts[0]
-                mem_mib = float(parts[1].replace("MiB", "").strip())
+                raw_mem = parts[1].replace("MiB", "").strip()
                 raw_cap = parts[2] if len(parts) > 2 else ""
                 compute = f"sm_{raw_cap.replace('.', '')}" if raw_cap and not raw_cap.startswith("sm_") else raw_cap
-                return name, mem_mib / 1024.0, compute
+                try:
+                    vram_gb = float(raw_mem) / 1024.0
+                except ValueError:
+                    # Unified memory (e.g. NVIDIA DGX Spark GB10 Linux aarch64 or RTX Spark Windows ARM64)
+                    if "not supported" in raw_mem.lower() or "n/a" in raw_mem.lower() or "gb10" in name.lower():
+                        sys_ram = _probe_system_ram_gb()
+                        if sys_ram > 0:
+                            # Linux aarch64 DGX Spark dedicates ~80%; Windows ARM64 RTX Spark shares ~65% with desktop
+                            ratio = 0.65 if (sys_name == "windows" and is_arm64) else 0.80
+                            vram_gb = round(sys_ram * ratio, 2)
+                        else:
+                            continue
+                    else:
+                        continue
+                # Prefer highest-VRAM discrete/external GPU (eGPU) over lower-VRAM adapter
+                if best is None or vram_gb > best[1]:
+                    best = (name, vram_gb, compute)
+            return best
     except (OSError, subprocess.SubprocessError, ValueError):
         return None
     return None
@@ -270,7 +313,9 @@ def detect_hardware() -> SystemProfile:
     vram_gb = 0.0
     compute_cap = ""
 
-    if os_name == "darwin":
+    if arch in ("arm64", "aarch64"):
+        arch = "arm64"
+    if os_name == "darwin" and arch == "arm64":
         apple = _probe_apple()
         if apple:
             gpu_vendor = "apple"
@@ -321,8 +366,12 @@ def deduplicate_devices(devices: list[DeviceInfo]) -> list[DeviceInfo]:
     """Deduplicate physical cards across native and Vulkan backends, preserving capability flags."""
     native_priority = {"cuda": 0, "rocm": 0, "sycl": 0, "metal": 0, "vulkan": 1, "cpu": 2}
     grouped: dict[str, list[DeviceInfo]] = {}
+    backend_counts: dict[tuple[str, str], int] = {}
     for dev in devices:
-        key = _normalise_card_key(dev.name, dev.vendor)
+        base_key = _normalise_card_key(dev.name, dev.vendor)
+        idx = backend_counts.get((base_key, dev.backend), 0)
+        backend_counts[(base_key, dev.backend)] = idx + 1
+        key = f"{base_key}#{idx}"
         grouped.setdefault(key, []).append(dev)
 
     result: list[DeviceInfo] = []
@@ -406,6 +455,8 @@ def detect_devices() -> list[DeviceInfo]:
                 if "deviceName" in line:
                     name = line.split("=", 1)[-1].strip()
                     low = name.lower()
+                    if any(cpu_tok in low for cpu_tok in ("llvmpipe", "swiftshader", "lavapipe", "software", "cpu")):
+                        continue
                     vendor = "nvidia" if "nvidia" in low else ("amd" if "amd" in low or "radeon" in low else ("intel" if "intel" in low else "unknown"))
                     found.append(
                         DeviceInfo(

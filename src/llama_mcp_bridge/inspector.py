@@ -80,7 +80,8 @@ def _parse_action(raw: str) -> tuple[dict[str, Any] | None, str | None]:
         return None, None
     if not isinstance(obj, dict) or "action" not in obj:
         return None, None
-    if obj.get("action") not in _ALLOWED_ACTIONS:
+    action_val = obj.get("action")
+    if not isinstance(action_val, str) or action_val not in _ALLOWED_ACTIONS:
         return None, f"Unknown action {obj.get('action')!r}; allowed: read_slice, list_dir, search_code, final."
     return obj, None
 

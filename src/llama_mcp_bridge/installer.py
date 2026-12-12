@@ -754,13 +754,9 @@ def _rewrite_models_ini_dir(
                     cp.set(sec, key, str(new_models_dir / sec / old_p.name))
                 else:
                     cp.set(sec, key, str(new_models_dir / old_p.name))
-    lines: list[str] = []
-    for sec in cp.sections():
-        lines.append(f"[{sec}]")
-        for k, v in cp.items(sec):
-            lines.append(f"{k} = {v}")
-        lines.append("")
-    models_ini.write_text("\n".join(lines), encoding="utf-8")
+    from llama_mcp_bridge.config import write_ini_atomic
+
+    write_ini_atomic(models_ini, cp)
 
 
 def main() -> None:
@@ -1067,22 +1063,30 @@ def main() -> None:
                 cache_path=cache_path,
                 use_cache=not args.no_cache,
             )
-            table = Table(title="Hugging Face Model Verification")
-            table.add_column("Tier")
-            table.add_column("Filename")
-            table.add_column("Status")
-            table.add_column("Details")
-            for item in results:
-                if item["ok"]:
-                    size_mb = f"{item['size_bytes'] / (1024**2):.1f} MB" if item["size_bytes"] else "OK"
-                    table.add_row(item["tier"], item["filename"], "[green]OK[/green]", size_mb)
-                else:
-                    verify_failed = True
-                    sugg = ", ".join(s["id"] for s in item["suggestions"]) or "none"
-                    table.add_row(item["tier"], item["filename"], "[red]MISSING[/red]", f"Try: {sugg}")
-            console.print(table)
+            if not args.json:
+                table = Table(title="Hugging Face Model Verification")
+                table.add_column("Tier")
+                table.add_column("Filename")
+                table.add_column("Status")
+                table.add_column("Details")
+                for item in results:
+                    if item["ok"]:
+                        size_mb = f"{item['size_bytes'] / (1024**2):.1f} MB" if item["size_bytes"] else "OK"
+                        table.add_row(item["tier"], item["filename"], "[green]OK[/green]", size_mb)
+                    else:
+                        verify_failed = True
+                        sugg = ", ".join(s["id"] for s in item["suggestions"]) or "none"
+                        table.add_row(item["tier"], item["filename"], "[red]MISSING[/red]", f"Try: {sugg}")
+                console.print(table)
+            else:
+                verify_failed = any(not item["ok"] for item in results)
         if args.verify_all:
-            doc_rc = 0 if args.dry_run else _run_doctor(json_output=args.json, verify_sha=args.verify_sha)
+            if args.json:
+                import json as _json_mod
+
+                print(_json_mod.dumps({"verify_models": results if not args.dry_run else [], "ok": not verify_failed}, indent=2))
+                sys.exit(1 if verify_failed else 0)
+            doc_rc = 0 if args.dry_run else _run_doctor(json_output=False, verify_sha=args.verify_sha)
             sys.exit(1 if (verify_failed or doc_rc != 0) else 0)
         if verify_failed:
             sys.exit(1)
@@ -1109,6 +1113,7 @@ def main() -> None:
 
     _check_hardware_prerequisites(profile, args.mode)
 
+    had_bridge_ini_before = (home / "bridge.ini").exists()
     if not _find_llama_server(home, cfg.llama_server_bin):
         _auto_install_llama_server(
             profile,
@@ -1118,9 +1123,6 @@ def main() -> None:
             args.yes,
             verify_signatures=not args.no_verify_signature,
         )
-
-    if args.install_service:
-        _generate_service_file(args.dry_run)
 
     if args.download_models is not None and (
         args.dry_run
@@ -1134,6 +1136,8 @@ def main() -> None:
 
     if args.dry_run:
         print(f"[DRY-RUN] Would write models.ini ({len(ini_content)} bytes) to {home / 'models.ini'}")
+        if args.install_service:
+            _generate_service_file(True)
         return
 
     home.mkdir(parents=True, exist_ok=True)
@@ -1146,25 +1150,52 @@ def main() -> None:
     models_ini_path = home / "models.ini"
     preserve_existing = (
         models_ini_path.exists()
-        and args.install_service
         and args.presets is None
         and not args.force
     )
     if preserve_existing:
         if args.models_dir:
-            _rewrite_models_ini_dir(models_ini_path, models_dir)
+            _rewrite_models_ini_dir(models_ini_path, models_dir, old_models_dir=Path(cfg.models_dir))
         print(f"Preserved existing {models_ini_path}")
     else:
         models_ini_path.write_text(ini_content, encoding="utf-8")
         print(f"Wrote {models_ini_path}")
     bridge_ini = home / "bridge.ini"
-    if not bridge_ini.exists():
-        warmup_line = f"warmup_presets = {args.warmup}\n" if args.warmup else ""
-        bridge_ini.write_text(
-            f"[bridge]\nworkspace = {home}\nmodels_dir = {models_dir}\n"
-            f"models_ini = {home / 'models.ini'}\nresidency = {args.residency}\n{warmup_line}",
-            encoding="utf-8",
-        )
+    enterprise_line = "enterprise_mode = true\n" if getattr(args, "enterprise", False) else ""
+    if not had_bridge_ini_before:
+        from llama_mcp_bridge.config import read_ini_safely, write_ini_atomic
+
+        if bridge_ini.exists():
+            cp_b = read_ini_safely(bridge_ini)
+            if not cp_b.has_section("bridge"):
+                cp_b.add_section("bridge")
+            cp_b.set("bridge", "workspace", str(home))
+            cp_b.set("bridge", "models_dir", str(models_dir))
+            cp_b.set("bridge", "models_ini", str(home / "models.ini"))
+            cp_b.set("bridge", "residency", str(args.residency))
+            if args.warmup:
+                cp_b.set("bridge", "warmup_presets", str(args.warmup))
+            if getattr(args, "enterprise", False):
+                cp_b.set("bridge", "enterprise_mode", "true")
+            write_ini_atomic(bridge_ini, cp_b)
+        else:
+            warmup_line = f"warmup_presets = {args.warmup}\n" if args.warmup else ""
+            bridge_ini.write_text(
+                f"[bridge]\nworkspace = {home}\nmodels_dir = {models_dir}\n"
+                f"models_ini = {home / 'models.ini'}\nresidency = {args.residency}\n"
+                f"{warmup_line}{enterprise_line}",
+                encoding="utf-8",
+            )
+    elif enterprise_line:
+        from llama_mcp_bridge.config import read_ini_safely, write_ini_atomic
+
+        cp_b = read_ini_safely(bridge_ini)
+        if not cp_b.has_section("bridge"):
+            cp_b.add_section("bridge")
+        cp_b.set("bridge", "enterprise_mode", "true")
+        write_ini_atomic(bridge_ini, cp_b)
+    if args.install_service:
+        _generate_service_file(False)
     print("Manage, add, or remove models anytime with: llama-mcp-models")
 
 

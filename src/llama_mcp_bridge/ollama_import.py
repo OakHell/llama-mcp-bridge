@@ -53,14 +53,20 @@ def _sanitise_token(raw: str) -> str:
 
 
 def _digest_to_blob_path(ollama_dir: Path, digest: str) -> Path | None:
-    """Convert an OCI/Ollama digest ('sha256:<hex>') to blobs/sha256-<hex>."""
+    """Convert an OCI/Ollama digest ('sha256:<64-hex>') to blobs/sha256-<hex> safely inside blobs/."""
     norm = digest.strip().lower()
     if ":" not in norm:
         return None
     algo, hex_part = norm.split(":", 1)
-    if not algo or not hex_part:
+    if algo != "sha256" or not re.fullmatch(r"[0-9a-z_-]{1,128}", hex_part):
         return None
-    return ollama_dir / "blobs" / f"{algo}-{hex_part}"
+    blobs_root = (ollama_dir / "blobs").resolve()
+    candidate = (blobs_root / f"{algo}-{hex_part}").resolve()
+    try:
+        candidate.relative_to(blobs_root)
+    except ValueError:
+        return None
+    return candidate
 
 
 def _manifest_model_and_tag(manifest_path: Path, manifests_root: Path) -> tuple[str, str]:
@@ -100,7 +106,7 @@ def import_ollama_models(
     tune_mode: str = "conservative",
 ) -> OllamaImportReport:
     """Walk Ollama manifests, symlink GGUF blobs into models_dir, and auto-tune models.ini."""
-    root = (ollama_dir or (Path.home() / ".ollama" / "models")).expanduser()
+    root = (ollama_dir or (Path.home() / ".ollama" / "models")).expanduser().resolve()
     manifests_root = root / "manifests"
     report = OllamaImportReport()
 
@@ -109,9 +115,15 @@ def import_ollama_models(
         return report
 
     manifest_files = sorted(p for p in manifests_root.rglob("*") if p.is_file())
+    seen_labels: set[str] = set()
     for manifest_path in manifest_files:
         model_name, tag = _manifest_model_and_tag(manifest_path, manifests_root)
         label = f"{model_name}-{tag}"
+        if label in seen_labels:
+            rel_parts = manifest_path.relative_to(manifests_root).parts
+            ns = _sanitise_token(rel_parts[-3]) if len(rel_parts) >= 3 else "ns"
+            label = f"{ns}-{label}"
+        seen_labels.add(label)
         try:
             payload: Any = json.loads(manifest_path.read_text(encoding="utf-8"))
         except (OSError, UnicodeError, json.JSONDecodeError) as exc:

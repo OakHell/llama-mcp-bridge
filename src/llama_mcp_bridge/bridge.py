@@ -138,16 +138,16 @@ def check_and_reload_models_ini(ctx: Any = None, target_mcp: FastMCP | None = No
         except OSError:
             snap = _snapshot_models_ini(ini_path)
         if _MODELS_INI_STATE is None:
-            _MODELS_INI_STATE = snap
             if ini_path.is_file():
                 materialize_server_models_ini(ini_path)
+            _MODELS_INI_STATE = snap
             return False
         if snap == _MODELS_INI_STATE:
             return False
-        _MODELS_INI_STATE = snap
         invalidate_models_ini_snapshot(ini_path)
         if ini_path.is_file():
             materialize_server_models_ini(ini_path)
+        _MODELS_INI_STATE = snap
     _register_configured_tools(target_mcp)
     session = getattr(ctx, "session", None)
     sender = getattr(session, "send_tool_list_changed", None) or getattr(ctx, "send_tool_list_changed", None)
@@ -408,7 +408,7 @@ def _handle_inference_error(
 ) -> str:
     """Classify an inference error, record metrics, and attempt OOM fallback if applicable."""
     is_oom, diag = classify_inference_error(exc, stderr_tail, model, hardware, config.residency)
-    if is_oom:
+    if is_oom and config.fallback_on_oom:
         METRICS.record_oom(model)
     METRICS.record_request(model, "oom" if is_oom else "error", time.perf_counter() - t0)
     if is_oom and config.fallback_on_oom:
@@ -514,6 +514,10 @@ def query_llama(
         if stream:
             post_kwargs["stream"] = True
         if config.api_key:
+            from llama_mcp_bridge.secrets import is_loopback_url
+
+            if not is_loopback_url(f"http://{config.host}:{config.port}"):
+                return "Error: Refusing to send API credentials over unencrypted HTTP to a non-loopback host."
             post_kwargs["headers"] = build_auth_headers(config.api_key)
 
         response = requests.post(
@@ -741,6 +745,7 @@ def _assemble_tiered_context(
     include: list[str] | None = None,
     gitignore_paths: list[str] | None = None,
     use_gitignore: bool = True,
+    overflow_strategy: str = "truncate",
 ) -> tuple[str, str | None]:
     """Pack Tier 1 (file_slices), Tier 2 (search_query), and Tier 3 (hybrid-ranked file_paths) within token_budget."""
     from llama_mcp_bridge.discovery import (
@@ -793,11 +798,20 @@ def _assemble_tiered_context(
     # Tier 1: file_slices (including inline slices from file_paths)
     if pinned_slices:
         try:
-            t1_ctx, _ = build_file_slices_context(pinned_slices, max_total_chars=max_total_chars)
+            t1_ctx, _ = build_file_slices_context(
+                pinned_slices,
+                max_total_chars=max_total_chars,
+                sandbox_root=sandbox_root,
+            )
         except ValueError as exc:
             return "", f"Error: {exc}"
         if t1_ctx:
             t1_toks = _count_tokens_or_chars(t1_ctx, server_url, api_key, _probe_state=probe_state)
+            if overflow_strategy == "error" and used_ctx_tokens + t1_toks > eff_budget:
+                return "", (
+                    f"Error: Attached file context ({used_ctx_tokens + t1_toks} tokens) exceeds "
+                    f"available budget ({eff_budget} tokens) with overflow_strategy='error'."
+                )
             if used_ctx_tokens + t1_toks <= eff_budget or not t1_parts:
                 t1_parts.append(t1_ctx)
                 used_ctx_tokens += t1_toks
@@ -809,9 +823,10 @@ def _assemble_tiered_context(
 
     # Tier 2: search_keyword_slices only when eff_search_query is set and unsliced_paths is empty
     if eff_search_query and not unsliced_paths and used_ctx_tokens < eff_budget:
+        search_roots = [sandbox_root] if sandbox_root is not None else [Path(".")]
         t2_ctx, _ = search_keyword_slices(
             eff_search_query,
-            [Path(".")],
+            search_roots,
             backend=search_backend,
             max_total_chars=max_total_chars,
             ignore_patterns=ignore,
@@ -864,6 +879,11 @@ def _assemble_tiered_context(
                 used_ctx_tokens += b_toks
                 res_p = hit.path.resolve() if hit.path.exists() else hit.path
                 seen_ranges.setdefault(res_p, []).append((hit.start_line, hit.end_line))
+            elif overflow_strategy == "error":
+                return "", (
+                    f"Error: Attached file context ({used_ctx_tokens + b_toks} tokens) exceeds "
+                    f"available budget ({eff_budget} tokens) with overflow_strategy='error'."
+                )
 
     def _join(p1: list[str], p2: list[str], p3: list[str]) -> str:
         all_p = [*p1, *p2, *p3]
@@ -873,6 +893,11 @@ def _assemble_tiered_context(
     if preset_ctx_size > 0:
         ceiling = max(256, preset_ctx_size - max_tokens - 128)
         while (sys_toks + _count_tokens_or_chars(assembled, server_url, api_key, _probe_state=probe_state)) > ceiling:
+            if overflow_strategy == "error":
+                return "", (
+                    f"Error: Attached file context exceeds preset context ceiling ({ceiling} tokens) "
+                    "with overflow_strategy='error'."
+                )
             if t3_parts:
                 t3_parts.pop()
             elif t2_parts:
@@ -885,6 +910,34 @@ def _assemble_tiered_context(
 
 
 
+
+
+_TENANT_QUOTA_MANAGER: Any | None = None
+
+
+def _get_tenant_quota_manager() -> Any:
+    global _TENANT_QUOTA_MANAGER
+    if _TENANT_QUOTA_MANAGER is None:
+        from llama_mcp_bridge.enterprise.quotas import TenantQuotaManager
+
+        _TENANT_QUOTA_MANAGER = TenantQuotaManager()
+    return _TENANT_QUOTA_MANAGER
+
+
+def _contain_caller_sandbox_root(cfg: Any, caller_sandbox_root: str | None) -> tuple[Path, bool]:
+    """Resolve caller-supplied sandbox_root, allowing it only to narrow an operator-configured sandbox_root."""
+    from llama_mcp_bridge.sandbox import resolve_sandbox_path
+
+    configured_sb = str(getattr(cfg, "sandbox_root", "") or "").strip()
+    caller_sb = (caller_sandbox_root or "").strip()
+    if configured_sb:
+        base_root = Path(configured_sb).expanduser().resolve()
+        if caller_sb:
+            return resolve_sandbox_path(caller_sb, base_root), True
+        return base_root, True
+    if caller_sb:
+        return Path(caller_sb).expanduser().resolve(), True
+    return Path.cwd().resolve(), False
 
 
 @mcp.tool(annotations=_INFERENCE_ANNOTATIONS)
@@ -975,14 +1028,25 @@ def ask_preset(
     def _fmt_err(msg: str) -> str:
         return json.dumps({"error": msg}) if isinstance(prompt, list) else msg
 
-    eff_sandbox_str = (sandbox_root or "").strip() or getattr(cfg, "sandbox_root", "")
-    eff_sandbox_root = Path(eff_sandbox_str).expanduser().resolve() if eff_sandbox_str else Path.cwd().resolve()
+    if getattr(cfg, "enterprise_mode", False) and getattr(cfg, "tenant", ""):
+        quota_mgr = _get_tenant_quota_manager()
+        q_ok, q_msg = quota_mgr.check_and_reserve(str(cfg.tenant), tokens=max(0, int(max_tokens)))
+        if not q_ok:
+            return _fmt_err(f"Error: {q_msg}")
+        with quota_mgr.acquire_slot(str(cfg.tenant)):
+            pass
 
     from llama_mcp_bridge.sandbox import (
         SandboxViolationError,
         parse_file_path_spec,
         resolve_sandbox_path,
     )
+
+    try:
+        eff_sandbox_root, has_sandbox_root = _contain_caller_sandbox_root(cfg, sandbox_root)
+    except SandboxViolationError as exc:
+        return _fmt_err(f"Error: {exc}")
+    eff_sandbox_str = str(eff_sandbox_root) if has_sandbox_root else ""
 
     all_input_paths = (
         *(parse_file_path_spec(p)[0] for p in (file_paths or ())),
@@ -1070,7 +1134,10 @@ def ask_preset(
         except ValueError as exc:
             return _fmt_err(f"Error: {exc}")
 
-    from llama_mcp_bridge.secrets import prepare_secret_request
+    from llama_mcp_bridge.secrets import is_loopback_url, prepare_secret_request
+
+    if secret_slices and not is_loopback_url(f"http://{cfg.host}:{cfg.port}"):
+        return _fmt_err("Error: Refusing to inject secret_slices into non-loopback backend URL.")
 
     _secret_vault, _secrets_block, file_paths, inspect_mode, _custom_tools_suspended, _secret_warnings = (
         prepare_secret_request(
@@ -1156,7 +1223,7 @@ def ask_preset(
                 max_tokens=max_tokens,
                 timeout=int(cfg.request_timeout_s),
                 image_data_uris=image_uris,
-                json_schema=json_schema if use_schema else None,
+                json_schema=json_schema if (use_schema or json_schema is not None) else None,
                 stream=stream,
                 fallback_preset=meta.get("fallback_preset"),
                 timeout_s=timeout_s,
@@ -1187,6 +1254,7 @@ def ask_preset(
             show_thinking=effective_show_thinking,
         )
         if safe_out_path is not None and not cleaned_insp.startswith("Error:"):
+            cleaned_insp = _finalize_secret_output(cleaned_insp)
             safe_out_path.parent.mkdir(parents=True, exist_ok=True)
             encoded_bytes = cleaned_insp.encode("utf-8")
             safe_out_path.write_bytes(encoded_bytes)
@@ -1298,13 +1366,15 @@ def ask_preset(
 
         with ThreadPoolExecutor(max_workers=eff_parallel) as pool:
             results = list(pool.map(_run_one, enumerate(prompt)))
-        payload_json = json.dumps({"preset": preset, "parallel": eff_parallel, "results": results}, indent=2)
+        payload_json = _finalize_secret_output(
+            json.dumps({"preset": preset, "parallel": eff_parallel, "results": results}, indent=2)
+        )
         if safe_out_path is not None:
             safe_out_path.parent.mkdir(parents=True, exist_ok=True)
             encoded_bytes = payload_json.encode("utf-8")
             safe_out_path.write_bytes(encoded_bytes)
             return f"Saved output ({len(encoded_bytes)} bytes) to {safe_out_path}"
-        return _finalize_secret_output(payload_json)
+        return payload_json
 
     if (search_query or file_paths) and overflow_strategy != "chunk":
         preset_ctx_size = _resolve_preset_ctx_size(cfg.models_ini, preset)
@@ -1329,9 +1399,15 @@ def ask_preset(
             include=include,
             gitignore_paths=gitignore_paths,
             use_gitignore=use_gitignore,
+            overflow_strategy=overflow_strategy,
         )
         if tier_err:
             return tier_err
+        if overflow_strategy == "error" and file_paths and len(full_prompt) > cfg.max_total_chars:
+            return _fmt_err(
+                f"Error: Attached files exceed max_total_chars ({len(full_prompt)} > {cfg.max_total_chars}) "
+                "with overflow_strategy='error'."
+            )
         raw = query_llama(
             model=preset,
             system_prompt=effective_system_prompt,
@@ -1364,7 +1440,11 @@ def ask_preset(
     if search_query:
         from llama_mcp_bridge.discovery import search_keyword_slices
 
-        search_roots = [Path(p).expanduser() for p in file_paths] if file_paths else [Path(cfg.workspace or ".")]
+        search_roots = (
+            [Path(p).expanduser() for p in file_paths]
+            if file_paths
+            else ([sandbox_root_path] if eff_sandbox_str else [Path(cfg.workspace or ".")])
+        )
         search_ctx, _ = search_keyword_slices(
             search_query,
             search_roots,
@@ -1389,6 +1469,7 @@ def ask_preset(
             gitignore_paths=gitignore_paths,
             server_url=server_url,
             api_key=cfg.api_key,
+            sandbox_root=sandbox_root_path if eff_sandbox_str else None,
         )
         if err:
             return err
@@ -1523,10 +1604,15 @@ def search_files(
     """
     from llama_mcp_bridge.config import _resolve_effective_sandbox_root
     from llama_mcp_bridge.discovery import run_semantic_search
+    from llama_mcp_bridge.sandbox import SandboxViolationError
 
     cfg = load_config()
-    eff_sb_str = (sandbox_root or "").strip() or getattr(cfg, "sandbox_root", "")
-    sb_path = Path(eff_sb_str).expanduser().resolve() if eff_sb_str else _resolve_effective_sandbox_root(cfg)
+    try:
+        sb_path, has_sb = _contain_caller_sandbox_root(cfg, sandbox_root)
+    except SandboxViolationError as exc:
+        return json.dumps({"error": str(exc)})
+    if not has_sb:
+        sb_path = _resolve_effective_sandbox_root(cfg)
     server_url = f"http://{cfg.host}:{cfg.port}"
     try:
         payload = run_semantic_search(
@@ -1582,7 +1668,8 @@ def _register_configured_tools_unlocked(target_mcp: FastMCP | None = None) -> li
     cfg = load_config()
     ini_path = Path(cfg.models_ini)
     global _MODELS_INI_STATE
-    _MODELS_INI_STATE = _snapshot_models_ini(ini_path)
+    if _MODELS_INI_STATE is None:
+        _MODELS_INI_STATE = _snapshot_models_ini(ini_path)
     if not ini_path.is_file():
         _LOGGER.warning("models.ini not found at %s; exposing only get_bridge_status and ask_preset.", ini_path)
         return []
@@ -1654,11 +1741,16 @@ def main() -> None:
         os.environ["LLAMA_MCP_HOME"] = str(
             resolve_workspace(args.workspace_dir, workspace_name=args.workspace_name)
         )
+    if args.min_integrity_mode:
+        os.environ["LLAMA_MCP_MIN_INTEGRITY_MODE"] = args.min_integrity_mode
     cfg = load_config()
-    if (args.audit_log or args.watchdog or args.shared_models_dir or args.tenant) and not (
+    if (args.audit_log or args.watchdog or args.shared_models_dir or args.tenant or args.min_integrity_mode) and not (
         args.enterprise or cfg.enterprise_mode
     ):
-        parser.error("Enterprise flags (--audit-log, --watchdog, --shared-models-dir, --tenant) require --enterprise or enterprise_mode = true.")
+        parser.error(
+            "Enterprise flags (--audit-log, --watchdog, --shared-models-dir, --tenant, --min-integrity-mode) "
+            "require --enterprise or enterprise_mode = true."
+        )
     configure_logging(args.log_level, args.log_format or cfg.log_format)
     if args.stop:
         sup = LlamaSupervisor(cfg)
@@ -1676,9 +1768,29 @@ def main() -> None:
         )
         return
     _register_configured_tools()
+    if cfg.enterprise_mode:
+        from llama_mcp_bridge.enterprise.policy import evaluate_integrity_policy
+
+        decision = evaluate_integrity_policy(
+            getattr(cfg, "integrity_mode", "none"),
+            external_floor=args.min_integrity_mode or getattr(cfg, "min_integrity_mode", None),
+        )
+        if decision.quarantined:
+            _LOGGER.error("Fail-closed policy gate blocked startup: %s", decision.reason)
+            raise SystemExit(1)
     metrics_port = args.metrics_port or cfg.metrics_port or (9090 if args.metrics else 0)
     if metrics_port > 0:
-        start_metrics_server(metrics_port, METRICS, host=cfg.host, enterprise_mode=cfg.enterprise_mode)
+        def _live_readiness() -> tuple[bool, str]:
+            healthy = bool(LlamaSupervisor(cfg).get_status().get("healthy"))
+            return (True, "ok") if healthy else (False, "llama-server not ready")
+
+        start_metrics_server(
+            metrics_port,
+            METRICS,
+            host=cfg.host,
+            enterprise_mode=cfg.enterprise_mode,
+            readiness_check=_live_readiness,
+        )
     if cfg.enterprise_mode and args.watchdog:
         from llama_mcp_bridge.enterprise.probes import sd_notify, start_watchdog_loop
 
@@ -1787,13 +1899,15 @@ def unload_model(
     cfg = load_config()
     if not _is_preset_allowed(preset, cfg):
         return json.dumps({"ok": False, "preset": preset, "error": f"Access denied for preset '{preset}'."})
-    _get_lease_tracker().release(preset)
     headers = build_auth_headers(cfg.api_key)
     base = f"http://{cfg.host}:{cfg.port}"
     try:
         r = requests.post(f"{base}/models/unload", json={"model": preset}, headers=headers, timeout=10)
+        if r.status_code < 400:
+            _get_lease_tracker().release(preset)
         return json.dumps({"ok": r.status_code < 400, "preset": preset, "status_code": r.status_code})
     except requests.ConnectionError:
+        _get_lease_tracker().release(preset)
         return json.dumps({"ok": True, "preset": preset, "status": "standby"})
     except requests.RequestException as exc:
         return json.dumps({"ok": False, "preset": preset, "error": str(exc)})

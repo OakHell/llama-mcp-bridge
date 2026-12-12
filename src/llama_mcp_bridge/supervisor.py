@@ -445,6 +445,12 @@ class LlamaSupervisor:
                     try:
                         pid = int(pid_path.read_text(encoding="utf-8").strip())
                         if isinstance(pid, int) and not isinstance(pid, bool) and pid > 1:
+                            cmdline_path = Path(f"/proc/{pid}/cmdline")
+                            if cmdline_path.is_file():
+                                cmdline = cmdline_path.read_bytes().decode("utf-8", errors="ignore")
+                                if "llama-server" not in cmdline:
+                                    pid_path.unlink(missing_ok=True)
+                                    return False
                             os.kill(pid, signal.SIGTERM)
                         pid_path.unlink(missing_ok=True)
                         return True
@@ -715,10 +721,9 @@ class ModelLeaseTracker:
                 idle_candidates.sort()
                 _, victim = idle_candidates[0]
 
-            if not unload_fn(victim):
-                return False, f"Failed to evict idle preset '{victim}' to free a slot."
+                if not unload_fn(victim):
+                    return False, f"Failed to evict idle preset '{victim}' to free a slot."
 
-            with self._lock:
                 self._leases.pop(victim, None)
                 self._loaded_order.pop(victim, None)
                 loaded_models.discard(victim)

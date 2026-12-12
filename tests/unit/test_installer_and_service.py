@@ -3033,6 +3033,7 @@ def test_diagnostics_profile_non_json_and_error_branches(
     models_ini = tmp_path / "models.ini"
     models_ini.write_text("[digest]\n", encoding="utf-8")
     cfg = BridgeConfig(workspace=tmp_path, models_ini=models_ini)
+    monkeypatch.setattr("llama_mcp_bridge.supervisor.LlamaSupervisor.ensure_running", lambda self, **_k: False)
     rc_empty = run_profile_benchmark(cfg, json_output=False)
     assert rc_empty == 1
     out = capsys.readouterr().out
@@ -3411,3 +3412,49 @@ def test_uninstall_cross_platform_launchers_and_services(tmp_path: Path, monkeyp
     bsd_home.mkdir()
     _uninstall_bridge(dry_run=False, yes=True, platform_override="freebsd14", home_override=bsd_home, env_override={})
     assert any(c[0] == ["crontab", "-"] and c[1] == "0 * * * * /usr/bin/true\n" for c in calls)
+
+
+def test_installer_verify_all_json_dry_run_service_and_bridge_ini_merge(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    """Verify --verify-all --json emits one JSON document, --dry-run --install-service previews, and fresh bridge.ini merges."""
+    import json as _json
+
+    from llama_mcp_bridge.installer import main as installer_main
+
+    monkeypatch.setenv("LLAMA_MCP_HOME", str(tmp_path))
+
+    # 1. --verify-all --json emits valid single JSON
+    with (
+        patch("llama_mcp_bridge.installer.verify_tier_models", return_value=[{"tier": "4gb", "filename": "m.gguf", "ok": True, "size_bytes": 100}]),
+        patch("sys.argv", ["llama-mcp-install", "--verify-all", "--json"]),
+    ):
+        with pytest.raises(SystemExit) as exc:
+            installer_main()
+        assert exc.value.code == 0
+    parsed = _json.loads(capsys.readouterr().out)
+    assert parsed["ok"] is True
+
+    # 2. --dry-run --install-service calls _generate_service_file(True)
+    svc_calls: list[bool] = []
+    with (
+        patch("llama_mcp_bridge.installer._find_llama_server", return_value="/usr/bin/llama-server"),
+        patch("llama_mcp_bridge.installer._generate_service_file", side_effect=lambda dry: svc_calls.append(dry)),
+        patch("sys.argv", ["llama-mcp-install", "--dry-run", "--install-service"]),
+    ):
+        installer_main()
+    assert svc_calls == [True]
+
+    # 3. _auto_install_llama_server creating bridge.ini still merges setup options
+    def _fake_auto_install(_prof, _mode, home_dir: Path, *_a, **_kw) -> None:
+        (home_dir / "bridge.ini").write_text("[bridge]\nllama_server_bin = /opt/llama-server\n", encoding="utf-8")
+
+    with (
+        patch("llama_mcp_bridge.installer._find_llama_server", return_value=None),
+        patch("llama_mcp_bridge.installer._auto_install_llama_server", side_effect=_fake_auto_install),
+        patch("sys.argv", ["llama-mcp-install", "--residency", "stingy", "--enterprise", "--yes"]),
+    ):
+        installer_main()
+    b_text = (tmp_path / "bridge.ini").read_text(encoding="utf-8")
+    assert "residency = stingy" in b_text
+    assert "enterprise_mode = true" in b_text

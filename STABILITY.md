@@ -23,6 +23,6 @@
    - `bridge.ini` carries `schema_version` (`CURRENT_SCHEMA_VERSION = 1`). Backwards-incompatible `bridge.ini` changes require incrementing `schema_version` and providing an automated `llama-mcp-install --migrate-config` path.
    - `models.ini` delegates `llama-server` preset flags verbatim and is preserved across upgrades.
 4. **MCP Tool Signatures:**
-   - The 5 static MCP tools (`get_bridge_status`, `ask_preset`, `ask_batch`, `warmup_model`, `unload_model`) maintain backwards-compatible parameter names and defaults.
+   - The 5 static MCP tools (`get_bridge_status`, `ask_preset`, `search_files`, `warmup_model`, `unload_model`) maintain backwards-compatible parameter names and defaults.
 5. **Runtime Enterprise Mode — Provisional (Unvalidated in Production):**
    - Runtime enterprise flags/endpoints (`--enterprise`, `enterprise_mode = true`, `--audit-log`, `/livez`, `/readyz`, `--shared-models-dir`, `--tenant`) are **Provisional (Unvalidated in Production)** until field deployment feedback is collected.

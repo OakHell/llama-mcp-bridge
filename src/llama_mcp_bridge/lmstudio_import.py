@@ -94,6 +94,7 @@ def import_lmstudio_models(
         for d in pub.iterdir()
         if d.is_dir()
     )
+    seen_presets: set[str] = set()
     for repo_dir in repo_dirs:
         groups, mmprojs = _group_repo_ggufs(repo_dir)
         if not groups and mmprojs:
@@ -102,8 +103,33 @@ def import_lmstudio_models(
                 report.skipped.append((mm.name, "orphan mmproj"))
             continue
 
-        mmproj_src = mmprojs[0] if mmprojs else None
         for stem, shards in groups.items():
+            # Validate shard completeness when shard suffix is present
+            shard_matches = [_SHARD_RE.match(s.name) for s in shards]
+            if any(m is not None for m in shard_matches):
+                if not all(m is not None for m in shard_matches):
+                    report.warnings.append(f"Skipping '{stem}': mixed sharded and non-sharded files.")
+                    report.skipped.append((stem, "incomplete shards"))
+                    continue
+                totals = {int(m.group("total")) for m in shard_matches if m is not None}
+                indices = sorted(int(m.group("idx")) for m in shard_matches if m is not None)
+                if len(totals) != 1 or indices != list(range(1, next(iter(totals)) + 1)):
+                    report.warnings.append(f"Skipping '{stem}': incomplete shard sequence {indices}.")
+                    report.skipped.append((stem, "incomplete shards"))
+                    continue
+
+            # Select projector per model (match stem if multiple projectors exist)
+            mmproj_src: Path | None = None
+            if len(mmprojs) == 1:
+                mmproj_src = mmprojs[0]
+            elif len(mmprojs) > 1:
+                stem_low = stem.lower()
+                matched = [mm for mm in mmprojs if stem_low in mm.name.lower()]
+                if len(matched) == 1:
+                    mmproj_src = matched[0]
+                else:
+                    report.warnings.append(f"Ambiguous mmproj match for '{stem}'; skipping projector pairing.")
+
             primary = shards[0]
             try:
                 meta = parse_gguf_header(primary)
@@ -114,6 +140,10 @@ def import_lmstudio_models(
 
             rec = recommend_gguf_tuning(meta, profile, tune_mode=tune_mode)
             preset_name = re.sub(r"[^a-zA-Z0-9_.-]", "_", stem)
+            if preset_name in seen_presets:
+                pub = re.sub(r"[^a-zA-Z0-9_.-]", "_", repo_dir.parent.name)
+                preset_name = f"{pub}_{preset_name}"
+            seen_presets.add(preset_name)
             canon_dir = models_dir / "canonical" / preset_name
             preset_dir = models_dir / preset_name
             linked_primary = preset_dir / primary.name

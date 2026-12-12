@@ -150,9 +150,11 @@ class ChainedAuditLedger:
 
     def append(self, event: str, payload: dict[str, Any]) -> dict[str, Any]:
         """Append a signed block to the hash-chained ledger and update the signed head anchor."""
+        from llama_mcp_bridge.enterprise.tenant import advisory_file_lock
         from llama_mcp_bridge.signing import sign_bytes_hmac
 
-        blocks = self._read_blocks()
+        with advisory_file_lock(self.ledger_path.with_suffix(".lock")):
+            blocks = self._read_blocks()
         seq = len(blocks)
         prev_hash = blocks[-1]["block_hash"] if blocks else ("0" * 64)
         timestamp = datetime.now(UTC).isoformat()

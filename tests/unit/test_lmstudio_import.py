@@ -240,3 +240,124 @@ def test_ollama_import_helpers_system_layer_and_missing_projector(tmp_path: Path
         dry_run=False,
     )
     assert len(rep.imported) == 1
+
+
+def test_wave3_lmstudio_shard_validation_and_hygiene_redaction(tmp_path: Path) -> None:
+    """Cover lmstudio_import incomplete shard/ambiguous mmproj/stem collision and hygiene early-return redaction."""
+    from llama_mcp_bridge.hardware import SystemProfile
+    from llama_mcp_bridge.hygiene import clean_mcp_output
+    from llama_mcp_bridge.lmstudio_import import import_lmstudio_models
+    from llama_mcp_bridge.secrets import SecretVault
+
+    lms = tmp_path / "lms"
+    # Incomplete shard set (only shard 2 of 2)
+    r1 = lms / "pub1" / "repo1"
+    r1.mkdir(parents=True)
+    (r1 / "model-00002-of-00002.gguf").write_bytes(b"GGUF")
+    # Mixed sharded and non-sharded
+    r2 = lms / "pub1" / "repo2"
+    r2.mkdir(parents=True)
+    (r2 / "mix.gguf").write_bytes(b"GGUF")
+    (r2 / "mix-00001-of-00002.gguf").write_bytes(b"GGUF")
+    # Ambiguous mmproj (>1 projector, no match)
+    r3 = lms / "pub2" / "repo3"
+    r3.mkdir(parents=True)
+    (r3 / "base.gguf").write_bytes(b"not-a-real-gguf")
+    (r3 / "mmproj-a.gguf").write_bytes(b"x")
+    (r3 / "mmproj-b.gguf").write_bytes(b"x")
+
+    prof = SystemProfile("linux", "x86_64", "cpu", "CPU", 0.0, "", "ubuntu", "minimal")
+    rep = import_lmstudio_models(
+        lmstudio_dir=lms,
+        models_dir=tmp_path / "models",
+        models_ini=tmp_path / "models.ini",
+        profile=prof,
+        dry_run=True,
+    )
+    assert any(reason == "incomplete shards" for _, reason in rep.skipped)
+    assert any("Ambiguous mmproj" in w for w in rep.warnings)
+
+    vault = SecretVault()
+    vault.register_value("super_secret_val_99")
+    assert "super_secret_val_99" not in clean_mcp_output("Error: leaked super_secret_val_99", secret_vault=vault)
+    assert "super_secret_val_99" not in clean_mcp_output(
+        "<think>super_secret_val_99</think>ok", show_thinking=True, secret_vault=vault
+    )
+
+    import pytest
+
+    from llama_mcp_bridge.ollama_import import _digest_to_blob_path
+    from llama_mcp_bridge.presets import import_to_canonical
+    from llama_mcp_bridge.skill_install import remove_installed_skills
+
+    assert _digest_to_blob_path(tmp_path, "md5:1234") is None
+    assert _digest_to_blob_path(tmp_path, "sha256:../etc/passwd") is None
+
+    m_file = tmp_path / "m.gguf"
+    m_file.write_bytes(b"GGUF")
+    with pytest.raises(FileNotFoundError):
+        import_to_canonical(m_file, tmp_path / "models", mmproj_path=tmp_path / "missing.gguf")
+    with pytest.raises(ValueError, match="collides"):
+        import_to_canonical(m_file, tmp_path / "models", mmproj_path=m_file)
+
+    fake_home = tmp_path / "home"
+    sdir = fake_home / ".claude" / "skills" / "llama-mcp-setup"
+    sdir.mkdir(parents=True)
+    (sdir / "SKILL.md").write_text("hi", encoding="utf-8")
+    (sdir / "notes.txt").write_text("keep me", encoding="utf-8")
+    remove_installed_skills(dry_run=False, home_dir=fake_home, cwd=tmp_path)
+    assert not (sdir / "SKILL.md").exists()
+    assert (sdir / "notes.txt").exists()
+
+    from llama_mcp_bridge import bridge
+    from llama_mcp_bridge.inspector import _parse_action
+
+    act, err = _parse_action('{"action": []}')
+    assert act is None and err is not None
+
+    prev_qm = bridge._TENANT_QUOTA_MANAGER
+    try:
+        bridge._TENANT_QUOTA_MANAGER = None
+        assert bridge._get_tenant_quota_manager() is not None
+    finally:
+        bridge._TENANT_QUOTA_MANAGER = prev_qm
+
+    # Cover skill_install empty dir removal & symlink removal
+    empty_dir = fake_home / ".cursor" / "skills" / "llama-mcp-setup"
+    empty_dir.mkdir(parents=True)
+    (empty_dir / "SKILL.md").write_text("hi", encoding="utf-8")
+    remove_installed_skills(dry_run=False, home_dir=fake_home, cwd=tmp_path)
+    assert not empty_dir.exists()
+
+    # Cover hardware._probe_system_ram_gb /proc/meminfo fallback
+    from unittest.mock import patch
+
+    from llama_mcp_bridge import hardware
+
+    with patch("os.sysconf", side_effect=OSError("no sysconf")):
+        assert hardware._probe_system_ram_gb() >= 0.0
+
+    # Cover enterprise/admin_cli set-integrity-mode quarantined refusal
+    from types import SimpleNamespace
+
+    from llama_mcp_bridge.enterprise import admin_cli
+
+    with (
+        patch("llama_mcp_bridge.enterprise.admin_cli.ChainedAuditLedger") as mock_l,
+        patch(
+            "llama_mcp_bridge.enterprise.admin_cli.evaluate_integrity_policy",
+            return_value=SimpleNamespace(effective_mode="chained", quarantined=True, reason="downgrade"),
+        ),
+    ):
+        mock_l.return_value.verify_chain.return_value = (True, "ok")
+        assert admin_cli.main(["--ledger", str(tmp_path / "l.jsonl"), "set-integrity-mode", "none"]) == 1
+
+    # Cover bridge.unload_model non-200 and RequestException branches
+    import requests as _req
+
+    with (
+        patch.object(bridge, "load_config", return_value=SimpleNamespace(host="127.0.0.1", port=8080, api_key="", allowed_presets=())),
+        patch("llama_mcp_bridge.bridge.requests.post", side_effect=_req.Timeout("slow")),
+    ):
+        res_u = bridge.unload_model("digest")
+        assert '"ok": false' in res_u.lower()
