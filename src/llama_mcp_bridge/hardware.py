@@ -321,8 +321,12 @@ def deduplicate_devices(devices: list[DeviceInfo]) -> list[DeviceInfo]:
     """Deduplicate physical cards across native and Vulkan backends, preserving capability flags."""
     native_priority = {"cuda": 0, "rocm": 0, "sycl": 0, "metal": 0, "vulkan": 1, "cpu": 2}
     grouped: dict[str, list[DeviceInfo]] = {}
+    backend_counts: dict[tuple[str, str], int] = {}
     for dev in devices:
-        key = _normalise_card_key(dev.name, dev.vendor)
+        base_key = _normalise_card_key(dev.name, dev.vendor)
+        idx = backend_counts.get((base_key, dev.backend), 0)
+        backend_counts[(base_key, dev.backend)] = idx + 1
+        key = f"{base_key}#{idx}"
         grouped.setdefault(key, []).append(dev)
 
     result: list[DeviceInfo] = []

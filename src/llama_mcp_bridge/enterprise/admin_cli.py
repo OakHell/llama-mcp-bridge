@@ -73,9 +73,9 @@ def main(argv: list[str] | None = None) -> int:
             if confirm != "RESET-INTEGRITY":
                 print("Aborted.", file=sys.stderr)
                 return 1
-        args.ratchet.unlink(missing_ok=True)
         marker = args.ratchet.with_suffix(".break_glass_warning")
         marker.write_text("BREAK-GLASS INTEGRITY RESET PERFORMED\n", encoding="utf-8")
+        args.ratchet.unlink(missing_ok=True)
         print(f"Ratchet anchor reset; warning marker written to {marker}.")
         return 0
 
