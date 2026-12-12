@@ -407,10 +407,10 @@ def _handle_inference_error(
 ) -> str:
     """Classify an inference error, record metrics, and attempt OOM fallback if applicable."""
     is_oom, diag = classify_inference_error(exc, stderr_tail, model, hardware, config.residency)
-    if is_oom:
+    if is_oom and config.fallback_on_oom:
         METRICS.record_oom(model)
     METRICS.record_request(model, "oom" if is_oom else "error", time.perf_counter() - t0)
-    if is_oom:
+    if is_oom and config.fallback_on_oom:
         fb_result = _try_oom_fallback(
             config=config,
             model=model,
