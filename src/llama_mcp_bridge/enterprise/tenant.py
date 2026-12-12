@@ -8,7 +8,18 @@ import re
 from collections.abc import Iterator
 from pathlib import Path
 
-__all__ = ["advisory_file_lock", "resolve_tenant_workspace", "validate_tenant_name"]
+__all__ = [
+    "advisory_file_lock",
+    "isolate_tenant_backend_url",
+    "resolve_tenant_workspace",
+    "validate_tenant_name",
+]
+
+
+def isolate_tenant_backend_url(base_url: str, tenant: str) -> str:
+    """Return a tenant-scoped backend URL identifier so tenants do not share backend reuse keys."""
+    safe_tenant = validate_tenant_name(tenant)
+    return f"{base_url.rstrip('/')}#tenant={safe_tenant}"
 
 _TENANT_RE = re.compile(r"^[A-Za-z0-9._-]+$")
 

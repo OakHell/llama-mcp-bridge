@@ -121,11 +121,17 @@ def remove_installed_skills(
     removed: list[Path] = []
     for skill_md in _resolve_skill_destinations("auto", home_dir=home_dir, cwd=cwd):
         skill_dir = skill_md.parent
-        if skill_dir.exists() or skill_dir.is_symlink():
+        if skill_md.exists() or skill_md.is_symlink():
             removed.append(skill_dir)
             if not dry_run:
-                if skill_dir.is_symlink() or skill_dir.is_file():
-                    skill_dir.unlink(missing_ok=True)
-                else:
-                    shutil.rmtree(skill_dir, ignore_errors=True)
+                skill_md.unlink(missing_ok=True)
+                try:
+                    if skill_dir.is_dir() and not any(skill_dir.iterdir()):
+                        skill_dir.rmdir()
+                except OSError:
+                    pass
+        elif skill_dir.is_symlink():
+            removed.append(skill_dir)
+            if not dry_run:
+                skill_dir.unlink(missing_ok=True)
     return removed

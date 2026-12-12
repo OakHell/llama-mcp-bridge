@@ -358,18 +358,23 @@ def _handle_custom_add(
         src = Path(file_path or "").expanduser().resolve()
         if not src.is_file():
             raise FileNotFoundError(f"Local GGUF file not found: {src}")
-        if not dry_run:
-            models_dir.mkdir(parents=True, exist_ok=True)
         model_dest = models_dir / src.name
-        if not dry_run and src != model_dest.resolve():
-            shutil.copy2(src, model_dest)
+        mm_src: Path | None = None
         mmproj_dest = None
         if mmproj_hint:
             mm_src = Path(mmproj_hint).expanduser().resolve()
             if not mm_src.is_file():
                 raise FileNotFoundError(f"Local mmproj file not found: {mm_src}")
             mmproj_dest = models_dir / mm_src.name
-            if not dry_run and mm_src != mmproj_dest.resolve():
+            if mmproj_dest == model_dest:
+                raise ValueError(
+                    f"mmproj filename '{mm_src.name}' collides with primary model destination '{model_dest.name}'."
+                )
+        if not dry_run:
+            models_dir.mkdir(parents=True, exist_ok=True)
+            if src != model_dest.resolve():
+                shutil.copy2(src, model_dest)
+            if mm_src is not None and mmproj_dest is not None and mm_src != mmproj_dest.resolve():
                 shutil.copy2(mm_src, mmproj_dest)
 
     if dry_run:
@@ -621,8 +626,11 @@ def main() -> None:
     if args.prune_links:
         from llama_mcp_bridge.paths import prune_dangling_model_links
 
-        pruned = prune_dangling_model_links(models_dir)
-        print(f"Pruned {len(pruned)} dangling model symlink(s).")
+        if getattr(args, "dry_run", False):
+            print("[dry-run] Would prune dangling model symlinks.")
+        else:
+            pruned = prune_dangling_model_links(models_dir)
+            print(f"Pruned {len(pruned)} dangling model symlink(s).")
         if args.action == "list" and not args.presets:
             return
 

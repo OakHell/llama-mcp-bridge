@@ -158,6 +158,11 @@ def _download_spec_list(
                                     break
                                 fh.write(chunk)
                                 progress.update(task, advance=len(chunk))
+                if full_total is not None and part.stat().st_size != full_total:
+                    raise RuntimeError(
+                        f"Incomplete download for {spec['filename']}: "
+                        f"expected {full_total} bytes, got {part.stat().st_size} bytes."
+                    )
                 _verify_and_finalize_part(part, target, spec["filename"], expected_sha256)
                 break
             except urllib.error.HTTPError as err:

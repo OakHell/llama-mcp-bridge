@@ -194,7 +194,12 @@ def _format_selftest_log_locations(cfg: BridgeConfig) -> str:
 def _check_selftest_configs(cfg: BridgeConfig, fix: bool = False, json_output: bool = False) -> bool:
     """Pre-flight check for bridge.ini and models.ini before selftest model scanning."""
     workspace = Path(cfg.workspace)
-    bridge_ini = workspace / "bridge.ini"
+    from llama_mcp_bridge.paths import resolve_workspace
+
+    config_home = resolve_workspace()
+    bridge_ini = config_home / "bridge.ini"
+    if not bridge_ini.is_file():
+        bridge_ini = workspace / "bridge.ini"
     models_ini = Path(cfg.models_ini)
 
     issues: list[tuple[str, str, str]] = []  # (target, kind, detail)

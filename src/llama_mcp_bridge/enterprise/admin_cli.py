@@ -18,10 +18,12 @@ from llama_mcp_bridge.enterprise.policy import (
 __all__ = ["main"]
 
 
-def _resolve_key(key_hex: str | None) -> bytes:
+def _resolve_key(key_hex: str | None, *, require_explicit: bool = False) -> bytes:
     raw = (key_hex or os.environ.get("LLAMA_MCP_SIGNING_KEY", "")).strip()
     if raw:
         return raw.encode("utf-8")
+    if require_explicit:
+        raise ValueError("Explicit signing key required via --key or LLAMA_MCP_SIGNING_KEY.")
     return b"llama-mcp-default-local-signing-key"
 
 
@@ -59,11 +61,27 @@ def main(argv: list[str] | None = None) -> int:
     set_p.add_argument("mode", choices=list(INTEGRITY_MODES), help="Target integrity mode.")
 
     args = parser.parse_args(argv)
-    key = _resolve_key(args.signing_key)
+    require_explicit = (
+        os.environ.get("LLAMA_MCP_REQUIRE_EXPLICIT_KEY") == "1"
+        and (args.command in ("init-chain", "set-integrity-mode") or args.break_glass_reset_integrity)
+    )
+    try:
+        key = _resolve_key(args.signing_key, require_explicit=require_explicit)
+    except ValueError as exc:
+        print(f"Error: {exc}", file=sys.stderr)
+        return 1
     ledger = ChainedAuditLedger(args.ledger, key)
 
     if args.break_glass_reset_integrity:
-        if not args.recovery_token:
+        if args.recovery_token:
+            expected_tok = os.environ.get("LLAMA_MCP_RECOVERY_TOKEN", "").strip()
+            if expected_tok:
+                import hmac
+
+                if not hmac.compare_digest(args.recovery_token.strip(), expected_tok):
+                    print("Error: Invalid --recovery-token for break-glass reset.", file=sys.stderr)
+                    return 1
+        else:
             if not sys.stdin.isatty():
                 print("Error: --break-glass-reset-integrity requires an interactive TTY or --recovery-token.", file=sys.stderr)
                 return 1
@@ -71,9 +89,9 @@ def main(argv: list[str] | None = None) -> int:
             if confirm != "RESET-INTEGRITY":
                 print("Aborted.", file=sys.stderr)
                 return 1
-        args.ratchet.unlink(missing_ok=True)
         marker = args.ratchet.with_suffix(".break_glass_warning")
         marker.write_text("BREAK-GLASS INTEGRITY RESET PERFORMED\n", encoding="utf-8")
+        args.ratchet.unlink(missing_ok=True)
         print(f"Ratchet anchor reset; warning marker written to {marker}.")
         return 0
 
@@ -120,6 +138,13 @@ def main(argv: list[str] | None = None) -> int:
             signed_downgrade=True,
             ledger=ledger,
         )
+        if res.quarantined or res.effective_mode != target_mode:
+            print(
+                f"Error: Integrity mode transition to '{target_mode}' was not applied "
+                f"(effective={res.effective_mode}, quarantined={res.quarantined}: {res.reason}).",
+                file=sys.stderr,
+            )
+            return 1
         ledger.append("integrity_mode_transition", {"mode": res.effective_mode})
         print(f"Integrity mode set to {res.effective_mode}.")
         return 0

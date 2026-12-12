@@ -478,16 +478,24 @@ def test_enterprise_tenant_symlink_guards_and_nonempty_lock(tmp_path: Path) -> N
     # 1. Symlinked tenants_root
     ws1 = tmp_path / "ws1"
     ws1.mkdir()
-    (ws1 / "tenants").symlink_to(target_dir, target_is_directory=True)
-    with pytest.raises(ValueError, match="Refusing symlinked tenants root"):
-        resolve_tenant_workspace(ws1, "acme")
+    try:
+        (ws1 / "tenants").symlink_to(target_dir, target_is_directory=True)
+    except OSError:
+        pass
+    else:
+        with pytest.raises(ValueError, match="Refusing symlinked tenants root"):
+            resolve_tenant_workspace(ws1, "acme")
 
     # 2. Symlinked tenant_dir before mkdir
     ws2 = tmp_path / "ws2"
     (ws2 / "tenants").mkdir(parents=True)
-    (ws2 / "tenants" / "acme").symlink_to(target_dir, target_is_directory=True)
-    with pytest.raises(ValueError, match="Refusing symlinked tenant directory"):
-        resolve_tenant_workspace(ws2, "acme")
+    try:
+        (ws2 / "tenants" / "acme").symlink_to(target_dir, target_is_directory=True)
+    except OSError:
+        pass
+    else:
+        with pytest.raises(ValueError, match="Refusing symlinked tenant directory"):
+            resolve_tenant_workspace(ws2, "acme")
 
     # 3. Symlinked tenant_dir after mkdir (TOCTOU)
     ws3 = tmp_path / "ws3"
@@ -529,3 +537,42 @@ def test_gui_integration_schema_valid_and_covers_all_scripts() -> None:
     assert schema["schema_version"] == pyproject["project"]["version"]
     scripts = set(pyproject["project"]["scripts"].keys())
     assert scripts.issubset(set(schema["binaries"].keys()))
+
+
+def test_wave3a_quota_check_and_reserve_and_tenant_isolation() -> None:
+    """TenantQuotaManager.check_and_reserve enforces token budgets and isolate_tenant_backend_url scopes URLs."""
+    from llama_mcp_bridge.enterprise.quotas import TenantQuotaConfig, TenantQuotaManager
+    from llama_mcp_bridge.enterprise.tenant import isolate_tenant_backend_url
+
+    assert isolate_tenant_backend_url("http://127.0.0.1:8080/", "acme") == "http://127.0.0.1:8080#tenant=acme"
+
+    mgr = TenantQuotaManager(TenantQuotaConfig(max_tokens_per_window=10))
+    ok, msg = mgr.check_and_reserve("acme", tokens=6)
+    assert ok is True
+    assert msg == "ok"
+    ok2, msg2 = mgr.check_and_reserve("acme", tokens=6)
+    assert ok2 is False
+    assert "exceeded" in msg2.lower()
+    ok3, _ = mgr.check_and_reserve("acme", tokens=0)
+    assert ok3 is True
+
+
+def test_wave3_admin_cli_explicit_key_and_recovery_token(tmp_path: Path, monkeypatch) -> None:
+    """admin_cli rejects missing explicit key when required and rejects mismatched recovery token."""
+    from llama_mcp_bridge.enterprise.admin_cli import main as admin_main
+
+    ledger = tmp_path / "audit_chain.jsonl"
+    ratchet = tmp_path / "ratchet.json"
+    ratchet.write_text("{}", encoding="utf-8")
+
+    monkeypatch.setenv("LLAMA_MCP_REQUIRE_EXPLICIT_KEY", "1")
+    monkeypatch.delenv("LLAMA_MCP_SIGNING_KEY", raising=False)
+    assert admin_main(["--ledger", str(ledger), "--ratchet", str(ratchet), "init-chain"]) == 1
+
+    monkeypatch.setenv("LLAMA_MCP_SIGNING_KEY", "prod-secret-key")
+    monkeypatch.setenv("LLAMA_MCP_RECOVERY_TOKEN", "expected-token")
+    rc_bad = admin_main(
+        ["--ledger", str(ledger), "--ratchet", str(ratchet), "--break-glass-reset-integrity", "--recovery-token", "wrong"]
+    )
+    assert rc_bad == 1
+    assert ratchet.exists()

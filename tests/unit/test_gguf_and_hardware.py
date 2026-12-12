@@ -920,3 +920,35 @@ def test_gguf_tokenizer_and_block_count_bounds(tmp_path: Path) -> None:
     )
     with pytest.raises(ValueError, match="block_count"):
         parse_gguf_header(too_many)
+
+
+def test_wave3_spark_unified_memory_and_egpu_selection(monkeypatch: pytest.MonkeyPatch) -> None:
+    """_probe_nvidia handles DGX Spark GB10 / RTX Spark unified memory and prefers highest-VRAM eGPU."""
+    from types import SimpleNamespace
+
+    from llama_mcp_bridge import hardware
+
+    monkeypatch.setattr(hardware, "_probe_system_ram_gb", lambda: 128.0)
+    monkeypatch.setattr("platform.system", lambda: "Linux")
+    monkeypatch.setattr("platform.machine", lambda: "aarch64")
+    monkeypatch.setattr(
+        "subprocess.run",
+        lambda *_a, **_k: SimpleNamespace(returncode=0, stdout="NVIDIA GB10, [N/A], 12.1\n"),
+    )
+    dgx = hardware._probe_nvidia()
+    assert dgx is not None
+    assert dgx[0] == "NVIDIA GB10"
+    assert dgx[1] == pytest.approx(102.4, rel=0.01)
+
+    # Prefer highest-VRAM discrete/eGPU over smaller GPU
+    monkeypatch.setattr(
+        "subprocess.run",
+        lambda *_a, **_k: SimpleNamespace(
+            returncode=0,
+            stdout="RTX 4060 Laptop, 8192, 8.9\nRTX 4090 eGPU, 24576, 8.9\n",
+        ),
+    )
+    egpu = hardware._probe_nvidia()
+    assert egpu is not None
+    assert egpu[0] == "RTX 4090 eGPU"
+    assert egpu[1] == pytest.approx(24.0, rel=0.01)

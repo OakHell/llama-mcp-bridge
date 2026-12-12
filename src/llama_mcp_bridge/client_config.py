@@ -164,10 +164,12 @@ def _configure_client(
                     continue
             if not isinstance(existing, dict):
                 existing = {}
+            if top_key not in existing:
+                existing[top_key] = {}
             servers = existing.get(top_key)
             if not isinstance(servers, dict):
-                servers = {}
-                existing[top_key] = servers
+                print(f"Warning: Refusing to overwrite non-object '{top_key}' in {cfg_file}")
+                continue
             servers["local-ai"] = entry
             cfg_file.parent.mkdir(parents=True, exist_ok=True)
             cfg_file.write_text(json.dumps(existing, indent=2) + "\n", encoding="utf-8")
