@@ -115,29 +115,18 @@ def verify_release_signature(
             sig_path.write_bytes(resp.read())
 
         if verifier == "cosign":
+            flag = "--bundle" if kind != "sig" else "--signature"
             cmd = [
                 cosign_bin or "cosign",
                 "verify-blob",
-                "--bundle",
+                flag,
                 str(sig_path),
                 "--certificate-identity-regexp",
-                ".*",
-                "--certificate-oidc-issuer-regexp",
-                ".*",
+                r"^https://github\.com/ggml-org/llama\.cpp/",
+                "--certificate-oidc-issuer",
+                "https://token.actions.githubusercontent.com",
                 str(archive_path),
             ]
-            if kind == "sig":
-                cmd = [
-                    cosign_bin or "cosign",
-                    "verify-blob",
-                    "--signature",
-                    str(sig_path),
-                    "--certificate-identity-regexp",
-                    ".*",
-                    "--certificate-oidc-issuer-regexp",
-                    ".*",
-                    str(archive_path),
-                ]
         else:
             cmd = [gpg_bin or "gpg", "--verify", str(sig_path), str(archive_path)]
 

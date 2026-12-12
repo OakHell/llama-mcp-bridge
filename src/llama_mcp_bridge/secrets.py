@@ -60,7 +60,12 @@ def load_secret_slice(
     if not os.access(resolved, os.R_OK):
         raise PermissionError(f"Secret file is not readable: {raw_path}")
 
-    content = resolved.read_text(encoding="utf-8", errors="replace")
+    max_bytes = 2 * 1024 * 1024
+    with resolved.open("rb") as fh:
+        raw_bytes = fh.read(max_bytes + 1)
+    if len(raw_bytes) > max_bytes:
+        raise ValueError(f"Secret file exceeds 2 MiB safety limit: {raw_path}")
+    content = raw_bytes.decode("utf-8", errors="replace")
     if start_line is None and end_line is None:
         return content
     lines = content.splitlines(keepends=True)
@@ -103,9 +108,9 @@ def _derive_variants(secret: str) -> list[str]:
     if len(secret) >= 8 and len(set(secret)) >= 3:
         variants.add(secret[::-1])
 
-    # 1. Exact prefix/suffix slices (>= 8 chars, or 7 chars when >= 3 char classes)
-    if len(secret) >= 7 and not _DELIM_SPLIT_RE.search(secret):
-        for length in range(len(secret) - 1, 6, -1):
+    # 1. Exact prefix/suffix slices (>= 8 chars, or 7 chars when >= 3 char classes), bounded for long secrets
+    if 7 <= len(secret) <= 256 and not _DELIM_SPLIT_RE.search(secret):
+        for length in range(len(secret) - 1, max(6, len(secret) - 33), -1):
             pref = secret[:length]
             if len(set(pref)) >= 3 and (length >= 8 or _char_classes(pref) >= 3):
                 variants.add(pref)
@@ -379,10 +384,14 @@ def prepare_secret_request(
         kept: list[str] = []
         for fp in file_paths:
             spec = parse_secret_slice_spec(fp)
-            try:
-                content = load_secret_slice(spec.path, spec.start_line, spec.end_line)
-            except OSError:
-                content = ""
+            p_raw = Path(spec.path).expanduser()
+            content = ""
+            if not p_raw.is_symlink() and p_raw.is_file():
+                try:
+                    with p_raw.open("rb") as fh:
+                        content = fh.read(4096).decode("utf-8", errors="replace")
+                except OSError:
+                    content = ""
             if looks_like_secret_file(fp, content):
                 loaded.append((str(spec.path), content))
                 effective_inspect = False
@@ -397,6 +406,38 @@ def prepare_secret_request(
 
     secrets_block = format_secrets_context(vault, loaded)
     return vault, secrets_block, filtered_files, effective_inspect, custom_tools_suspended, warnings
+
+
+def is_loopback_url(url: str) -> bool:
+    """Return True iff *url* resolves strictly to a loopback address (localhost, 127.0.0.0/8, ::1)."""
+    import ipaddress
+    import socket
+    from urllib.parse import urlparse
+
+    parsed = urlparse((url or "").strip())
+    host = (parsed.hostname or "").strip().lower()
+    if not host:
+        return False
+    if host == "localhost":
+        return True
+    try:
+        return ipaddress.ip_address(host).is_loopback
+    except ValueError:
+        pass
+    try:
+        infos = socket.getaddrinfo(host, None, proto=socket.IPPROTO_TCP)
+    except OSError:
+        return False
+    if not infos:
+        return False
+    for info in infos:
+        addr_str = str(info[4][0]).split("%", 1)[0]
+        try:
+            if not ipaddress.ip_address(addr_str).is_loopback:
+                return False
+        except ValueError:
+            return False
+    return True
 
 
 def format_secrets_context(vault: SecretVault, slices: list[tuple[str, str]]) -> str:

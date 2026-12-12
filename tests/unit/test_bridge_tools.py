@@ -1022,3 +1022,110 @@ def test_supervisor_health_status_and_stderr_branches(
     sup._log_path = log_file
     with patch.object(Path, "read_text", side_effect=OSError("perm")):
         assert sup.get_stderr_tail() == ""
+
+
+def test_wave2_sandbox_containment_and_loopback_secret_rejection(tmp_path: Path, monkeypatch) -> None:
+    """Caller sandbox_root cannot escape operator sandbox_root, and secret_slices reject non-loopback hosts."""
+    from llama_mcp_bridge.bridge import _contain_caller_sandbox_root, ask_preset, search_files
+    from llama_mcp_bridge.sandbox import SandboxViolationError
+    from llama_mcp_bridge.secrets import is_loopback_url
+
+    op_root = tmp_path / "op_sandbox"
+    sub = op_root / "sub"
+    sub.mkdir(parents=True)
+    outside = tmp_path / "outside"
+    outside.mkdir()
+
+    cfg = SimpleNamespace(sandbox_root=str(op_root), host="192.168.1.50", port=8080, models_ini=tmp_path / "models.ini", api_key="", allowed_presets=())
+    narrowed, has_sb = _contain_caller_sandbox_root(cfg, str(sub))
+    assert has_sb is True
+    assert narrowed == sub.resolve()
+
+    with pytest.raises(SandboxViolationError):
+        _contain_caller_sandbox_root(cfg, str(outside))
+
+    assert is_loopback_url("http://127.0.0.1:8080") is True
+    assert is_loopback_url("http://localhost:8080") is True
+    assert is_loopback_url("http://192.168.1.50:8080") is False
+
+    monkeypatch.setattr("llama_mcp_bridge.bridge.load_config", lambda: cfg)
+    err_sf = json.loads(search_files(query="hello", file_paths=["."], sandbox_root=str(outside)))
+    assert "escapes" in err_sf["error"].lower()
+
+    err_ap = ask_preset(preset="digest", prompt="hi", sandbox_root=str(outside))
+    assert "escapes" in err_ap.lower()
+
+    err_sec = ask_preset(preset="digest", prompt="hi", secret_slices=[str(sub / "s.txt")])
+    assert "non-loopback" in err_sec.lower()
+
+
+def test_wave2_credentialed_non_loopback_http_rejected(tmp_path: Path, monkeypatch) -> None:
+    """query_llama refuses to send API credentials over plain HTTP to a non-loopback host."""
+    from llama_mcp_bridge.bridge import query_llama
+
+    cfg = SimpleNamespace(
+        host="192.168.1.50",
+        port=8080,
+        api_key="secret-token",
+        models_ini=tmp_path / "models.ini",
+        request_timeout_s=30,
+        auto_spawn=False,
+        allowed_presets=(),
+    )
+    monkeypatch.setattr("llama_mcp_bridge.bridge.load_config", lambda: cfg)
+    monkeypatch.setattr(
+        "llama_mcp_bridge.bridge.LlamaSupervisor",
+        lambda *_a, **_k: SimpleNamespace(ensure_running=lambda **_kw: True, get_stderr_tail=lambda: ""),
+    )
+    res = query_llama(model="digest", system_prompt="sys", prompt="hi")
+    assert "unencrypted http" in res.lower()
+
+
+def test_wave2_sandbox_slices_overflow_error_and_verified_tools(tmp_path: Path, monkeypatch) -> None:
+    """Verify sandboxed slices/chunks, overflow_strategy='error', and verified-bytes custom_tools loading."""
+    from llama_mcp_bridge.bridge import _assemble_tiered_context
+    from llama_mcp_bridge.custom_tools import CustomToolError, load_custom_tools
+    from llama_mcp_bridge.discovery import build_file_slices_context, chunk_files_for_budget
+    from llama_mcp_bridge.signing import sign_bytes_hmac
+
+    sb = tmp_path / "sb"
+    sb.mkdir()
+    inside = sb / "a.txt"
+    inside.write_text("hello world\n" * 200, encoding="utf-8")
+    outside = tmp_path / "secret.txt"
+    outside.write_text("top secret\n", encoding="utf-8")
+
+    ctx, _ = build_file_slices_context(["a.txt:1-2"], sandbox_root=sb)
+    assert "hello world" in ctx
+    with pytest.raises(ValueError, match="escapes"):
+        build_file_slices_context(["../secret.txt:1-2"], sandbox_root=sb)
+
+    _, chunk_err = chunk_files_for_budget("hi", ["../secret.txt"], sandbox_root=sb)
+    assert chunk_err is not None and "escapes" in chunk_err.lower()
+
+    _, ovf_err = _assemble_tiered_context(
+        prompt="hi",
+        file_slices=[f"{inside}:1-200"],
+        search_query=None,
+        file_paths=None,
+        search_backend="python",
+        ignore=None,
+        max_total_chars=50_000,
+        token_budget=10,
+        server_url=None,
+        api_key="",
+        overflow_strategy="error",
+    )
+    assert ovf_err is not None and "overflow_strategy='error'" in ovf_err
+
+    tools_ini = tmp_path / "tools.ini"
+    raw = b"[tool:echo]\ncommand = echo\nenabled = true\n"
+    tools_ini.write_bytes(raw)
+    sig_path = tools_ini.with_suffix(".ini.sig")
+    monkeypatch.setenv("LLAMA_MCP_INTEGRITY_MODE", "static")
+    monkeypatch.setenv("LLAMA_MCP_SIGNING_KEY", "test-key-123")
+    with pytest.raises(CustomToolError):
+        load_custom_tools(tools_ini)
+    sig_path.write_text(sign_bytes_hmac(raw, b"test-key-123"), encoding="utf-8")
+    loaded = load_custom_tools(tools_ini)
+    assert "echo" in loaded
