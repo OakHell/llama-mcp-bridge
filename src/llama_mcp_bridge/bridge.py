@@ -512,6 +512,10 @@ def query_llama(
         if stream:
             post_kwargs["stream"] = True
         if config.api_key:
+            from llama_mcp_bridge.secrets import is_loopback_url
+
+            if not is_loopback_url(f"http://{config.host}:{config.port}"):
+                return "Error: Refusing to send API credentials over unencrypted HTTP to a non-loopback host."
             post_kwargs["headers"] = build_auth_headers(config.api_key)
 
         response = requests.post(
@@ -1175,7 +1179,7 @@ def ask_preset(
                 max_tokens=max_tokens,
                 timeout=int(cfg.request_timeout_s),
                 image_data_uris=image_uris,
-                json_schema=json_schema if use_schema else None,
+                json_schema=json_schema if (use_schema or json_schema is not None) else None,
                 stream=stream,
                 fallback_preset=meta.get("fallback_preset"),
                 timeout_s=timeout_s,
@@ -1614,7 +1618,8 @@ def _register_configured_tools_unlocked(target_mcp: FastMCP | None = None) -> li
     cfg = load_config()
     ini_path = Path(cfg.models_ini)
     global _MODELS_INI_STATE
-    _MODELS_INI_STATE = _snapshot_models_ini(ini_path)
+    if _MODELS_INI_STATE is None:
+        _MODELS_INI_STATE = _snapshot_models_ini(ini_path)
     if not ini_path.is_file():
         _LOGGER.warning("models.ini not found at %s; exposing only get_bridge_status and ask_preset.", ini_path)
         return []

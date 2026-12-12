@@ -1055,3 +1055,25 @@ def test_wave2_sandbox_containment_and_loopback_secret_rejection(tmp_path: Path,
 
     err_sec = ask_preset(preset="digest", prompt="hi", secret_slices=[str(sub / "s.txt")])
     assert "non-loopback" in err_sec.lower()
+
+
+def test_wave2_credentialed_non_loopback_http_rejected(tmp_path: Path, monkeypatch) -> None:
+    """query_llama refuses to send API credentials over plain HTTP to a non-loopback host."""
+    from llama_mcp_bridge.bridge import query_llama
+
+    cfg = SimpleNamespace(
+        host="192.168.1.50",
+        port=8080,
+        api_key="secret-token",
+        models_ini=tmp_path / "models.ini",
+        request_timeout_s=30,
+        auto_spawn=False,
+        allowed_presets=(),
+    )
+    monkeypatch.setattr("llama_mcp_bridge.bridge.load_config", lambda: cfg)
+    monkeypatch.setattr(
+        "llama_mcp_bridge.bridge.LlamaSupervisor",
+        lambda *_a, **_k: SimpleNamespace(ensure_running=lambda **_kw: True, get_stderr_tail=lambda: ""),
+    )
+    res = query_llama(model="digest", system_prompt="sys", prompt="hi")
+    assert "unencrypted http" in res.lower()
