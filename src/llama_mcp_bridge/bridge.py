@@ -1677,11 +1677,16 @@ def main() -> None:
         os.environ["LLAMA_MCP_HOME"] = str(
             resolve_workspace(args.workspace_dir, workspace_name=args.workspace_name)
         )
+    if args.min_integrity_mode:
+        os.environ["LLAMA_MCP_MIN_INTEGRITY_MODE"] = args.min_integrity_mode
     cfg = load_config()
-    if (args.audit_log or args.watchdog or args.shared_models_dir or args.tenant) and not (
+    if (args.audit_log or args.watchdog or args.shared_models_dir or args.tenant or args.min_integrity_mode) and not (
         args.enterprise or cfg.enterprise_mode
     ):
-        parser.error("Enterprise flags (--audit-log, --watchdog, --shared-models-dir, --tenant) require --enterprise or enterprise_mode = true.")
+        parser.error(
+            "Enterprise flags (--audit-log, --watchdog, --shared-models-dir, --tenant, --min-integrity-mode) "
+            "require --enterprise or enterprise_mode = true."
+        )
     configure_logging(args.log_level, args.log_format or cfg.log_format)
     if args.stop:
         sup = LlamaSupervisor(cfg)
