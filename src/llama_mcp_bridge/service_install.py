@@ -559,30 +559,34 @@ def _generate_service_file(dry_run: bool) -> None:
             service_path = systemd_dir / "llama-server.service"
             import shlex
 
-            api_key_flag = (
-                f" --api-key {shlex.quote(cfg.api_key).replace('$', '$$')}"
-                if getattr(cfg, "api_key", "")
-                else ""
-            )
+            has_api_key = bool(getattr(cfg, "api_key", ""))
             srv_q = shlex.quote(str(server_bin)) if " " in str(server_bin) else str(server_bin)
             ini_q = shlex.quote(str(server_models_ini)) if " " in str(server_models_ini) else str(server_models_ini)
-            unit = (
-                "[Unit]\n"
-                "Description=llama.cpp Router Server for llama-mcp-bridge\n"
-                "After=network.target\n\n"
-                "[Service]\n"
-                f"WorkingDirectory={cfg.workspace}\n"
-                f"ExecStart={srv_q} --models-preset {ini_q} "
-                f"--host {cfg.host} --port {cfg.port}{api_key_flag}\n"
-                "Restart=on-failure\n\n"
-                "[Install]\n"
-                "WantedBy=default.target\n"
-            )
+            def _render_unit(key_flag: str) -> str:
+                return (
+                    "[Unit]\n"
+                    "Description=llama.cpp Router Server for llama-mcp-bridge\n"
+                    "After=network.target\n\n"
+                    "[Service]\n"
+                    f"WorkingDirectory={cfg.workspace}\n"
+                    f"ExecStart={srv_q} --models-preset {ini_q} "
+                    f"--host {cfg.host} --port {cfg.port}{key_flag}\n"
+                    "Restart=on-failure\n\n"
+                    "[Install]\n"
+                    "WantedBy=default.target\n"
+                )
+
             if dry_run:
-                print(f"[DRY-RUN] Would write {service_path}:\n{unit}")
+                preview_flag = " --api-key <redacted>" if has_api_key else ""
+                print(f"[DRY-RUN] Would write {service_path}:\n{_render_unit(preview_flag)}")
                 return
+            api_key_flag = (
+                f" --api-key {shlex.quote(cfg.api_key).replace('$', '$$')}"
+                if has_api_key
+                else ""
+            )
             systemd_dir.mkdir(parents=True, exist_ok=True)
-            service_path.write_text(unit, encoding="utf-8")
+            service_path.write_text(_render_unit(api_key_flag), encoding="utf-8")
             try:
                 subprocess.run(["systemctl", "--user", "daemon-reload"], check=True)
                 subprocess.run(["systemctl", "--user", "enable", "--now", "llama-server.service"], check=True)

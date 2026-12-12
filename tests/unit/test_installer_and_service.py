@@ -3469,3 +3469,56 @@ def test_installer_verify_all_json_dry_run_service_and_bridge_ini_merge(
     b_text = (tmp_path / "bridge.ini").read_text(encoding="utf-8")
     assert "residency = stingy" in b_text
     assert "enterprise_mode = true" in b_text
+
+
+def test_generate_service_file_redacts_api_key_on_dry_run_and_escapes_dollar_on_write(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    """Verify _generate_service_file redacts API key in dry-run stdout and escapes $ as $$ in systemd unit."""
+    import sys
+    from types import SimpleNamespace
+
+    from llama_mcp_bridge import service_install
+
+    fake_home = tmp_path / "home"
+    fake_home.mkdir()
+    ws = tmp_path / "ws"
+    ws.mkdir()
+    ini = ws / "models.ini"
+    ini.write_text("[*]\n", encoding="utf-8")
+
+    cfg = SimpleNamespace(
+        workspace=str(ws),
+        models_ini=str(ini),
+        llama_server_bin="/usr/bin/llama-server",
+        host="127.0.0.1",
+        port=8080,
+        api_key="sec$ret",
+    )
+    orig_exists = Path.exists
+
+    def _fake_exists(self: Path) -> bool:
+        if self == Path("/run/systemd/system"):
+            return True
+        return orig_exists(self)
+
+    monkeypatch.setattr(sys, "platform", "linux")
+    monkeypatch.setattr(Path, "home", staticmethod(lambda: fake_home))
+    monkeypatch.setattr(Path, "exists", _fake_exists)
+    monkeypatch.setattr("llama_mcp_bridge.service_install.load_config", lambda: cfg)
+    monkeypatch.setattr("llama_mcp_bridge.service_install.shutil.which", lambda _n: "/usr/bin/systemctl")
+    monkeypatch.setattr(
+        "llama_mcp_bridge.service_install._find_llama_server",
+        lambda *_a, **_k: Path("/usr/bin/llama-server"),
+    )
+    monkeypatch.setattr("llama_mcp_bridge.service_install.subprocess.run", lambda *_a, **_k: None)
+
+    service_install._generate_service_file(dry_run=True)
+    dry_out = capsys.readouterr().out
+    assert "<redacted>" in dry_out
+    assert "sec$ret" not in dry_out
+
+    service_install._generate_service_file(dry_run=False)
+    unit_text = (fake_home / ".config" / "systemd" / "user" / "llama-server.service").read_text(encoding="utf-8")
+    assert "--api-key" in unit_text
+    assert "sec$$ret" in unit_text
