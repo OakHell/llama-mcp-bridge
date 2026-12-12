@@ -621,8 +621,11 @@ def main() -> None:
     if args.prune_links:
         from llama_mcp_bridge.paths import prune_dangling_model_links
 
-        pruned = prune_dangling_model_links(models_dir)
-        print(f"Pruned {len(pruned)} dangling model symlink(s).")
+        if getattr(args, "dry_run", False):
+            print("[dry-run] Would prune dangling model symlinks.")
+        else:
+            pruned = prune_dangling_model_links(models_dir)
+            print(f"Pruned {len(pruned)} dangling model symlink(s).")
         if args.action == "list" and not args.presets:
             return
 

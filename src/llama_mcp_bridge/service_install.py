@@ -708,7 +708,7 @@ def _strip_crontab_entries(dry_run: bool) -> list[str]:
     kept = [
         ln
         for ln in lines
-        if "# llama-mcp-bridge" not in ln and "llama-mcp-bridge" not in ln
+        if "# llama-mcp-bridge" not in ln
     ]
     if len(kept) == len(lines):
         return []

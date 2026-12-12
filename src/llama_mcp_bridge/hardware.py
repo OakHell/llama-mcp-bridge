@@ -270,7 +270,9 @@ def detect_hardware() -> SystemProfile:
     vram_gb = 0.0
     compute_cap = ""
 
-    if os_name == "darwin" and arch in ("arm64", "aarch64"):
+    if arch in ("arm64", "aarch64"):
+        arch = "arm64"
+    if os_name == "darwin" and arch == "arm64":
         apple = _probe_apple()
         if apple:
             gpu_vendor = "apple"
