@@ -270,7 +270,7 @@ def detect_hardware() -> SystemProfile:
     vram_gb = 0.0
     compute_cap = ""
 
-    if os_name == "darwin":
+    if os_name == "darwin" and arch in ("arm64", "aarch64"):
         apple = _probe_apple()
         if apple:
             gpu_vendor = "apple"
@@ -403,6 +403,8 @@ def detect_devices() -> list[DeviceInfo]:
                 if "deviceName" in line:
                     name = line.split("=", 1)[-1].strip()
                     low = name.lower()
+                    if any(cpu_tok in low for cpu_tok in ("llvmpipe", "swiftshader", "lavapipe", "software", "cpu")):
+                        continue
                     vendor = "nvidia" if "nvidia" in low else ("amd" if "amd" in low or "radeon" in low else ("intel" if "intel" in low else "unknown"))
                     found.append(
                         DeviceInfo(

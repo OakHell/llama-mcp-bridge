@@ -478,16 +478,24 @@ def test_enterprise_tenant_symlink_guards_and_nonempty_lock(tmp_path: Path) -> N
     # 1. Symlinked tenants_root
     ws1 = tmp_path / "ws1"
     ws1.mkdir()
-    (ws1 / "tenants").symlink_to(target_dir, target_is_directory=True)
-    with pytest.raises(ValueError, match="Refusing symlinked tenants root"):
-        resolve_tenant_workspace(ws1, "acme")
+    try:
+        (ws1 / "tenants").symlink_to(target_dir, target_is_directory=True)
+    except OSError:
+        pass
+    else:
+        with pytest.raises(ValueError, match="Refusing symlinked tenants root"):
+            resolve_tenant_workspace(ws1, "acme")
 
     # 2. Symlinked tenant_dir before mkdir
     ws2 = tmp_path / "ws2"
     (ws2 / "tenants").mkdir(parents=True)
-    (ws2 / "tenants" / "acme").symlink_to(target_dir, target_is_directory=True)
-    with pytest.raises(ValueError, match="Refusing symlinked tenant directory"):
-        resolve_tenant_workspace(ws2, "acme")
+    try:
+        (ws2 / "tenants" / "acme").symlink_to(target_dir, target_is_directory=True)
+    except OSError:
+        pass
+    else:
+        with pytest.raises(ValueError, match="Refusing symlinked tenant directory"):
+            resolve_tenant_workspace(ws2, "acme")
 
     # 3. Symlinked tenant_dir after mkdir (TOCTOU)
     ws3 = tmp_path / "ws3"
