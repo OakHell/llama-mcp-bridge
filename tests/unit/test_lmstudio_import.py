@@ -337,6 +337,7 @@ def test_lmstudio_shard_validation_and_hygiene_redaction(tmp_path: Path) -> None
 
     with (
         patch.object(sys, "platform", "linux"),
+        patch("os.sysconf_names", {"SC_PAGE_SIZE": 4, "SC_PHYS_PAGES": 85}, create=True),
         patch("os.sysconf", side_effect=OSError("no sysconf"), create=True),
     ):
         assert hardware._probe_system_ram_gb() >= 0.0

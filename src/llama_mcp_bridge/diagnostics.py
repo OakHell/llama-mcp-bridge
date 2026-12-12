@@ -351,16 +351,23 @@ def run_selftest(json_output: bool = False, fix: bool = False) -> int:
     from llama_mcp_bridge.secrets import SecretVault
 
     safe_reply = clean_mcp_output(reply or "", secret_vault=SecretVault())
+    reply_len = len(safe_reply)
     if json_output:
         print(
             json.dumps(
-                {"passed": passed, "preset": selftest_preset, "elapsed_s": round(elapsed, 3), "reply": safe_reply[:200]},
+                {
+                    "passed": passed,
+                    "preset": selftest_preset,
+                    "elapsed_s": round(elapsed, 3),
+                    "reply_elided": True,
+                    "reply_len": reply_len,
+                },
                 indent=2,
             )
         )
     else:
         status = "PASS" if passed else "FAIL"
-        print(f"Selftest {status} [{selftest_preset}] ({elapsed:.2f}s): {safe_reply[:160]}")
+        print(f"Selftest {status} [{selftest_preset}] ({elapsed:.2f}s) [reply elided; len={reply_len}]")
         if not passed:
             print(_format_selftest_log_locations(cfg))
     return 0 if passed else 1

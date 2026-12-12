@@ -134,7 +134,8 @@ def _probe_system_ram_gb() -> float:
     import os
 
     try:
-        if hasattr(os, "sysconf") and "SC_PAGE_SIZE" in os.sysconf_names and "SC_PHYS_PAGES" in os.sysconf_names:
+        sysconf_names = getattr(os, "sysconf_names", ())
+        if hasattr(os, "sysconf") and "SC_PAGE_SIZE" in sysconf_names and "SC_PHYS_PAGES" in sysconf_names:
             return (os.sysconf("SC_PAGE_SIZE") * os.sysconf("SC_PHYS_PAGES")) / (1024**3)
     except (OSError, ValueError):
         pass

@@ -1007,3 +1007,97 @@ def test_hardware_sycl_dedup_and_vulkan_software_index_advance() -> None:
     vk_devs = [d for d in devs if d.backend == "vulkan"]
     assert len(sycl_devs) == 1
     assert any(d.device_id == "vulkan:1" for d in vk_devs)
+
+
+def test_gguf_header_bounds_eof_normalization_and_draft_compat_edge_cases(tmp_path: Path) -> None:
+    """Cover gguf_header.py tokenizer bounds, scalar/string array EOF, SWA/KV normalization, and draft compat."""
+    import io
+    import struct
+
+    from llama_mcp_bridge.gguf_header import (
+        _normalize_head_count_kv,
+        _normalize_swa_layers,
+        _read_value,
+        _skip_value,
+        parse_gguf_header,
+        validate_draft_compatibility,
+    )
+
+    def _pack_str(s: str) -> bytes:
+        b = s.encode("utf-8")
+        return struct.pack("<Q", len(b)) + b
+
+    # 1. _skip_value and _read_value bounds, scalar EOF, unsupported type
+    with pytest.raises(ValueError, match="safety bound"):
+        _skip_value(io.BytesIO(struct.pack("<IQ", 4, 1_000_001)), 9)
+    with pytest.raises(ValueError, match="Unexpected EOF"):
+        _skip_value(io.BytesIO(struct.pack("<IQ", 4, 10)), 9, file_size=20)
+    with pytest.raises(ValueError, match="Unsupported GGUF metadata value type"):
+        _skip_value(io.BytesIO(b""), 99)
+    with pytest.raises(ValueError, match="safety bound"):
+        _read_value(io.BytesIO(struct.pack("<IQ", 4, 1_000_001)), 9)
+    with pytest.raises(ValueError, match="Unsupported GGUF metadata value type"):
+        _read_value(io.BytesIO(b""), 99)
+    # String array via _read_value
+    arr_buf = io.BytesIO(struct.pack("<IQ", 8, 2) + _pack_str("a") + _pack_str("b"))
+    assert _read_value(arr_buf, 9) == ["a", "b"]
+
+    # 2. _normalize_head_count_kv and _normalize_swa_layers branches
+    assert _normalize_head_count_kv([4], 3, 8) == [4, 4, 4]
+    assert _normalize_swa_layers(512, [True], 3) == [True, False, False]
+    assert _normalize_swa_layers(512, 2, 4) == [True, False, True, False]
+    assert _normalize_swa_layers(512, None, 2) == [True, True]
+
+    # 3. parse_gguf_header missing file, oversized tokenizer.ggml.tokens, missing arch/block_count
+    with pytest.raises(FileNotFoundError):
+        parse_gguf_header(tmp_path / "missing.gguf")
+
+    tok_big = tmp_path / "tok_big.gguf"
+    tok_big.write_bytes(
+        b"GGUF"
+        + struct.pack("<IQQ", 3, 0, 1)
+        + _pack_str("tokenizer.ggml.tokens")
+        + struct.pack("<I", 9)
+        + struct.pack("<IQ", 8, 1_000_001)
+    )
+    with pytest.raises(ValueError, match="safety bound"):
+        parse_gguf_header(tok_big)
+
+    # 4. validate_draft_compatibility parse error, tokenizer/vocab mismatch, and VRAM overflow
+    ok_err, msg_err = validate_draft_compatibility(tmp_path / "nope1.gguf", tmp_path / "nope2.gguf")
+    assert not ok_err and "Failed to parse" in msg_err
+
+    def _write_min_gguf(p: Path, tok_model: str, n_tokens: int) -> None:
+        kvs = [
+            _pack_str("general.architecture") + struct.pack("<I", 8) + _pack_str("llama"),
+            _pack_str("llama.block_count") + struct.pack("<II", 4, 2),
+        ]
+        if tok_model:
+            kvs.append(_pack_str("tokenizer.ggml.model") + struct.pack("<I", 8) + _pack_str(tok_model))
+        if n_tokens:
+            kvs.append(
+                _pack_str("tokenizer.ggml.tokens")
+                + struct.pack("<IIQ", 9, 8, n_tokens)
+                + b"".join(_pack_str(f"t{i}") for i in range(n_tokens))
+            )
+        p.write_bytes(b"GGUF" + struct.pack("<IQQ", 3, 0, len(kvs)) + b"".join(kvs))
+
+    g1 = tmp_path / "t1.gguf"
+    g2 = tmp_path / "t2.gguf"
+    g3 = tmp_path / "t3.gguf"
+    g4 = tmp_path / "t4.gguf"
+    _write_min_gguf(g1, "gpt2", 4)
+    _write_min_gguf(g2, "llama", 4)
+    _write_min_gguf(g3, "", 4)
+    _write_min_gguf(g4, "gpt2", 5)
+
+    ok1, msg1 = validate_draft_compatibility(g1, g2)
+    assert not ok1 and "Tokenizer mismatch" in msg1
+    ok2, msg2 = validate_draft_compatibility(g1, g3)
+    assert not ok2 and "Tokenizer metadata mismatch" in msg2
+    ok3, msg3 = validate_draft_compatibility(g1, g4)
+    assert not ok3 and "Vocab size mismatch" in msg3
+    ok4, msg4 = validate_draft_compatibility(g1, g1, free_vram_mb=0.00001)
+    assert not ok4 and "exceed free VRAM" in msg4
+    ok5, msg5 = validate_draft_compatibility(g1, g1, free_vram_mb=1024.0)
+    assert ok5 and msg5 == "Compatible"
