@@ -1020,3 +1020,38 @@ def test_supervisor_health_status_and_stderr_branches(
     sup._log_path = log_file
     with patch.object(Path, "read_text", side_effect=OSError("perm")):
         assert sup.get_stderr_tail() == ""
+
+
+def test_wave2_sandbox_containment_and_loopback_secret_rejection(tmp_path: Path, monkeypatch) -> None:
+    """Caller sandbox_root cannot escape operator sandbox_root, and secret_slices reject non-loopback hosts."""
+    from llama_mcp_bridge.bridge import _contain_caller_sandbox_root, ask_preset, search_files
+    from llama_mcp_bridge.sandbox import SandboxViolationError
+    from llama_mcp_bridge.secrets import is_loopback_url
+
+    op_root = tmp_path / "op_sandbox"
+    sub = op_root / "sub"
+    sub.mkdir(parents=True)
+    outside = tmp_path / "outside"
+    outside.mkdir()
+
+    cfg = SimpleNamespace(sandbox_root=str(op_root), host="192.168.1.50", port=8080, models_ini=tmp_path / "models.ini", api_key="", allowed_presets=())
+    narrowed, has_sb = _contain_caller_sandbox_root(cfg, str(sub))
+    assert has_sb is True
+    assert narrowed == sub.resolve()
+
+    with pytest.raises(SandboxViolationError):
+        _contain_caller_sandbox_root(cfg, str(outside))
+
+    assert is_loopback_url("http://127.0.0.1:8080") is True
+    assert is_loopback_url("http://localhost:8080") is True
+    assert is_loopback_url("http://192.168.1.50:8080") is False
+
+    monkeypatch.setattr("llama_mcp_bridge.bridge.load_config", lambda: cfg)
+    err_sf = json.loads(search_files(query="hello", file_paths=["."], sandbox_root=str(outside)))
+    assert "escapes" in err_sf["error"].lower()
+
+    err_ap = ask_preset(preset="digest", prompt="hi", sandbox_root=str(outside))
+    assert "escapes" in err_ap.lower()
+
+    err_sec = ask_preset(preset="digest", prompt="hi", secret_slices=[str(sub / "s.txt")])
+    assert "non-loopback" in err_sec.lower()

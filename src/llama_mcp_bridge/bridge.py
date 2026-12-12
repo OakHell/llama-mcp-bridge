@@ -883,6 +883,22 @@ def _assemble_tiered_context(
 
 
 
+def _contain_caller_sandbox_root(cfg: Any, caller_sandbox_root: str | None) -> tuple[Path, bool]:
+    """Resolve caller-supplied sandbox_root, allowing it only to narrow an operator-configured sandbox_root."""
+    from llama_mcp_bridge.sandbox import resolve_sandbox_path
+
+    configured_sb = str(getattr(cfg, "sandbox_root", "") or "").strip()
+    caller_sb = (caller_sandbox_root or "").strip()
+    if configured_sb:
+        base_root = Path(configured_sb).expanduser().resolve()
+        if caller_sb:
+            return resolve_sandbox_path(caller_sb, base_root), True
+        return base_root, True
+    if caller_sb:
+        return Path(caller_sb).expanduser().resolve(), True
+    return Path.cwd().resolve(), False
+
+
 @mcp.tool(annotations=_INFERENCE_ANNOTATIONS)
 def ask_preset(
     preset: Annotated[str, Field(description="Target [preset] section name from models.ini.")],
@@ -971,14 +987,17 @@ def ask_preset(
     def _fmt_err(msg: str) -> str:
         return json.dumps({"error": msg}) if isinstance(prompt, list) else msg
 
-    eff_sandbox_str = (sandbox_root or "").strip() or getattr(cfg, "sandbox_root", "")
-    eff_sandbox_root = Path(eff_sandbox_str).expanduser().resolve() if eff_sandbox_str else Path.cwd().resolve()
-
     from llama_mcp_bridge.sandbox import (
         SandboxViolationError,
         parse_file_path_spec,
         resolve_sandbox_path,
     )
+
+    try:
+        eff_sandbox_root, has_sandbox_root = _contain_caller_sandbox_root(cfg, sandbox_root)
+    except SandboxViolationError as exc:
+        return _fmt_err(f"Error: {exc}")
+    eff_sandbox_str = str(eff_sandbox_root) if has_sandbox_root else ""
 
     all_input_paths = (
         *(parse_file_path_spec(p)[0] for p in (file_paths or ())),
@@ -1066,7 +1085,10 @@ def ask_preset(
         except ValueError as exc:
             return _fmt_err(f"Error: {exc}")
 
-    from llama_mcp_bridge.secrets import prepare_secret_request
+    from llama_mcp_bridge.secrets import is_loopback_url, prepare_secret_request
+
+    if secret_slices and not is_loopback_url(f"http://{cfg.host}:{cfg.port}"):
+        return _fmt_err("Error: Refusing to inject secret_slices into non-loopback backend URL.")
 
     _secret_vault, _secrets_block, file_paths, inspect_mode, _custom_tools_suspended, _secret_warnings = (
         prepare_secret_request(
@@ -1519,10 +1541,15 @@ def search_files(
     """
     from llama_mcp_bridge.config import _resolve_effective_sandbox_root
     from llama_mcp_bridge.discovery import run_semantic_search
+    from llama_mcp_bridge.sandbox import SandboxViolationError
 
     cfg = load_config()
-    eff_sb_str = (sandbox_root or "").strip() or getattr(cfg, "sandbox_root", "")
-    sb_path = Path(eff_sb_str).expanduser().resolve() if eff_sb_str else _resolve_effective_sandbox_root(cfg)
+    try:
+        sb_path, has_sb = _contain_caller_sandbox_root(cfg, sandbox_root)
+    except SandboxViolationError as exc:
+        return json.dumps({"error": str(exc)})
+    if not has_sb:
+        sb_path = _resolve_effective_sandbox_root(cfg)
     server_url = f"http://{cfg.host}:{cfg.port}"
     try:
         payload = run_semantic_search(

@@ -399,6 +399,38 @@ def prepare_secret_request(
     return vault, secrets_block, filtered_files, effective_inspect, custom_tools_suspended, warnings
 
 
+def is_loopback_url(url: str) -> bool:
+    """Return True iff *url* resolves strictly to a loopback address (localhost, 127.0.0.0/8, ::1)."""
+    import ipaddress
+    import socket
+    from urllib.parse import urlparse
+
+    parsed = urlparse((url or "").strip())
+    host = (parsed.hostname or "").strip().lower()
+    if not host:
+        return False
+    if host == "localhost":
+        return True
+    try:
+        return ipaddress.ip_address(host).is_loopback
+    except ValueError:
+        pass
+    try:
+        infos = socket.getaddrinfo(host, None, proto=socket.IPPROTO_TCP)
+    except OSError:
+        return False
+    if not infos:
+        return False
+    for info in infos:
+        addr_str = str(info[4][0]).split("%", 1)[0]
+        try:
+            if not ipaddress.ip_address(addr_str).is_loopback:
+                return False
+        except ValueError:
+            return False
+    return True
+
+
 def format_secrets_context(vault: SecretVault, slices: list[tuple[str, str]]) -> str:
     """Build a ``[SECRETS]`` prompt block for local model inference only."""
     if not slices:
