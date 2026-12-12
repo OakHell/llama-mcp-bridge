@@ -1152,13 +1152,23 @@ def main() -> None:
         models_ini_path.write_text(ini_content, encoding="utf-8")
         print(f"Wrote {models_ini_path}")
     bridge_ini = home / "bridge.ini"
+    enterprise_line = "enterprise_mode = true\n" if getattr(args, "enterprise", False) else ""
     if not bridge_ini.exists():
         warmup_line = f"warmup_presets = {args.warmup}\n" if args.warmup else ""
         bridge_ini.write_text(
             f"[bridge]\nworkspace = {home}\nmodels_dir = {models_dir}\n"
-            f"models_ini = {home / 'models.ini'}\nresidency = {args.residency}\n{warmup_line}",
+            f"models_ini = {home / 'models.ini'}\nresidency = {args.residency}\n"
+            f"{warmup_line}{enterprise_line}",
             encoding="utf-8",
         )
+    elif enterprise_line:
+        from llama_mcp_bridge.config import read_ini_safely, write_ini_atomic
+
+        cp_b = read_ini_safely(bridge_ini)
+        if not cp_b.has_section("bridge"):
+            cp_b.add_section("bridge")
+        cp_b.set("bridge", "enterprise_mode", "true")
+        write_ini_atomic(bridge_ini, cp_b)
     print("Manage, add, or remove models anytime with: llama-mcp-models")
 
 

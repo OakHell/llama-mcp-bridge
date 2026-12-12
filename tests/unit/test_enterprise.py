@@ -555,3 +555,24 @@ def test_wave3a_quota_check_and_reserve_and_tenant_isolation() -> None:
     assert "exceeded" in msg2.lower()
     ok3, _ = mgr.check_and_reserve("acme", tokens=0)
     assert ok3 is True
+
+
+def test_wave3_admin_cli_explicit_key_and_recovery_token(tmp_path: Path, monkeypatch) -> None:
+    """admin_cli rejects missing explicit key when required and rejects mismatched recovery token."""
+    from llama_mcp_bridge.enterprise.admin_cli import main as admin_main
+
+    ledger = tmp_path / "audit_chain.jsonl"
+    ratchet = tmp_path / "ratchet.json"
+    ratchet.write_text("{}", encoding="utf-8")
+
+    monkeypatch.setenv("LLAMA_MCP_REQUIRE_EXPLICIT_KEY", "1")
+    monkeypatch.delenv("LLAMA_MCP_SIGNING_KEY", raising=False)
+    assert admin_main(["--ledger", str(ledger), "--ratchet", str(ratchet), "init-chain"]) == 1
+
+    monkeypatch.setenv("LLAMA_MCP_SIGNING_KEY", "prod-secret-key")
+    monkeypatch.setenv("LLAMA_MCP_RECOVERY_TOKEN", "expected-token")
+    rc_bad = admin_main(
+        ["--ledger", str(ledger), "--ratchet", str(ratchet), "--break-glass-reset-integrity", "--recovery-token", "wrong"]
+    )
+    assert rc_bad == 1
+    assert ratchet.exists()

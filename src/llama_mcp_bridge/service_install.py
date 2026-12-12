@@ -557,14 +557,19 @@ def _generate_service_file(dry_run: bool) -> None:
         if shutil.which("systemctl") and Path("/run/systemd/system").exists():
             systemd_dir = Path.home() / ".config" / "systemd" / "user"
             service_path = systemd_dir / "llama-server.service"
+            import shlex
+
+            api_key_flag = f" --api-key {shlex.quote(cfg.api_key)}" if getattr(cfg, "api_key", "") else ""
+            srv_q = shlex.quote(str(server_bin)) if " " in str(server_bin) else str(server_bin)
+            ini_q = shlex.quote(str(server_models_ini)) if " " in str(server_models_ini) else str(server_models_ini)
             unit = (
                 "[Unit]\n"
                 "Description=llama.cpp Router Server for llama-mcp-bridge\n"
                 "After=network.target\n\n"
                 "[Service]\n"
                 f"WorkingDirectory={cfg.workspace}\n"
-                f"ExecStart={server_bin} --models-preset {server_models_ini} "
-                f"--host {cfg.host} --port {cfg.port}\n"
+                f"ExecStart={srv_q} --models-preset {ini_q} "
+                f"--host {cfg.host} --port {cfg.port}{api_key_flag}\n"
                 "Restart=on-failure\n\n"
                 "[Install]\n"
                 "WantedBy=default.target\n"
