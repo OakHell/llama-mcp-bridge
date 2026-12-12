@@ -239,7 +239,9 @@ def test_f23_mcp_tools_have_readonly_annotations_and_field_descriptions() -> Non
         props = by_name[name].parameters.get("properties", {})
         for param_name, schema in props.items():
             assert schema.get("description"), f"Missing description on {name}.{param_name}"
-        assert ann.open_world_hint is False
+        tool_ann = by_name[name].annotations
+        assert tool_ann is not None
+        assert tool_ann.open_world_hint is False
 
     props = by_name["ask_preset"].parameters.get("properties", {})
     assert "description" in props.get("preset", {})
