@@ -75,7 +75,7 @@ def resolve_sandbox_path(raw_path: str, workspace_root: Path) -> Path:
         raise CustomToolError(f"Path '{raw_path}' escapes workspace_root '{root_resolved}'.") from exc
 
     rel_parts = rel.parts
-    if any(part in _BLOCKED_INTERNAL_PARTS for part in rel_parts):
+    if any(part.lower() in _BLOCKED_INTERNAL_PARTS or part.lower().startswith(".env") for part in rel_parts):
         raise CustomToolError(f"Access to sensitive internal path '{raw_path}' is blocked.")
     if len(rel_parts) >= 2 and rel_parts[0] == ".git" and rel_parts[1] == "hooks":
         raise CustomToolError("Access to .git/hooks is blocked.")
@@ -90,7 +90,13 @@ def sanitize_env(base_env: Mapping[str, str] | None = None) -> dict[str, str]:
         upper = k.upper()
         if any(sub in upper for sub in _SENSITIVE_ENV_SUBSTRINGS):
             continue
-        if upper.startswith(_SENSITIVE_ENV_PREFIXES):
+        if upper.startswith(_SENSITIVE_ENV_PREFIXES) or upper in {
+            "LD_PRELOAD",
+            "LD_LIBRARY_PATH",
+            "DYLD_INSERT_LIBRARIES",
+            "PYTHONPATH",
+            "NODE_OPTIONS",
+        }:
             continue
         clean[k] = v
     return clean
@@ -225,7 +231,10 @@ class CustomToolRegistry:
 
         # Gate 3: Schema, path containment & flag-injection validation
         safe_args = validate_tool_arguments(spec, arguments, workspace_root)
-        argv = [spec.command] + [arg.format(**safe_args) for arg in spec.args_template]
+        from collections import defaultdict
+
+        fmt_args = defaultdict(str, safe_args)
+        argv = [spec.command] + [arg.format_map(fmt_args) for arg in spec.args_template]
 
         # Gate 2: Execution isolation (shell=False, cwd=workspace_root, sanitized env)
         proc = subprocess.run(

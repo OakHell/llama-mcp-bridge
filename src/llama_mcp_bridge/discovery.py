@@ -383,7 +383,8 @@ def rank_files_bm25(files: list[Path], prompt: str) -> list[Path]:
     total_len = 0
     for fp in files:
         try:
-            text = fp.read_bytes()[:65536].decode("utf-8", errors="ignore").lower()
+            with fp.open("rb") as fh:
+                text = fh.read(65536).decode("utf-8", errors="ignore").lower()
         except OSError:
             text = ""
         tokens = re.findall(r"[a-zA-Z0-9_]+", f"{fp.as_posix().lower()} {text}")

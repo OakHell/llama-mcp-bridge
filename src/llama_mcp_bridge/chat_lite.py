@@ -143,10 +143,12 @@ def hard_truncate_latest(messages: list[ChatMessage], *, max_tokens: int) -> lis
     remaining_tokens = max(8, max_tokens - other_tokens)
     max_chars = max(16, (remaining_tokens - 4) * 4)
     latest = out[-1]
+    marker = "... [truncated]"
     if len(latest.content) > max_chars:
+        keep = max(0, max_chars - len(marker))
         out[-1] = ChatMessage(
             role=latest.role,
-            content=latest.content[:max_chars] + "... [truncated]",
+            content=latest.content[:keep] + marker,
             pinned=latest.pinned,
             tool_call_id=latest.tool_call_id,
         )
@@ -514,6 +516,7 @@ class ChatSession:
         """Append user turn, shrink context to budget, optionally run bounded inspection, query llama-server, and persist."""
         active_preset = preset or self.preset
         turn_start_idx = len(self.messages)
+        pre_turn_messages = list(self.messages)
         if not any(m.role == "user" for m in self.messages) and user_prompt:
             self.messages.append(ChatMessage(role="user", content=user_prompt, pinned=True))
         else:
@@ -526,7 +529,7 @@ class ChatSession:
             cfg = load_config()
             sup = LlamaSupervisor(cfg)
             if not sup.ensure_running():
-                del self.messages[turn_start_idx:]
+                self.messages = pre_turn_messages
                 return "Error: llama-server failed to start."
             server_url = f"http://{cfg.host}:{cfg.port}"
             api_key = api_key or cfg.api_key
@@ -1934,6 +1937,7 @@ def main(argv: list[str] | None = None) -> int:
     )
     if args.preset:
         sess.preset = args.preset
+        sess.ctx_size = _resolve_preset_ctx_size(models_ini, args.preset)
 
     if not prompt_text:
         if sys.stdin.isatty():
