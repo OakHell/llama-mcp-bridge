@@ -445,6 +445,12 @@ class LlamaSupervisor:
                     try:
                         pid = int(pid_path.read_text(encoding="utf-8").strip())
                         if isinstance(pid, int) and not isinstance(pid, bool) and pid > 1:
+                            cmdline_path = Path(f"/proc/{pid}/cmdline")
+                            if cmdline_path.is_file():
+                                cmdline = cmdline_path.read_bytes().decode("utf-8", errors="ignore")
+                                if "llama-server" not in cmdline:
+                                    pid_path.unlink(missing_ok=True)
+                                    return False
                             os.kill(pid, signal.SIGTERM)
                         pid_path.unlink(missing_ok=True)
                         return True
