@@ -546,13 +546,22 @@ def chunk_files_for_budget(
     token_budget: int | None = None,
     server_url: str | None = None,
     api_key: str = "",
+    sandbox_root: Path | None = None,
 ) -> tuple[list[str], str | None]:
     """Split attached files into prompt chunks that each fit within token_budget."""
     if not file_paths:
         return [prompt], None
 
+    eff_paths = list(file_paths)
+    if sandbox_root is not None:
+        sb = sandbox_root.expanduser().resolve()
+        eff_paths = [
+            str(sb / fp) if not Path(fp).expanduser().is_absolute() else fp
+            for fp in eff_paths
+        ]
+
     target_files, err = _expand_target_files(
-        file_paths,
+        eff_paths,
         ignore=ignore,
         include=include,
         use_gitignore=use_gitignore,
@@ -560,6 +569,17 @@ def chunk_files_for_budget(
     )
     if err:
         return [], err
+    if sandbox_root is not None:
+        from llama_mcp_bridge.sandbox import SandboxViolationError, resolve_sandbox_path
+
+        sb = sandbox_root.expanduser().resolve()
+        validated: list[Path] = []
+        for tf in target_files:
+            try:
+                validated.append(resolve_sandbox_path(str(tf), sb))
+            except SandboxViolationError as exc:
+                return [], f"Error: {exc}"
+        target_files = validated
     if not target_files:
         return [], "Error: No files remained after applying ignore/include filters."
 
@@ -913,16 +933,27 @@ def build_file_slices_context(
     file_slices: Sequence[str],
     max_total_chars: int = 100_000,
     context_lines: int = 8,
+    sandbox_root: Path | None = None,
 ) -> tuple[str, list[str]]:
     """Group, clamp, merge, and format line-numbered <file_slice> blocks within max_total_chars."""
     grouped: dict[Path, list[tuple[int, int]]] = {}
     display_paths: dict[Path, str] = {}
     for raw_spec in file_slices:
         raw_path, start, end = parse_file_slice_spec(raw_spec, context_lines=context_lines)
-        p = Path(raw_path).expanduser()
-        if not p.is_file():
-            raise ValueError(f"Slice target file not found: {raw_path}")
-        resolved = p.resolve()
+        if sandbox_root is not None:
+            from llama_mcp_bridge.sandbox import SandboxViolationError, resolve_sandbox_path
+
+            try:
+                resolved = resolve_sandbox_path(raw_path, sandbox_root)
+            except SandboxViolationError as exc:
+                raise ValueError(str(exc)) from exc
+            if not resolved.is_file():
+                raise ValueError(f"Slice target file not found: {raw_path}")
+        else:
+            p = Path(raw_path).expanduser()
+            if not p.is_file():
+                raise ValueError(f"Slice target file not found: {raw_path}")
+            resolved = p.resolve()
         grouped.setdefault(resolved, []).append((start, end))
         display_paths.setdefault(resolved, raw_path)
 

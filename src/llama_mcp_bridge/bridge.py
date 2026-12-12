@@ -741,6 +741,7 @@ def _assemble_tiered_context(
     include: list[str] | None = None,
     gitignore_paths: list[str] | None = None,
     use_gitignore: bool = True,
+    overflow_strategy: str = "truncate",
 ) -> tuple[str, str | None]:
     """Pack Tier 1 (file_slices), Tier 2 (search_query), and Tier 3 (hybrid-ranked file_paths) within token_budget."""
     from llama_mcp_bridge.discovery import (
@@ -793,11 +794,20 @@ def _assemble_tiered_context(
     # Tier 1: file_slices (including inline slices from file_paths)
     if pinned_slices:
         try:
-            t1_ctx, _ = build_file_slices_context(pinned_slices, max_total_chars=max_total_chars)
+            t1_ctx, _ = build_file_slices_context(
+                pinned_slices,
+                max_total_chars=max_total_chars,
+                sandbox_root=sandbox_root,
+            )
         except ValueError as exc:
             return "", f"Error: {exc}"
         if t1_ctx:
             t1_toks = _count_tokens_or_chars(t1_ctx, server_url, api_key, _probe_state=probe_state)
+            if overflow_strategy == "error" and used_ctx_tokens + t1_toks > eff_budget:
+                return "", (
+                    f"Error: Attached file context ({used_ctx_tokens + t1_toks} tokens) exceeds "
+                    f"available budget ({eff_budget} tokens) with overflow_strategy='error'."
+                )
             if used_ctx_tokens + t1_toks <= eff_budget or not t1_parts:
                 t1_parts.append(t1_ctx)
                 used_ctx_tokens += t1_toks
@@ -865,6 +875,11 @@ def _assemble_tiered_context(
                 used_ctx_tokens += b_toks
                 res_p = hit.path.resolve() if hit.path.exists() else hit.path
                 seen_ranges.setdefault(res_p, []).append((hit.start_line, hit.end_line))
+            elif overflow_strategy == "error":
+                return "", (
+                    f"Error: Attached file context ({used_ctx_tokens + b_toks} tokens) exceeds "
+                    f"available budget ({eff_budget} tokens) with overflow_strategy='error'."
+                )
 
     def _join(p1: list[str], p2: list[str], p3: list[str]) -> str:
         all_p = [*p1, *p2, *p3]
@@ -874,6 +889,11 @@ def _assemble_tiered_context(
     if preset_ctx_size > 0:
         ceiling = max(256, preset_ctx_size - max_tokens - 128)
         while (sys_toks + _count_tokens_or_chars(assembled, server_url, api_key, _probe_state=probe_state)) > ceiling:
+            if overflow_strategy == "error":
+                return "", (
+                    f"Error: Attached file context exceeds preset context ceiling ({ceiling} tokens) "
+                    "with overflow_strategy='error'."
+                )
             if t3_parts:
                 t3_parts.pop()
             elif t2_parts:
@@ -1355,6 +1375,7 @@ def ask_preset(
             include=include,
             gitignore_paths=gitignore_paths,
             use_gitignore=use_gitignore,
+            overflow_strategy=overflow_strategy,
         )
         if tier_err:
             return tier_err
@@ -1395,7 +1416,11 @@ def ask_preset(
     if search_query:
         from llama_mcp_bridge.discovery import search_keyword_slices
 
-        search_roots = [Path(p).expanduser() for p in file_paths] if file_paths else [Path(cfg.workspace or ".")]
+        search_roots = (
+            [Path(p).expanduser() for p in file_paths]
+            if file_paths
+            else ([sandbox_root_path] if eff_sandbox_str else [Path(cfg.workspace or ".")])
+        )
         search_ctx, _ = search_keyword_slices(
             search_query,
             search_roots,
@@ -1420,6 +1445,7 @@ def ask_preset(
             gitignore_paths=gitignore_paths,
             server_url=server_url,
             api_key=cfg.api_key,
+            sandbox_root=sandbox_root_path if eff_sandbox_str else None,
         )
         if err:
             return err

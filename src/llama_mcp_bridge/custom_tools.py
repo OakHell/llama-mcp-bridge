@@ -161,7 +161,24 @@ def load_custom_tools(tools_ini: Path) -> dict[str, CustomToolSpec]:
     """Load ``[tool:<name>]`` definitions from *tools_ini*."""
     if not tools_ini.is_file():
         return {}
-    cp = read_ini_safely(tools_ini)
+    integrity_mode = os.environ.get("LLAMA_MCP_INTEGRITY_MODE", "none").strip().lower()
+    if integrity_mode in ("static", "chained"):
+        import configparser
+
+        from llama_mcp_bridge.signing import read_and_verify_raw_bytes
+
+        key = os.environ.get("LLAMA_MCP_SIGNING_KEY", "").strip().encode("utf-8")
+        if not key:
+            raise CustomToolError("LLAMA_MCP_SIGNING_KEY is required when integrity_mode is static/chained.")
+        sig_path = tools_ini.with_suffix(tools_ini.suffix + ".sig")
+        try:
+            verified_bytes = read_and_verify_raw_bytes(tools_ini, sig_path, key)
+        except (OSError, ValueError) as exc:
+            raise CustomToolError(f"tools.ini signature verification failed: {exc}") from exc
+        cp = configparser.ConfigParser(interpolation=None)
+        cp.read_string(verified_bytes.decode("utf-8"))
+    else:
+        cp = read_ini_safely(tools_ini)
     tools: dict[str, CustomToolSpec] = {}
     for section in cp.sections():
         if not section.startswith("tool:"):
