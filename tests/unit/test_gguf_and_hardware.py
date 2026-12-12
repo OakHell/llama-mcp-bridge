@@ -872,3 +872,51 @@ def test_minimal_and_4gb_tiers_classification_and_ini_generation(
                 Path(line.split("=", 1)[1].strip()).touch()
         monkeypatch.setattr(sys, "argv", ["llama-mcp-config", "check", str(ini_path), "--type", "models"])
         assert config_cli_main() is None or True
+
+
+def test_gguf_tokenizer_and_block_count_bounds(tmp_path: Path) -> None:
+    """parse_gguf_header retains tokenizer metadata, rejects invalid block_count types, and bounds layers."""
+    from llama_mcp_bridge.gguf_header import validate_draft_compatibility
+
+    t_gguf = _write_synthetic_gguf(
+        tmp_path / "target_tok.gguf",
+        [
+            ("general.architecture", 8, "llama"),
+            ("llama.block_count", 4, 8),
+            ("tokenizer.ggml.model", 8, "llama"),
+        ],
+    )
+    d_gguf = _write_synthetic_gguf(
+        tmp_path / "draft_tok.gguf",
+        [
+            ("general.architecture", 8, "llama"),
+            ("llama.block_count", 4, 4),
+            ("tokenizer.ggml.model", 8, "gpt2"),
+        ],
+    )
+    t_meta = parse_gguf_header(t_gguf)
+    assert t_meta.tokenizer_model == "llama"
+
+    ok, msg = validate_draft_compatibility(t_gguf, d_gguf)
+    assert ok is False
+    assert "Tokenizer mismatch" in msg
+
+    bad_type = _write_synthetic_gguf(
+        tmp_path / "bad_type.gguf",
+        [
+            ("general.architecture", 8, "llama"),
+            ("llama.block_count", 9, (4, [8])),
+        ],
+    )
+    with pytest.raises(ValueError, match="type"):
+        parse_gguf_header(bad_type)
+
+    too_many = _write_synthetic_gguf(
+        tmp_path / "too_many.gguf",
+        [
+            ("general.architecture", 8, "llama"),
+            ("llama.block_count", 4, 10000),
+        ],
+    )
+    with pytest.raises(ValueError, match="block_count"):
+        parse_gguf_header(too_many)

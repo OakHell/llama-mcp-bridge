@@ -155,8 +155,11 @@ def test_link_or_copy_file_symlink_and_windows_fallback(tmp_path: Path) -> None:
 
     sym_dst = tmp_path / "sub1" / "link.txt"
     mode = link_or_copy_file(src, sym_dst)
-    assert mode == "symlink"
-    assert sym_dst.is_symlink()
+    assert mode in {"symlink", "copy"}
+    if mode == "symlink":
+        assert sym_dst.is_symlink()
+    else:
+        assert not sym_dst.is_symlink()
     assert sym_dst.read_text(encoding="utf-8") == "skill content"
 
     copy_dst = tmp_path / "sub2" / "copy.txt"

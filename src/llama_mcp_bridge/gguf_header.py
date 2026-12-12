@@ -80,6 +80,8 @@ class GgufMetadata:
     qk_rope_head_dim: int = 0
     kv_shared_layers: int = 0
     file_size_bytes: int = 0
+    tokenizer_model: str = ""
+    tokenizer_vocab_size: int = 0
 
 
 @dataclass
@@ -201,9 +203,21 @@ def parse_gguf_header(path: Path | str) -> GgufMetadata:
             raise ValueError(f"GGUF kv_count exceeds safety bound: {kv_count}")
 
         raw_kv: dict[str, Any] = {}
+        tokenizer_model = ""
+        tokenizer_vocab_size = 0
         for _ in range(kv_count):
             key = _read_string(fh)
             (val_type,) = struct.unpack("<I", _read_exact(fh, 4))
+            if key == "tokenizer.ggml.model":
+                val = _read_value(fh, val_type)
+                tokenizer_model = str(val or "").strip()
+                continue
+            if key == "tokenizer.ggml.tokens" and val_type == 9:
+                elem_type, arr_len = struct.unpack("<IQ", _read_exact(fh, 12))
+                tokenizer_vocab_size = int(arr_len)
+                for _ in range(arr_len):
+                    _skip_value(fh, elem_type, file_size=file_size)
+                continue
             if key.startswith("tokenizer."):
                 _skip_value(fh, val_type, file_size=file_size)
                 continue
@@ -218,8 +232,12 @@ def parse_gguf_header(path: Path | str) -> GgufMetadata:
         n_layers_raw = raw_kv.get("clip.vision.block_count") or raw_kv.get("clip.audio.block_count")
     if n_layers_raw is None:
         raise ValueError(f"Missing '{arch}.block_count' in GGUF header: {gguf_path.name}")
+    if isinstance(n_layers_raw, bool) or not isinstance(n_layers_raw, (int, float)):
+        raise ValueError(  # noqa: TRY004
+            f"Invalid '{arch}.block_count' type in {gguf_path.name}: {type(n_layers_raw).__name__}"
+        )
     n_layers = int(n_layers_raw)
-    if n_layers <= 0:
+    if n_layers <= 0 or n_layers > 4096:
         raise ValueError(f"Invalid '{arch}.block_count'={n_layers} in {gguf_path.name}")
 
     n_heads = int(raw_kv.get(f"{arch}.attention.head_count") or 1)
@@ -263,6 +281,8 @@ def parse_gguf_header(path: Path | str) -> GgufMetadata:
         qk_rope_head_dim=int(raw_kv.get(f"{arch}.attention.qk_rope_head_dim") or 0),
         kv_shared_layers=int(raw_kv.get(f"{arch}.attention.kv_shared_layers") or 0),
         file_size_bytes=file_size,
+        tokenizer_model=tokenizer_model,
+        tokenizer_vocab_size=tokenizer_vocab_size,
         has_vision_encoder=bool(raw_kv.get("clip.has_vision_encoder", False)),
         has_audio_encoder=bool(raw_kv.get("clip.has_audio_encoder", False)),
         is_tts=is_tts,
@@ -376,17 +396,43 @@ def validate_draft_compatibility(
     except (OSError, ValueError) as exc:
         return False, f"Failed to parse GGUF header: {exc}"
 
-    t_kv = getattr(t_meta, "raw_kv", {}) or {}
-    d_kv = getattr(d_meta, "raw_kv", {}) or {}
-    t_tok = t_kv.get("tokenizer.ggml.model")
-    d_tok = d_kv.get("tokenizer.ggml.model")
-    if t_tok and d_tok and t_tok != d_tok:
-        return False, f"Tokenizer mismatch: target={t_tok!r} != draft={d_tok!r}"
+    t_kv = getattr(t_meta, "raw_kv", None)
+    d_kv = getattr(d_meta, "raw_kv", None)
+    t_tok = (
+        t_meta.tokenizer_model
+        if isinstance(getattr(t_meta, "tokenizer_model", None), str) and t_meta.tokenizer_model
+        else (t_kv.get("tokenizer.ggml.model", "") if isinstance(t_kv, dict) else "")
+    )
+    d_tok = (
+        d_meta.tokenizer_model
+        if isinstance(getattr(d_meta, "tokenizer_model", None), str) and d_meta.tokenizer_model
+        else (d_kv.get("tokenizer.ggml.model", "") if isinstance(d_kv, dict) else "")
+    )
+    if t_tok and d_tok:
+        if t_tok != d_tok:
+            return False, f"Tokenizer mismatch: target={t_tok!r} != draft={d_tok!r}"
+    elif t_tok != d_tok:
+        return False, f"Tokenizer metadata mismatch: target={t_tok!r} != draft={d_tok!r}"
 
-    t_tokens = t_kv.get("tokenizer.ggml.tokens")
-    d_tokens = d_kv.get("tokenizer.ggml.tokens")
-    if isinstance(t_tokens, list) and isinstance(d_tokens, list) and len(t_tokens) != len(d_tokens):
-        return False, f"Vocab size mismatch: target={len(t_tokens)} != draft={len(d_tokens)}"
+    t_tokens_kv = t_kv.get("tokenizer.ggml.tokens") if isinstance(t_kv, dict) else None
+    d_tokens_kv = d_kv.get("tokenizer.ggml.tokens") if isinstance(d_kv, dict) else None
+    t_vocab = (
+        t_meta.tokenizer_vocab_size
+        if isinstance(getattr(t_meta, "tokenizer_vocab_size", None), int)
+        and t_meta.tokenizer_vocab_size
+        else (len(t_tokens_kv) if isinstance(t_tokens_kv, list) else 0)
+    )
+    d_vocab = (
+        d_meta.tokenizer_vocab_size
+        if isinstance(getattr(d_meta, "tokenizer_vocab_size", None), int)
+        and d_meta.tokenizer_vocab_size
+        else (len(d_tokens_kv) if isinstance(d_tokens_kv, list) else 0)
+    )
+    if t_vocab and d_vocab:
+        if t_vocab != d_vocab:
+            return False, f"Vocab size mismatch: target={t_vocab} != draft={d_vocab}"
+    elif t_vocab != d_vocab:
+        return False, f"Vocab metadata mismatch: target={t_vocab} != draft={d_vocab}"
 
     if free_vram_mb is not None and free_vram_mb > 0:
         combined_mb = (t_meta.file_size_bytes + d_meta.file_size_bytes) / (1024 * 1024)
