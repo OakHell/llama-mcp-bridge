@@ -111,6 +111,9 @@ def run_demo(live: bool = False, delay: float = 1.3) -> int:
         else:
             reply = session.send("Verify .env credentials")
 
+        if reply.startswith("Error:"):
+            print(reply, file=sys.stderr)
+            return 1
         saved = json.loads(session.session_path.read_text(encoding="utf-8"))
         last_msg = saved["messages"][-1]["content"]
         assert canary_key not in json.dumps(saved)

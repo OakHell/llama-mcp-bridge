@@ -964,3 +964,19 @@ def test_wave3_spark_unified_memory_and_egpu_selection(monkeypatch: pytest.Monke
     assert rtx_spark is not None
     assert rtx_spark[1] == pytest.approx(83.2, rel=0.01)
     assert hardware._probe_system_ram_gb() >= 0.0
+
+
+def test_gguf_array_nesting_depth_limit() -> None:
+    """Verify _skip_value and _read_value reject GGUF arrays nested deeper than 8 levels."""
+    import io
+    import struct
+
+    from llama_mcp_bridge.gguf_header import _read_value, _skip_value
+
+    # 9-deep nested array of type 9 (array) with 1 element each
+    buf = io.BytesIO(struct.pack("<IQ", 9, 1) * 9)
+    with pytest.raises(ValueError, match="safety depth"):
+        _skip_value(buf, 9)
+    buf.seek(0)
+    with pytest.raises(ValueError, match="safety depth"):
+        _read_value(buf, 9)

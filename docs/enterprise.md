@@ -10,7 +10,7 @@
   - **VRAM ceilings** (`max_vram_mb`).
 
 ## 2. Integrity Policy & Hash-Chained Ledger
-- Configure `[enterprise] integrity_mode = none | static | chained`:
+- Configure `[bridge] integrity_mode = none | static | chained`:
   - `static`: Verifies detached HMAC signatures over raw `bridge.ini` and `[custom_tools]` policy bytes **before** parsing (TOCTOU-safe).
   - `chained`: Enforces `static` verification plus an append-only, signed hash-chained ledger (`audit_chain.jsonl` + `.head.json`).
 - **Anti-Downgrade Ratchet:** `effective_mode = max(--min-integrity-mode / LLAMA_MCP_MIN_INTEGRITY_MODE, bridge.ini[integrity_mode], ratchet_hwm)`. Unauthorised downgrades fail closed into `STANDBY` quarantine.

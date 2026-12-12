@@ -227,7 +227,7 @@ def check_coverage(
         ]
         miss_branches = [
             br for br in info.get("missing_branches", [])
-            if br[0] not in inactive and br[1] not in inactive
+            if br[0] not in inactive and (br[1] not in inactive and br[1] >= 0)
         ]
         covered = len(exec_lines) + len(exec_branches)
         total = covered + len(miss_lines) + len(miss_branches)

@@ -110,7 +110,7 @@ def _read_string(fh: BinaryIO) -> str:
     return _read_exact(fh, length).decode("utf-8", errors="replace")
 
 
-def _skip_value(fh: BinaryIO, val_type: int, file_size: int | None = None) -> None:
+def _skip_value(fh: BinaryIO, val_type: int, file_size: int | None = None, _depth: int = 0) -> None:
     if val_type in _SCALAR_FORMATS:
         _, size = _SCALAR_FORMATS[val_type]
         if file_size is not None and fh.tell() + size > file_size:
@@ -136,13 +136,15 @@ def _skip_value(fh: BinaryIO, val_type: int, file_size: int | None = None) -> No
                 raise ValueError("Unexpected EOF while skipping GGUF array.")
             fh.seek(nbytes, 1)
             return
+        if _depth >= 8:
+            raise ValueError("GGUF array nesting exceeds safety depth")
         for _ in range(count):
-            _skip_value(fh, elem_type, file_size=file_size)
+            _skip_value(fh, elem_type, file_size=file_size, _depth=_depth + 1)
         return
     raise ValueError(f"Unsupported GGUF metadata value type: {val_type}")
 
 
-def _read_value(fh: BinaryIO, val_type: int) -> Any:
+def _read_value(fh: BinaryIO, val_type: int, _depth: int = 0) -> Any:
     if val_type in _SCALAR_FORMATS:
         fmt, size = _SCALAR_FORMATS[val_type]
         return struct.unpack(fmt, _read_exact(fh, size))[0]
@@ -152,7 +154,9 @@ def _read_value(fh: BinaryIO, val_type: int) -> Any:
         elem_type, count = struct.unpack("<IQ", _read_exact(fh, 12))
         if count > 1_000_000:
             raise ValueError(f"GGUF array count exceeds safety bound: {count}")
-        return [_read_value(fh, elem_type) for _ in range(count)]
+        if _depth >= 8:
+            raise ValueError("GGUF array nesting exceeds safety depth")
+        return [_read_value(fh, elem_type, _depth=_depth + 1) for _ in range(count)]
     raise ValueError(f"Unsupported GGUF metadata value type: {val_type}")
 
 
