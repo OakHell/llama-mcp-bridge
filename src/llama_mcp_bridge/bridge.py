@@ -908,6 +908,18 @@ def _assemble_tiered_context(
 
 
 
+_TENANT_QUOTA_MANAGER: Any | None = None
+
+
+def _get_tenant_quota_manager() -> Any:
+    global _TENANT_QUOTA_MANAGER
+    if _TENANT_QUOTA_MANAGER is None:
+        from llama_mcp_bridge.enterprise.quotas import TenantQuotaManager
+
+        _TENANT_QUOTA_MANAGER = TenantQuotaManager()
+    return _TENANT_QUOTA_MANAGER
+
+
 def _contain_caller_sandbox_root(cfg: Any, caller_sandbox_root: str | None) -> tuple[Path, bool]:
     """Resolve caller-supplied sandbox_root, allowing it only to narrow an operator-configured sandbox_root."""
     from llama_mcp_bridge.sandbox import resolve_sandbox_path
@@ -1011,6 +1023,14 @@ def ask_preset(
 
     def _fmt_err(msg: str) -> str:
         return json.dumps({"error": msg}) if isinstance(prompt, list) else msg
+
+    if getattr(cfg, "enterprise_mode", False) and getattr(cfg, "tenant", ""):
+        quota_mgr = _get_tenant_quota_manager()
+        q_ok, q_msg = quota_mgr.check_and_reserve(str(cfg.tenant), tokens=max(0, int(max_tokens)))
+        if not q_ok:
+            return _fmt_err(f"Error: {q_msg}")
+        with quota_mgr.acquire_slot(str(cfg.tenant)):
+            pass
 
     from llama_mcp_bridge.sandbox import (
         SandboxViolationError,
@@ -1754,7 +1774,17 @@ def main() -> None:
             raise SystemExit(1)
     metrics_port = args.metrics_port or cfg.metrics_port or (9090 if args.metrics else 0)
     if metrics_port > 0:
-        start_metrics_server(metrics_port, METRICS, host=cfg.host, enterprise_mode=cfg.enterprise_mode)
+        def _live_readiness() -> tuple[bool, str]:
+            healthy = bool(LlamaSupervisor(cfg).get_status().get("healthy"))
+            return (True, "ok") if healthy else (False, "llama-server not ready")
+
+        start_metrics_server(
+            metrics_port,
+            METRICS,
+            host=cfg.host,
+            enterprise_mode=cfg.enterprise_mode,
+            readiness_check=_live_readiness,
+        )
     if cfg.enterprise_mode and args.watchdog:
         from llama_mcp_bridge.enterprise.probes import sd_notify, start_watchdog_loop
 

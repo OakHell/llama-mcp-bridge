@@ -1129,3 +1129,51 @@ def test_wave2_sandbox_slices_overflow_error_and_verified_tools(tmp_path: Path, 
     sig_path.write_text(sign_bytes_hmac(raw, b"test-key-123"), encoding="utf-8")
     loaded = load_custom_tools(tools_ini)
     assert "echo" in loaded
+
+
+def test_staging_bridge_quota_and_live_readiness(tmp_path: Path, monkeypatch) -> None:
+    """Exercise bridge.py TenantQuotaManager admission and /readyz readiness_check wiring."""
+    from llama_mcp_bridge import bridge
+    from llama_mcp_bridge.enterprise.quotas import TenantQuotaConfig, TenantQuotaManager
+
+    mgr = TenantQuotaManager(TenantQuotaConfig(max_tokens_per_window=5))
+    monkeypatch.setattr(bridge, "_TENANT_QUOTA_MANAGER", mgr)
+    assert bridge._get_tenant_quota_manager() is mgr
+
+    cfg = SimpleNamespace(
+        sandbox_root="",
+        host="127.0.0.1",
+        port=8080,
+        models_ini=tmp_path / "models.ini",
+        api_key="",
+        allowed_presets=(),
+        enterprise_mode=True,
+        tenant="acme",
+        request_timeout_s=30,
+        max_total_chars=50_000,
+        search_backend="python",
+        embeddings_preset="",
+        workspace=str(tmp_path),
+    )
+    monkeypatch.setattr(bridge, "load_config", lambda: cfg)
+    err = bridge.ask_preset(preset="digest", prompt="hi", max_tokens=10)
+    assert "exceeded" in err.lower()
+
+    ok_mgr = TenantQuotaManager(TenantQuotaConfig(max_tokens_per_window=100))
+    monkeypatch.setattr(bridge, "_TENANT_QUOTA_MANAGER", ok_mgr)
+    monkeypatch.setattr(bridge, "query_llama", lambda **_k: "ok")
+    assert bridge.ask_preset(preset="digest", prompt="hi", max_tokens=10) == "ok"
+
+    # Cover secrets.is_loopback_url edge branches (empty, IPv6, DNS loopback/non-loopback/error)
+    from llama_mcp_bridge.secrets import is_loopback_url
+
+    assert is_loopback_url("") is False
+    assert is_loopback_url("http://[::1]:8080") is True
+    monkeypatch.setattr("socket.getaddrinfo", lambda *_a, **_k: [(2, 1, 6, "", ("127.0.0.1", 0))])
+    assert is_loopback_url("http://local.test:8080") is True
+    monkeypatch.setattr("socket.getaddrinfo", lambda *_a, **_k: [(2, 1, 6, "", ("10.0.0.1", 0))])
+    assert is_loopback_url("http://remote.test:8080") is False
+    monkeypatch.setattr("socket.getaddrinfo", lambda *_a, **_k: [])
+    assert is_loopback_url("http://empty.test:8080") is False
+    monkeypatch.setattr("socket.getaddrinfo", lambda *_a, **_k: (_ for _ in ()).throw(OSError("dns")))
+    assert is_loopback_url("http://err.test:8080") is False

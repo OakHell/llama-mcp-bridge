@@ -952,3 +952,15 @@ def test_wave3_spark_unified_memory_and_egpu_selection(monkeypatch: pytest.Monke
     assert egpu is not None
     assert egpu[0] == "RTX 4090 eGPU"
     assert egpu[1] == pytest.approx(24.0, rel=0.01)
+
+    # Windows ARM64 RTX Spark (65% ratio) + real _probe_system_ram_gb()
+    monkeypatch.setattr("platform.system", lambda: "Windows")
+    monkeypatch.setattr("platform.machine", lambda: "ARM64")
+    monkeypatch.setattr(
+        "subprocess.run",
+        lambda *_a, **_k: SimpleNamespace(returncode=0, stdout="NVIDIA RTX Spark, Not Supported, 12.1\n"),
+    )
+    rtx_spark = hardware._probe_nvidia()
+    assert rtx_spark is not None
+    assert rtx_spark[1] == pytest.approx(83.2, rel=0.01)
+    assert hardware._probe_system_ram_gb() >= 0.0
