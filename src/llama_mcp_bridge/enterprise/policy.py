@@ -66,6 +66,8 @@ def _read_ratchet_hwm(ratchet_path: Path, key: bytes) -> str | None:
         return None
     try:
         data = json.loads(ratchet_path.read_text(encoding="utf-8"))
+        if not isinstance(data, dict):
+            raise IntegrityPolicyError(f"Corrupt integrity ratchet anchor at {ratchet_path}: expected JSON object")
         hwm = normalise_integrity_mode(str(data.get("hwm", "")))
         sig = str(data.get("signature", ""))
     except (OSError, ValueError, TypeError, json.JSONDecodeError) as exc:
@@ -103,7 +105,11 @@ def evaluate_integrity_policy(
                 ledger.append("integrity_quarantine", {"reason": str(exc)})
             return PolicyEvaluationResult(effective_mode="chained", quarantined=True, reason=str(exc))
 
-    effective = resolve_effective_integrity_mode(cfg_norm, external_floor=ext_norm, ratchet_hwm=hwm_norm)
+    effective = resolve_effective_integrity_mode(
+        cfg_norm,
+        external_floor=ext_norm,
+        ratchet_hwm=None if signed_downgrade else hwm_norm,
+    )
 
     if not signed_downgrade:
         if ext_norm is not None and _MODE_RANK[cfg_norm] < _MODE_RANK[ext_norm]:

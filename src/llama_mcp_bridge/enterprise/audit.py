@@ -196,6 +196,8 @@ class ChainedAuditLedger:
 
         expected_prev = "0" * 64
         for idx, blk in enumerate(blocks):
+            if not isinstance(blk, dict):
+                return False, f"Invalid ledger block at index {idx}: expected JSON object"
             if blk.get("seq") != idx:
                 return False, f"Sequence mismatch at index {idx}: got {blk.get('seq')}"
             if blk.get("prev_hash") != expected_prev:
@@ -223,6 +225,8 @@ class ChainedAuditLedger:
             head = json.loads(self.head_path.read_text(encoding="utf-8"))
         except (OSError, json.JSONDecodeError) as exc:
             return False, f"Corrupt head anchor: {exc}"
+        if not isinstance(head, dict):
+            return False, "Corrupt head anchor: expected JSON object"
         head_payload = json.dumps({"seq": head.get("seq"), "block_hash": head.get("block_hash")}, sort_keys=True)
         if not verify_bytes_hmac(head_payload.encode("utf-8"), str(head.get("signature", "")), self._key):
             return False, "Invalid head anchor signature."

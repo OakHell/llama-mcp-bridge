@@ -485,6 +485,7 @@ class LlamaSupervisor:
                 self._process = None
                 self._running = False
                 self._health_status.is_healthy = False
+                self._health_status.process_id = None
                 self._health_status.error_message = "Server stopped"
                 if pid_path:
                     pid_path.unlink(missing_ok=True)
@@ -500,7 +501,8 @@ class LlamaSupervisor:
         Returns:
             True if restart was successful, False otherwise.
         """
-        self.stop()
+        if not self.stop():
+            return False
         return self.ensure_running()
 
     def get_process_id(self) -> int | None:

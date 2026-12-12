@@ -943,8 +943,11 @@ def build_file_slices_context(
             numbered = "\n".join(f"{ln:4d} | {lines[ln - 1]}" for ln in range(s, e + 1))
             numbered = numbered.replace("</file_slice>", "&lt;/file_slice&gt;")
             block = f'<file_slice path="{disp}" lines="{s}-{e}">\n{numbered}\n</file_slice>'
-            if total_chars + len(block) > max_total_chars and blocks:
-                break
+            if total_chars + len(block) > max_total_chars:
+                if blocks:
+                    break
+                if max_total_chars > 0:
+                    block = block[:max_total_chars]
             blocks.append(block)
             total_chars += len(block) + 2
     return "\n\n".join(blocks), accessed
@@ -1061,10 +1064,10 @@ def search_keyword_slices(
 
     hits: list[tuple[Path, int]] = []
     if chosen == "rg" and _safe_which("rg"):
-        cmd = ["rg", "--line-number", "--no-heading", "--color=never"]
+        cmd = ["rg", "--line-number", "--no-heading", "--color=never", "--with-filename"]
         if not regex:
             cmd.append("--fixed-strings")
-        cmd.extend([pattern, *[str(r) for r in valid_roots]])
+        cmd.extend(["-e", pattern, "--", *[str(r) for r in valid_roots]])
         res = subprocess.run(cmd, check=False, capture_output=True, text=True, encoding="utf-8", errors="replace")
         hits = _parse_line_hits(res.stdout)
     elif chosen == "findstr" and _safe_which("findstr"):
@@ -1076,10 +1079,10 @@ def search_keyword_slices(
         else:
             chosen = "python"
     elif chosen == "grep" and _safe_which("grep"):
-        cmd = ["grep", "-rnE" if regex else "-rnF"]
+        cmd = ["grep", "-rnHE" if regex else "-rnHF"]
         for d in DEFAULT_IGNORES:
             cmd.extend(["--exclude-dir", d])
-        cmd.extend([pattern, *[str(r) for r in valid_roots]])
+        cmd.extend(["-e", pattern, "--", *[str(r) for r in valid_roots]])
         res = subprocess.run(cmd, check=False, capture_output=True, text=True, encoding="utf-8", errors="replace")
         hits = _parse_line_hits(res.stdout)
     if chosen == "python" or chosen not in ("rg", "findstr", "grep"):
@@ -1139,8 +1142,11 @@ def search_keyword_slices(
             numbered = "\n".join(f"{ln:4d} | {lines[ln - 1]}" for ln in range(s, min(e, len(lines)) + 1))
             numbered = numbered.replace("</file_slice>", "&lt;/file_slice&gt;")
             block = f'<file_slice path="{disp}" lines="{s}-{e}">\n{numbered}\n</file_slice>'
-            if total_chars + len(block) > max_total_chars and blocks:
-                break
+            if total_chars + len(block) > max_total_chars:
+                if blocks:
+                    break
+                if max_total_chars > 0:
+                    block = block[:max_total_chars]
             blocks.append(block)
             total_chars += len(block) + 2
     return "\n\n".join(blocks), accessed
@@ -1283,6 +1289,7 @@ def rank_sections_hybrid(
     api_key: str = "",
     top_k_candidates: int = 24,
     rrf_k: int = 60,
+    used_embeddings_out: list[bool] | None = None,
 ) -> list[SectionChunk]:
     """Rank sections with BM25, optionally fusing /v1/embeddings cosine ranks via RRF."""
     bm25_ranked = rank_sections_bm25(query, sections)
@@ -1330,6 +1337,8 @@ def rank_sections_hybrid(
         ]
         sem_scored.sort(reverse=True)
         sem_ranked = [item[2] for item in sem_scored]
+        if used_embeddings_out is not None:
+            used_embeddings_out.append(True)
         return fuse_rrf_rankings(bm25_ranked, sem_ranked, k=rrf_k)
     except (OSError, ValueError, KeyError, IndexError, urllib.error.URLError):
         return bm25_ranked
@@ -1473,6 +1482,7 @@ def _search_ranked_chunks(
             meta = resolve_preset_metadata(models_ini, "*")
             resolved_emb = meta.get("embeddings_preset")
 
+    used_emb_flags: list[bool] = []
     ranked = rank_sections_hybrid(
         clean_query,
         sections,
@@ -1480,6 +1490,7 @@ def _search_ranked_chunks(
         server_url=server_url,
         embeddings_model=resolved_emb or "",
         api_key=api_key,
+        used_embeddings_out=used_emb_flags,
     )
 
     hits = [
@@ -1494,7 +1505,7 @@ def _search_ranked_chunks(
         )
         for idx, chunk in enumerate(ranked, start=1)
     ]
-    return hits, (resolved_emb if (use_embeddings and resolved_emb) else None), len(sections)
+    return hits, (resolved_emb if (used_emb_flags and resolved_emb) else None), len(sections)
 
 
 def run_semantic_search(

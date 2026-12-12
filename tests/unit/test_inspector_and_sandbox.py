@@ -123,7 +123,7 @@ import os
 from types import SimpleNamespace
 
 from llama_mcp_bridge.bridge import search_files
-from llama_mcp_bridge.discovery import _MAX_SCAN_FILES, _expand_target_files
+from llama_mcp_bridge.discovery import _expand_target_files
 
 
 def test_sandbox_root_none_resolves_relative_to_cwd_and_ignores_stray_gitignore(
@@ -227,7 +227,7 @@ def test_binary_gguf_nul_and_max_file_bytes_skipped(tmp_path: Path, monkeypatch:
         (d / f"f_{i}.py").write_text(f"v = {i}\n", encoding="utf-8")
     capped, err2 = _expand_target_files([str(d)], max_file_bytes=0)
     assert err2 is None
-    assert len(capped) <= _MAX_SCAN_FILES or len(capped) == 2
+    assert len(capped) == 2
 
 
 

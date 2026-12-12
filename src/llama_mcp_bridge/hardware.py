@@ -351,8 +351,11 @@ def detect_devices() -> list[DeviceInfo]:
                 parts = [p.strip() for p in line.split(",")]
                 if len(parts) >= 4:
                     idx, name, total_s, free_s = parts[0], parts[1], parts[2], parts[3]
-                    total_mb = int(float(total_s))
-                    free_mb = int(float(free_s))
+                    try:
+                        total_mb = int(float(total_s))
+                        free_mb = int(float(free_s))
+                    except ValueError:
+                        continue
                     found.append(
                         DeviceInfo(
                             device_id=f"cuda:{idx}",

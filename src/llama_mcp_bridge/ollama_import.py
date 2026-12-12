@@ -114,7 +114,7 @@ def import_ollama_models(
         label = f"{model_name}-{tag}"
         try:
             payload: Any = json.loads(manifest_path.read_text(encoding="utf-8"))
-        except (OSError, json.JSONDecodeError) as exc:
+        except (OSError, UnicodeError, json.JSONDecodeError) as exc:
             msg = f"Skipping unreadable manifest {manifest_path}: {exc}"
             report.warnings.append(msg)
             report.skipped.append((label, "invalid JSON manifest"))

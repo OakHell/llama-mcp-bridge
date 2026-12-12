@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import argparse
+import json
 import os
 import sys
 from pathlib import Path
@@ -99,9 +100,14 @@ def main(argv: list[str] | None = None) -> int:
 
     if args.command == "audit-rewind":
         ok, msg = ledger.verify_chain()
-        blocks = ledger._read_blocks()
+        try:
+            blocks = ledger._read_blocks()
+        except (OSError, json.JSONDecodeError) as exc:
+            print(f"REWIND ALERT: {msg or exc}", file=sys.stderr)
+            return 1
         for blk in reversed(blocks):
-            print(f"seq={blk.get('seq')} event={blk.get('event')} hash={str(blk.get('block_hash', ''))[:12]}")
+            if isinstance(blk, dict):
+                print(f"seq={blk.get('seq')} event={blk.get('event')} hash={str(blk.get('block_hash', ''))[:12]}")
         if not ok:
             print(f"REWIND ALERT: {msg}", file=sys.stderr)
             return 1
@@ -120,6 +126,9 @@ def main(argv: list[str] | None = None) -> int:
             signed_downgrade=True,
             ledger=ledger,
         )
+        if res.quarantined:
+            print(f"Refusing mode change (quarantined): {res.reason}", file=sys.stderr)
+            return 1
         ledger.append("integrity_mode_transition", {"mode": res.effective_mode})
         print(f"Integrity mode set to {res.effective_mode}.")
         return 0

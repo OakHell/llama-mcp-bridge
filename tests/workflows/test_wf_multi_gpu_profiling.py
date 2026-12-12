@@ -159,8 +159,9 @@ def test_draft_model_compatibility_verify_and_pruning(tmp_path: Path, capsys: ob
     assert snap.presets["coder"].draft_max == 8
 
     # Pruning keeps referenced draft-model
-    pruned = prune_unreferenced_models(models_dir, models_ini)
-    assert str(d_file) not in pruned
+    pruned = prune_unreferenced_models(models_ini, models_dir)
+    assert d_file.exists()
+    assert d_file.name not in pruned
 
     t_meta = MagicMock(file_size_bytes=4_000_000_000, raw_kv={"tokenizer.ggml.model": "gpt2", "tokenizer.ggml.tokens": ["a", "b"]})
     d_meta_ok = MagicMock(file_size_bytes=400_000_000, raw_kv={"tokenizer.ggml.model": "gpt2", "tokenizer.ggml.tokens": ["a", "b"]})

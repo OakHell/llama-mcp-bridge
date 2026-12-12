@@ -165,6 +165,10 @@ def build_ignore_matcher(
         rel_posix = resolved.relative_to(sb).as_posix()
         name = resolved.name
 
+        rel_parts = resolved.relative_to(sb).parts
+        if ".git" in rel_parts:
+            return True
+
         # 4. Inline include (highest priority — overrides all ignore layers)
         if include_patterns and _matches_any(include_patterns, rel_posix, name):
             return False
@@ -179,16 +183,20 @@ def build_ignore_matcher(
             if spec.match_file(rel_match):
                 return True
 
-        # 1. Upward policy_root .gitignore rules
+        # 1. Upward policy_root .gitignore rules (keep last matching decision for nested negations)
         if use_gitignore:
+            decision: bool | None = None
             for anchor, spec in collect_policy_gitignores(resolved, sb):
                 try:
                     sub_rel = resolved.relative_to(anchor).as_posix()
                 except ValueError:
                     continue
                 sub_match = f"{sub_rel}/" if is_dir else sub_rel
-                if spec.match_file(sub_match):
-                    return True
+                res = spec.check_file(sub_match)
+                if res.include is not None:
+                    decision = bool(res.include)
+            if decision is not None:
+                return decision
 
         return False
 

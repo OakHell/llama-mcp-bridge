@@ -16,6 +16,7 @@ import logging
 import mimetypes
 import os
 import re
+import subprocess
 import sys
 import threading
 import time
@@ -410,7 +411,7 @@ def _handle_inference_error(
     if is_oom:
         METRICS.record_oom(model)
     METRICS.record_request(model, "oom" if is_oom else "error", time.perf_counter() - t0)
-    if is_oom:
+    if is_oom and config.fallback_on_oom:
         fb_result = _try_oom_fallback(
             config=config,
             model=model,
@@ -473,6 +474,7 @@ def query_llama(
     t0 = time.perf_counter()
     stop_event = threading.Event()
     _start_progress_heartbeat(ctx, stop_event)
+    response: Any = None
 
     try:
         messages: list[dict[str, Any]] = []
@@ -597,6 +599,8 @@ def query_llama(
             query_fn=query_llama,
         )
     finally:
+        if response is not None and hasattr(response, "close"):
+            response.close()
         stop_event.set()
 
 
@@ -1051,8 +1055,8 @@ def ask_preset(
             with render_ephemeral_images(render_paths) as rendered_pngs:
                 rendered_uris = [_encode_image_data_uri(str(png)) for png in rendered_pngs]
                 image_uris = [*(image_uris or []), *rendered_uris]
-        except (ValueError, RuntimeError, OSError) as exc:
-            return _fmt_err(f"Error: {exc}")
+        except (ValueError, RuntimeError, OSError, subprocess.CalledProcessError) as exc:
+            return _fmt_err(f"Error: Renderer failed: {exc}")
 
     audio_parts: list[dict[str, Any]] | None = None
     if audio_paths:
@@ -1658,7 +1662,9 @@ def main() -> None:
     configure_logging(args.log_level, args.log_format or cfg.log_format)
     if args.stop:
         sup = LlamaSupervisor(cfg)
-        sup.stop()
+        if not sup.stop():
+            print(f"Failed to stop llama-server ({cfg.host}:{cfg.port}).", file=sys.stderr)
+            sys.exit(1)
         print(f"Stopped managed llama-server ({cfg.host}:{cfg.port}).")
         return
     if args.status:

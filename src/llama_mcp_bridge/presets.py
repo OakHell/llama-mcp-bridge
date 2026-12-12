@@ -830,9 +830,12 @@ def verify_tier_models(
         try:
             existing_cache: dict[str, Any] = {}
             if cache_path.is_file():
-                loaded = json.loads(cache_path.read_text(encoding="utf-8"))
-                if isinstance(loaded, dict):
-                    existing_cache = loaded
+                try:
+                    loaded = json.loads(cache_path.read_text(encoding="utf-8"))
+                    if isinstance(loaded, dict):
+                        existing_cache = loaded
+                except (OSError, json.JSONDecodeError):
+                    existing_cache = {}
             existing_cache[cache_key] = {"ts": time.time(), "results": results}
             cache_path.parent.mkdir(parents=True, exist_ok=True)
             import tempfile
@@ -1682,7 +1685,11 @@ def resolve_effective_preset_tier(
         if exec_mode == "combined":
             pool = [
                 d for d in devs
-                if (not backend or str(getattr(d, "backend", "")).lower() == backend)
+                if (
+                    not backend
+                    or str(getattr(d, "backend", "")).lower() == backend
+                    or backend in {str(b).lower() for b in (getattr(d, "backends", ()) or ())}
+                )
                 and str(getattr(d, "device_type", "")) != "cpu"
             ]
             if pool:

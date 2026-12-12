@@ -131,8 +131,13 @@ def run_bounded_inspection(
         reply = query_fn(step_prompt)
         action_obj, parse_err = _parse_action(reply)
         if parse_err:
-            observations.append(f"Observation (protocol error): {parse_err}")
-            total_chars += len(observations[-1])
+            err_obs = f"Observation (protocol error): {parse_err}"
+            remaining = max_inspection_chars - total_chars
+            if remaining <= 0:
+                break
+            err_obs = err_obs[:remaining]
+            observations.append(err_obs)
+            total_chars += len(err_obs)
             continue
         if action_obj is None:
             return reply

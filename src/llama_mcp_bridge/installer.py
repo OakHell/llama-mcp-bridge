@@ -450,6 +450,8 @@ def _run_doctor(json_output: bool = False, verify_sha: bool = False) -> int:
                 for key in ("model", "mmproj"):
                     if cp.has_option(sec, key):
                         mp = Path(cp.get(sec, key)).expanduser()
+                        if not mp.is_absolute():
+                            mp = Path(cfg.models_dir) / mp
                         if sec != "*":
                             low_key = mp.as_posix().lower()
                             raw_set, refs = seen_case_paths.setdefault(low_key, (set(), []))
@@ -702,7 +704,7 @@ def _run_tui_wizard() -> None:
         changes = [
             f"models.ini: {'updated' if had_models_ini else 'created'} ({models_ini_path})",
             f"bridge.ini: {'preserved existing' if had_bridge_ini else 'created'} ({bridge_ini})",
-            f"llama-server: {'installed (' + mode + ')' if (not found_bin and mode != 'skip') else 'preserved/skipped'}",
+            f"llama-server: {'manual setup (' + mode + ')' if (not found_bin and mode == 'system-bin') else ('installed (' + mode + ')' if (not found_bin and mode != 'skip') else 'preserved/skipped')}",
         ]
         console.print("[bold]Wizard Change Summary:[/bold]")
         for item in changes:
@@ -965,7 +967,11 @@ def main() -> None:
     if args.selftest:
         sys.exit(run_selftest(json_output=args.json, fix=args.fix))
     if args.profile:
-        presets_filter = [p.strip() for p in (getattr(args, "presets", "") or "").split(",") if p.strip()] or None
+        raw_presets = getattr(args, "presets", None)
+        if isinstance(raw_presets, list):
+            presets_filter = [p.strip() for item in raw_presets for p in str(item).split(",") if p.strip()] or None
+        else:
+            presets_filter = [p.strip() for p in (str(raw_presets) if raw_presets else "").split(",") if p.strip()] or None
         sys.exit(
             run_profile_benchmark(
                 load_config(),

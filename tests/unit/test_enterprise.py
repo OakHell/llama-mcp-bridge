@@ -529,3 +529,43 @@ def test_gui_integration_schema_valid_and_covers_all_scripts() -> None:
     assert schema["schema_version"] == pyproject["project"]["version"]
     scripts = set(pyproject["project"]["scripts"].keys())
     assert scripts.issubset(set(schema["binaries"].keys()))
+
+
+def test_enterprise_audit_and_policy_non_dict_json_and_authorized_downgrade(tmp_path: Path) -> None:
+    """Verify non-object JSON in ledger/head/ratchet fails cleanly and authorized downgrade excludes old HWM."""
+    from llama_mcp_bridge.enterprise.audit import ChainedAuditLedger
+    from llama_mcp_bridge.enterprise.policy import evaluate_integrity_policy
+
+    key = b"unit-test-hmac-key-32-bytes-long"
+    ledger_path = tmp_path / "audit.jsonl"
+    head_path = tmp_path / "audit.head.json"
+    ratchet_path = tmp_path / "ratchet.json"
+
+    ledger = ChainedAuditLedger(ledger_path, key)
+    head_path = ledger.head_path
+    ledger.append("boot", {"ok": True})
+
+    # Non-dict head anchor
+    head_path.write_text("null", encoding="utf-8")
+    ok_h, msg_h = ledger.verify_chain()
+    assert not ok_h and "JSON object" in msg_h
+
+    # Non-dict ledger block
+    ledger_path.write_text("null\n", encoding="utf-8")
+    ok_b, msg_b = ledger.verify_chain()
+    assert not ok_b and "JSON object" in msg_b
+
+    # Non-dict ratchet anchor -> quarantined
+    ratchet_path.write_text("[]", encoding="utf-8")
+    res_bad = evaluate_integrity_policy("static", ratchet_path=ratchet_path, key=key)
+    assert res_bad.quarantined is True
+
+    # Authorized downgrade from chained -> static
+    ratchet_path.unlink()
+    res_up = evaluate_integrity_policy("chained", ratchet_path=ratchet_path, key=key)
+    assert res_up.effective_mode == "chained"
+    res_down = evaluate_integrity_policy(
+        "static", ratchet_path=ratchet_path, key=key, signed_downgrade=True
+    )
+    assert res_down.quarantined is False
+    assert res_down.effective_mode == "static"
