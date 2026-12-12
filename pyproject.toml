@@ -1,0 +1,73 @@
+[build-system]
+build-backend = "hatchling.build"
+requires = ["hatchling"]
+
+[project]
+name = "llama-mcp-bridge"
+version = "1.13.2"
+description = "Hardware-aware MCP bridge for llama.cpp with multimodal, hybrid search, and token-budgeted context."
+readme = "README.md"
+license = { text = "MIT" }
+requires-python = ">=3.11"
+dependencies = ["fastmcp", "pathspec", "prompt_toolkit>=3.0", "requests", "rich"]
+classifiers = [
+    "Development Status :: 5 - Production/Stable",
+    "Intended Audience :: Developers",
+    "License :: OSI Approved :: MIT License",
+    "Operating System :: OS Independent",
+    "Programming Language :: Python :: 3",
+    "Programming Language :: Python :: 3.11",
+    "Programming Language :: Python :: 3.12",
+    "Programming Language :: Python :: 3.13",
+    "Topic :: Scientific/Engineering :: Artificial Intelligence",
+    "Typing :: Typed",
+]
+
+[project.optional-dependencies]
+enterprise = []
+
+[project.urls]
+Homepage = "https://github.com/OakHell/llama-mcp-bridge"
+Repository = "https://github.com/OakHell/llama-mcp-bridge"
+Issues = "https://github.com/OakHell/llama-mcp-bridge/issues"
+
+[project.scripts]
+llama-mcp-bridge = "llama_mcp_bridge.bridge:main"
+llama-mcp-install = "llama_mcp_bridge.installer:main"
+llama-mcp-ps = "llama_mcp_bridge.installer:ps_main"
+llama-mcp-models = "llama_mcp_bridge.models_cli:main"
+llama-mcp-config = "llama_mcp_bridge.config_cli:main"
+llama-mcp-admin = "llama_mcp_bridge.enterprise.admin_cli:main"
+llama-mcp-chat = "llama_mcp_bridge.chat_lite:main"
+
+[dependency-groups]
+dev = ["pytest", "pytest-cov", "ruff", "mypy", "types-requests"]
+
+[tool.hatch.build.targets.wheel]
+packages = ["src/llama_mcp_bridge"]
+
+[tool.hatch.build.targets.wheel.force-include]
+"skills/llama-mcp-setup/SKILL.md" = "llama_mcp_bridge/skills/llama-mcp-setup/SKILL.md"
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+markers = [
+    "live_server: opt-in integration test requiring a real llama-server binary (set LLAMA_SERVER_BIN)",
+    "memory: slow memory and RSS retention soak tests",
+]
+
+[tool.ruff]
+target-version = "py311"
+line-length = 100
+
+[tool.mypy]
+python_version = "3.11"
+ignore_missing_imports = true
+warn_unused_ignores = true
+warn_redundant_casts = true
+
+[tool.coverage.run]
+branch = true
+
+[tool.coverage.report]
+fail_under = 88
