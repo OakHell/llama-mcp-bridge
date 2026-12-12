@@ -537,3 +537,21 @@ def test_gui_integration_schema_valid_and_covers_all_scripts() -> None:
     assert schema["schema_version"] == pyproject["project"]["version"]
     scripts = set(pyproject["project"]["scripts"].keys())
     assert scripts.issubset(set(schema["binaries"].keys()))
+
+
+def test_wave3a_quota_check_and_reserve_and_tenant_isolation() -> None:
+    """TenantQuotaManager.check_and_reserve enforces token budgets and isolate_tenant_backend_url scopes URLs."""
+    from llama_mcp_bridge.enterprise.quotas import TenantQuotaConfig, TenantQuotaManager
+    from llama_mcp_bridge.enterprise.tenant import isolate_tenant_backend_url
+
+    assert isolate_tenant_backend_url("http://127.0.0.1:8080/", "acme") == "http://127.0.0.1:8080#tenant=acme"
+
+    mgr = TenantQuotaManager(TenantQuotaConfig(max_tokens_per_window=10))
+    ok, msg = mgr.check_and_reserve("acme", tokens=6)
+    assert ok is True
+    assert msg == "ok"
+    ok2, msg2 = mgr.check_and_reserve("acme", tokens=6)
+    assert ok2 is False
+    assert "exceeded" in msg2.lower()
+    ok3, _ = mgr.check_and_reserve("acme", tokens=0)
+    assert ok3 is True

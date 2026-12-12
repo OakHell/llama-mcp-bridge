@@ -18,10 +18,12 @@ from llama_mcp_bridge.enterprise.policy import (
 __all__ = ["main"]
 
 
-def _resolve_key(key_hex: str | None) -> bytes:
+def _resolve_key(key_hex: str | None, *, require_explicit: bool = False) -> bytes:
     raw = (key_hex or os.environ.get("LLAMA_MCP_SIGNING_KEY", "")).strip()
     if raw:
         return raw.encode("utf-8")
+    if require_explicit:
+        raise ValueError("Explicit signing key required via --key or LLAMA_MCP_SIGNING_KEY.")
     return b"llama-mcp-default-local-signing-key"
 
 

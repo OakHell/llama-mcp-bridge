@@ -320,7 +320,9 @@ def migrate_bridge_ini(bridge_ini: Path, dry_run: bool = False) -> tuple[bool, s
             "pdf_renderer": detected["pdf_renderer"],
             "svg_renderer": detected["svg_renderer"],
         }
-        cp["search"] = {"search_backend": detected_search}
+        if "search" not in cp:
+            cp["search"] = {}
+        cp["search"]["search_backend"] = detected_search
         with tempfile.NamedTemporaryFile(
             "w", dir=bridge_ini.parent, encoding="utf-8", delete=False, prefix=".bridge-", suffix=".tmp"
         ) as tf:
