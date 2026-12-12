@@ -218,6 +218,8 @@ def parse_gguf_header(path: Path | str) -> GgufMetadata:
                 continue
             if key == "tokenizer.ggml.tokens" and val_type == 9:
                 elem_type, arr_len = struct.unpack("<IQ", _read_exact(fh, 12))
+                if arr_len > 1_000_000:
+                    raise ValueError(f"GGUF tokenizer array length exceeds safety bound: {arr_len}")
                 tokenizer_vocab_size = int(arr_len)
                 for _ in range(arr_len):
                     _skip_value(fh, elem_type, file_size=file_size)

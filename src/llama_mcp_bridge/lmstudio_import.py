@@ -142,7 +142,13 @@ def import_lmstudio_models(
             preset_name = re.sub(r"[^a-zA-Z0-9_.-]", "_", stem)
             if preset_name in seen_presets:
                 pub = re.sub(r"[^a-zA-Z0-9_.-]", "_", repo_dir.parent.name)
-                preset_name = f"{pub}_{preset_name}"
+                base_pref = f"{pub}_{preset_name}"
+                cand = base_pref
+                suffix = 2
+                while cand in seen_presets:
+                    cand = f"{base_pref}_{suffix}"
+                    suffix += 1
+                preset_name = cand
             seen_presets.add(preset_name)
             canon_dir = models_dir / "canonical" / preset_name
             preset_dir = models_dir / preset_name

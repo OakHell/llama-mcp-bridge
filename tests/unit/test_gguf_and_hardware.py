@@ -980,3 +980,30 @@ def test_gguf_array_nesting_depth_limit() -> None:
     buf.seek(0)
     with pytest.raises(ValueError, match="safety depth"):
         _read_value(buf, 9)
+
+
+def test_hardware_sycl_dedup_and_vulkan_software_index_advance() -> None:
+    """Verify SYCL deduplicates OpenCL/Level Zero aliases and Vulkan advances vk_idx past software adapters."""
+    from unittest.mock import MagicMock, patch
+
+    from llama_mcp_bridge.hardware import detect_devices
+
+    def _fake_run(cmd: list[str], **_kw: object) -> MagicMock:
+        if cmd[0] == "sycl-ls":
+            return MagicMock(
+                returncode=0,
+                stdout="[opencl:gpu:0] Intel Arc A770\n[level_zero:gpu:0] Intel Arc A770\n",
+            )
+        if cmd[0] == "vulkaninfo":
+            return MagicMock(
+                returncode=0,
+                stdout="deviceName = llvmpipe (LLVM 15)\ndeviceName = NVIDIA GeForce RTX 4090\n",
+            )
+        return MagicMock(returncode=1, stdout="")
+
+    with patch("llama_mcp_bridge.hardware.subprocess.run", side_effect=_fake_run):
+        devs = detect_devices()
+    sycl_devs = [d for d in devs if d.backend == "sycl"]
+    vk_devs = [d for d in devs if d.backend == "vulkan"]
+    assert len(sycl_devs) == 1
+    assert any(d.device_id == "vulkan:1" for d in vk_devs)

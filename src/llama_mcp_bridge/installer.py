@@ -1082,12 +1082,35 @@ def main() -> None:
                 verify_failed = any(not item["ok"] for item in results)
         if args.verify_all:
             if args.json:
+                import contextlib as _cl
+                import io as _io
                 import json as _json_mod
 
-                print(_json_mod.dumps({"verify_models": results if not args.dry_run else [], "ok": not verify_failed}, indent=2))
-                sys.exit(1 if verify_failed else 0)
+                doc_buf = _io.StringIO()
+                with _cl.redirect_stdout(doc_buf):
+                    doc_rc = 0 if args.dry_run else _run_doctor(json_output=True, verify_sha=args.verify_sha)
+                try:
+                    doc_obj = _json_mod.loads(doc_buf.getvalue()) if doc_buf.getvalue().strip() else {}
+                except _json_mod.JSONDecodeError:
+                    doc_obj = {}
+                overall_ok = (not verify_failed) and (doc_rc == 0)
+                print(
+                    _json_mod.dumps(
+                        {
+                            "verify_models": results if not args.dry_run else [],
+                            "doctor": doc_obj,
+                            "ok": overall_ok,
+                        },
+                        indent=2,
+                    )
+                )
+                sys.exit(0 if overall_ok else 1)
             doc_rc = 0 if args.dry_run else _run_doctor(json_output=False, verify_sha=args.verify_sha)
             sys.exit(1 if (verify_failed or doc_rc != 0) else 0)
+        if args.json:
+            import json as _json_mod
+
+            print(_json_mod.dumps({"verify_models": results if not args.dry_run else [], "ok": not verify_failed}, indent=2))
         if verify_failed:
             sys.exit(1)
         return
@@ -1097,7 +1120,7 @@ def main() -> None:
         return
     home = get_config_home()
     cfg = load_config()
-    models_dir = Path(args.models_dir) if args.models_dir else home / "models"
+    models_dir = Path(args.models_dir) if args.models_dir else Path(cfg.models_dir)
 
     profile = detect_hardware()
     ini_content = generate_models_ini(

@@ -448,7 +448,8 @@ class LlamaSupervisor:
                             cmdline_path = Path(f"/proc/{pid}/cmdline")
                             if cmdline_path.is_file():
                                 cmdline = cmdline_path.read_bytes().decode("utf-8", errors="ignore")
-                                if "llama-server" not in cmdline:
+                                expected_bin = Path(self.config.llama_server_bin or "llama-server").name
+                                if expected_bin not in cmdline and "llama-server" not in cmdline:
                                     pid_path.unlink(missing_ok=True)
                                     return False
                             os.kill(pid, signal.SIGTERM)

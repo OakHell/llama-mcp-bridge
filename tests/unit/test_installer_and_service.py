@@ -3424,9 +3424,10 @@ def test_installer_verify_all_json_dry_run_service_and_bridge_ini_merge(
 
     monkeypatch.setenv("LLAMA_MCP_HOME", str(tmp_path))
 
-    # 1. --verify-all --json emits valid single JSON
+    # 1. --verify-all --json emits valid single JSON including doctor status
     with (
         patch("llama_mcp_bridge.installer.verify_tier_models", return_value=[{"tier": "4gb", "filename": "m.gguf", "ok": True, "size_bytes": 100}]),
+        patch("llama_mcp_bridge.installer._run_doctor", return_value=0),
         patch("sys.argv", ["llama-mcp-install", "--verify-all", "--json"]),
     ):
         with pytest.raises(SystemExit) as exc:
@@ -3434,6 +3435,16 @@ def test_installer_verify_all_json_dry_run_service_and_bridge_ini_merge(
         assert exc.value.code == 0
     parsed = _json.loads(capsys.readouterr().out)
     assert parsed["ok"] is True
+    assert "doctor" in parsed
+
+    # 1b. --verify-models --json emits valid JSON
+    with (
+        patch("llama_mcp_bridge.installer.verify_tier_models", return_value=[{"tier": "4gb", "filename": "m.gguf", "ok": True, "size_bytes": 100}]),
+        patch("sys.argv", ["llama-mcp-install", "--verify-models", "--json"]),
+    ):
+        installer_main()
+    parsed_vm = _json.loads(capsys.readouterr().out)
+    assert parsed_vm["ok"] is True
 
     # 2. --dry-run --install-service calls _generate_service_file(True)
     svc_calls: list[bool] = []

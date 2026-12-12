@@ -24,8 +24,7 @@
       "entrypoint": "llama_mcp_bridge.models_cli:main",
       "non_interactive": true,
       "subcommands": ["list", "add", "remove", "migrate-layout", "import"],
-      "flags": ["--prune-links", "--import-ollama", "--import-lmstudio", "--lmstudio-dir", "--tune", "--configure-devices"],
-      "flags": ["--json", "--yes", "--no-prompt", "--bench", "--verify-draft", "--with-draft"],
+      "flags": ["--prune-links", "--import-ollama", "--import-lmstudio", "--lmstudio-dir", "--tune", "--configure-devices", "--json", "--yes", "--no-prompt", "--bench", "--verify-draft", "--with-draft"],
       "exit_codes": {"0": "success", "1": "failure"}
     },
     "llama-mcp-config": {

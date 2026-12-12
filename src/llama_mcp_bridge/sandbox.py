@@ -183,8 +183,15 @@ def build_ignore_matcher(
             if spec.match_file(rel_match):
                 return True
 
-        # 1. Upward policy_root .gitignore rules (keep last matching decision for nested negations)
+        # 1. Upward policy_root .gitignore rules (keep last matching decision for nested negations;
+        # an excluded ancestor directory cannot be re-included by a child .gitignore)
         if use_gitignore:
+            if not is_dir:
+                anc = resolved.parent
+                while anc != sb and _is_within_root(anc, sb):
+                    if _is_ignored(anc, is_dir=True):
+                        return True
+                    anc = anc.parent
             decision: bool | None = None
             for anchor, spec in collect_policy_gitignores(resolved, sb):
                 try:

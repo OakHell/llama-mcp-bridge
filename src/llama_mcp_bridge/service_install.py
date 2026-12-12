@@ -559,7 +559,11 @@ def _generate_service_file(dry_run: bool) -> None:
             service_path = systemd_dir / "llama-server.service"
             import shlex
 
-            api_key_flag = f" --api-key {shlex.quote(cfg.api_key)}" if getattr(cfg, "api_key", "") else ""
+            api_key_flag = (
+                f" --api-key {shlex.quote(cfg.api_key).replace('$', '$$')}"
+                if getattr(cfg, "api_key", "")
+                else ""
+            )
             srv_q = shlex.quote(str(server_bin)) if " " in str(server_bin) else str(server_bin)
             ini_q = shlex.quote(str(server_models_ini)) if " " in str(server_models_ini) else str(server_models_ini)
             unit = (

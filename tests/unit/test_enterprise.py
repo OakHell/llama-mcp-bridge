@@ -627,3 +627,29 @@ def test_admin_cli_audit_rewind_corrupt_tail_returns_nonzero(tmp_path: Path, mon
     monkeypatch.setenv("LLAMA_MCP_SIGNING_KEY", "test-secret-key")
     rc = admin_main(["--ledger", str(ledger), "audit-rewind"])
     assert rc == 1
+
+
+def test_admin_cli_rolls_back_ratchet_when_transition_append_fails(
+    tmp_path: Path, monkeypatch
+) -> None:
+    """Verify set-integrity-mode restores previous ratchet bytes if ledger.append raises OSError."""
+    from unittest.mock import patch
+
+    import pytest
+
+    from llama_mcp_bridge.enterprise.admin_cli import main as admin_main
+    from llama_mcp_bridge.enterprise.policy import evaluate_integrity_policy
+
+    ledger = tmp_path / "audit_chain.jsonl"
+    ratchet = tmp_path / "ratchet.json"
+    monkeypatch.setenv("LLAMA_MCP_SIGNING_KEY", "prod-secret-key")
+    assert admin_main(["--ledger", str(ledger), "--ratchet", str(ratchet), "init-chain"]) == 0
+    evaluate_integrity_policy("chained", ratchet_path=ratchet, key=b"prod-secret-key")
+    original = ratchet.read_bytes()
+
+    with (
+        patch("llama_mcp_bridge.enterprise.audit.ChainedAuditLedger.append", side_effect=OSError("disk full")),
+        pytest.raises(OSError, match="disk full"),
+    ):
+        admin_main(["--ledger", str(ledger), "--ratchet", str(ratchet), "set-integrity-mode", "static"])
+    assert ratchet.read_bytes() == original

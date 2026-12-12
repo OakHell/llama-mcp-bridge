@@ -1283,6 +1283,7 @@ def test_supervisor_stop_refuses_non_llama_cmdline_and_restart_propagates_failur
 ) -> None:
     """Verify stop() refuses to kill an unrelated PID via /proc cmdline and restart() propagates stop() failure."""
     import os
+    from unittest.mock import patch
 
     from llama_mcp_bridge.config import BridgeConfig
     from llama_mcp_bridge.supervisor import LlamaSupervisor
@@ -1292,7 +1293,25 @@ def test_supervisor_stop_refuses_non_llama_cmdline_and_restart_propagates_failur
     pid_path = tmp_path / "llama-server.pid"
     pid_path.write_text(str(os.getpid()), encoding="utf-8")
     monkeypatch.setattr(sup, "_check_health", lambda: False)
-    assert sup.stop() is False
+    fake_proc_cmdline = Path(f"/proc/{os.getpid()}/cmdline")
+    orig_is_file = Path.is_file
+    orig_read_bytes = Path.read_bytes
+
+    def _fake_is_file(self: Path) -> bool:
+        if self == fake_proc_cmdline:
+            return True
+        return orig_is_file(self)
+
+    def _fake_read_bytes(self: Path) -> bytes:
+        if self == fake_proc_cmdline:
+            return b"/usr/bin/python3\x00pytest\x00"
+        return orig_read_bytes(self)
+
+    with (
+        patch.object(Path, "is_file", _fake_is_file),
+        patch.object(Path, "read_bytes", _fake_read_bytes),
+    ):
+        assert sup.stop() is False
     assert not pid_path.exists()
     assert sup.get_process_id() is None
     assert sup.get_health_status().is_healthy is False

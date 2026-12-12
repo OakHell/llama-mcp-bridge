@@ -122,7 +122,13 @@ def import_ollama_models(
         if label in seen_labels:
             rel_parts = manifest_path.relative_to(manifests_root).parts
             ns = _sanitise_token(rel_parts[-3]) if len(rel_parts) >= 3 else "ns"
-            label = f"{ns}-{label}"
+            base_lbl = f"{ns}-{label}"
+            cand_lbl = base_lbl
+            suffix = 2
+            while cand_lbl in seen_labels:
+                cand_lbl = f"{base_lbl}-{suffix}"
+                suffix += 1
+            label = cand_lbl
         seen_labels.add(label)
         try:
             payload: Any = json.loads(manifest_path.read_text(encoding="utf-8"))

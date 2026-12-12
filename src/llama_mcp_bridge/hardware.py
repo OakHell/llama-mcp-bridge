@@ -426,9 +426,14 @@ def detect_devices() -> list[DeviceInfo]:
         res = subprocess.run(["sycl-ls"], capture_output=True, text=True, timeout=3, check=False)
         if res.returncode == 0:
             sycl_idx = 0
+            seen_sycl: set[str] = set()
             for line in res.stdout.splitlines():
                 if "level_zero:gpu" in line.lower() or "opencl:gpu" in line.lower():
                     name = line.split("]")[-1].strip() or "Intel GPU"
+                    norm_sycl = name.lower()
+                    if norm_sycl in seen_sycl:
+                        continue
+                    seen_sycl.add(norm_sycl)
                     found.append(
                         DeviceInfo(
                             device_id=f"sycl:{sycl_idx}",
@@ -456,6 +461,7 @@ def detect_devices() -> list[DeviceInfo]:
                     name = line.split("=", 1)[-1].strip()
                     low = name.lower()
                     if any(cpu_tok in low for cpu_tok in ("llvmpipe", "swiftshader", "lavapipe", "software", "cpu")):
+                        vk_idx += 1
                         continue
                     vendor = "nvidia" if "nvidia" in low else ("amd" if "amd" in low or "radeon" in low else ("intel" if "intel" in low else "unknown"))
                     found.append(

@@ -96,6 +96,7 @@ def sanitize_env(base_env: Mapping[str, str] | None = None) -> dict[str, str]:
             "DYLD_INSERT_LIBRARIES",
             "PYTHONPATH",
             "NODE_OPTIONS",
+            "LLAMA_MCP_SIGNING_KEY",
         }:
             continue
         clean[k] = v

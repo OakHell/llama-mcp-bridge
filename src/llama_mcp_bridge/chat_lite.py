@@ -1197,8 +1197,9 @@ def _load_scoped_tools(
     from llama_mcp_bridge.enterprise.policy import evaluate_integrity_policy
 
     if os.environ.get("LLAMA_MCP_ENTERPRISE") == "1":
+        cfg_mode = getattr(load_config(), "integrity_mode", "none")
         decision = evaluate_integrity_policy(
-            os.environ.get("LLAMA_MCP_INTEGRITY_MODE", "none"),
+            os.environ.get("LLAMA_MCP_INTEGRITY_MODE") or cfg_mode,
             external_floor=os.environ.get("LLAMA_MCP_MIN_INTEGRITY_MODE") or None,
         )
         if decision.quarantined:

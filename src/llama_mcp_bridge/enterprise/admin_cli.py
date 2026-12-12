@@ -137,6 +137,8 @@ def main(argv: list[str] | None = None) -> int:
             print(f"Refusing mode change: chain verification failed ({msg}).", file=sys.stderr)
             return 1
         target_mode = normalise_integrity_mode(args.mode)
+        ratchet_p = Path(args.ratchet) if args.ratchet else None
+        prev_ratchet: bytes | None = ratchet_p.read_bytes() if (ratchet_p is not None and ratchet_p.is_file()) else None
         res = evaluate_integrity_policy(
             target_mode,
             ratchet_path=args.ratchet,
@@ -151,7 +153,12 @@ def main(argv: list[str] | None = None) -> int:
                 file=sys.stderr,
             )
             return 1
-        ledger.append("integrity_mode_transition", {"mode": res.effective_mode})
+        try:
+            ledger.append("integrity_mode_transition", {"mode": res.effective_mode})
+        except OSError:
+            if ratchet_p is not None and prev_ratchet is not None:
+                ratchet_p.write_bytes(prev_ratchet)
+            raise
         print(f"Integrity mode set to {res.effective_mode}.")
         return 0
 

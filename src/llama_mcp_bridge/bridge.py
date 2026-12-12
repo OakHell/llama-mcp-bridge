@@ -467,6 +467,11 @@ def query_llama(
                     return f"Preset '{model}' is not configured in models.ini. Run: llama-mcp-models add {model}"
             except configparser.Error:
                 pass
+    if config.api_key:
+        from llama_mcp_bridge.secrets import is_loopback_url
+
+        if not is_loopback_url(f"http://{config.host}:{config.port}"):
+            return "Error: Refusing to send API credentials over unencrypted HTTP to a non-loopback host."
     supervisor = LlamaSupervisor(config)
     supervisor.ensure_running()
 
@@ -657,6 +662,11 @@ def _query_llama_tts(
     config = load_config()
     if not _is_preset_allowed(preset, config):
         return f"Error: Access denied for preset '{preset}' (not in allowed_presets)."
+    if config.api_key:
+        from llama_mcp_bridge.secrets import is_loopback_url
+
+        if not is_loopback_url(f"http://{config.host}:{config.port}"):
+            return "Error: Refusing to send API credentials over unencrypted HTTP to a non-loopback host."
     supervisor = LlamaSupervisor(config)
     supervisor.ensure_running()
 
@@ -1030,168 +1040,363 @@ def ask_preset(
 
     if getattr(cfg, "enterprise_mode", False) and getattr(cfg, "tenant", ""):
         quota_mgr = _get_tenant_quota_manager()
-        q_ok, q_msg = quota_mgr.check_and_reserve(str(cfg.tenant), tokens=max(0, int(max_tokens)))
+        batch_mult = len(prompt) if isinstance(prompt, list) else 1
+        q_ok, q_msg = quota_mgr.check_and_reserve(
+            str(cfg.tenant), tokens=max(0, int(max_tokens)) * max(1, batch_mult)
+        )
         if not q_ok:
             return _fmt_err(f"Error: {q_msg}")
-        with quota_mgr.acquire_slot(str(cfg.tenant)):
-            pass
-
-    from llama_mcp_bridge.sandbox import (
-        SandboxViolationError,
-        parse_file_path_spec,
-        resolve_sandbox_path,
-    )
-
-    try:
-        eff_sandbox_root, has_sandbox_root = _contain_caller_sandbox_root(cfg, sandbox_root)
-    except SandboxViolationError as exc:
-        return _fmt_err(f"Error: {exc}")
-    eff_sandbox_str = str(eff_sandbox_root) if has_sandbox_root else ""
-
-    all_input_paths = (
-        *(parse_file_path_spec(p)[0] for p in (file_paths or ())),
-        *(image_paths or ()),
-        *(render_paths or ()),
-        *(audio_paths or ()),
-        *(gitignore_paths or ()),
-    )
-    if eff_sandbox_str:
-        for raw_p in all_input_paths:
-            if any(ch in raw_p for ch in ("*", "?", "[")):
-                continue
-            try:
-                resolved_p = resolve_sandbox_path(raw_p, eff_sandbox_root)
-            except SandboxViolationError as exc:
-                return _fmt_err(f"Error: {exc}")
-            if resolved_p.is_file() and not os.access(resolved_p, os.R_OK):
-                return _fmt_err(f"Error: Permission denied reading path: {raw_p}")
+        slot_ctx: Any = quota_mgr.acquire_slot(str(cfg.tenant))
     else:
-        for raw_p in (parse_file_path_spec(p)[0] for p in (file_paths or ())):
-            if any(ch in raw_p for ch in ("*", "?", "[")):
-                continue
-            p_obj = Path(raw_p).expanduser()
-            if not p_obj.is_absolute():
-                p_obj = eff_sandbox_root / p_obj
-            if not p_obj.exists():
-                return _fmt_err(f"Error: Path not found: {raw_p}")
-            if p_obj.is_file() and not os.access(p_obj, os.R_OK):
-                return _fmt_err(f"Error: Permission denied reading path: {raw_p}")
+        import contextlib as _cl
 
-    sandbox_root_path = eff_sandbox_root
+        slot_ctx = _cl.nullcontext()
+    with slot_ctx:
 
-    safe_out_path: Path | None = None
-    if output_path is not None or is_audio_out:
-        from llama_mcp_bridge.discovery import resolve_safe_output_path
+        from llama_mcp_bridge.sandbox import (
+            SandboxViolationError,
+            parse_file_path_spec,
+            resolve_sandbox_path,
+        )
 
-        out_root = (
-            sandbox_root_path
-            if eff_sandbox_str
-            else (
-                Path(cfg.workspace).expanduser().resolve()
-                if cfg.workspace
-                else (Path(cfg.models_dir).parent if cfg.models_dir else Path.cwd().resolve())
+        try:
+            eff_sandbox_root, has_sandbox_root = _contain_caller_sandbox_root(cfg, sandbox_root)
+        except SandboxViolationError as exc:
+            return _fmt_err(f"Error: {exc}")
+        eff_sandbox_str = str(eff_sandbox_root) if has_sandbox_root else ""
+
+        all_input_paths = (
+            *(parse_file_path_spec(p)[0] for p in (file_paths or ())),
+            *(image_paths or ()),
+            *(render_paths or ()),
+            *(audio_paths or ()),
+            *(gitignore_paths or ()),
+        )
+        if eff_sandbox_str:
+            for raw_p in all_input_paths:
+                if any(ch in raw_p for ch in ("*", "?", "[")):
+                    continue
+                try:
+                    resolved_p = resolve_sandbox_path(raw_p, eff_sandbox_root)
+                except SandboxViolationError as exc:
+                    return _fmt_err(f"Error: {exc}")
+                if resolved_p.is_file() and not os.access(resolved_p, os.R_OK):
+                    return _fmt_err(f"Error: Permission denied reading path: {raw_p}")
+        else:
+            for raw_p in (parse_file_path_spec(p)[0] for p in (file_paths or ())):
+                if any(ch in raw_p for ch in ("*", "?", "[")):
+                    continue
+                p_obj = Path(raw_p).expanduser()
+                if not p_obj.is_absolute():
+                    p_obj = eff_sandbox_root / p_obj
+                if not p_obj.exists():
+                    return _fmt_err(f"Error: Path not found: {raw_p}")
+                if p_obj.is_file() and not os.access(p_obj, os.R_OK):
+                    return _fmt_err(f"Error: Permission denied reading path: {raw_p}")
+
+        sandbox_root_path = eff_sandbox_root
+
+        safe_out_path: Path | None = None
+        if output_path is not None or is_audio_out:
+            from llama_mcp_bridge.discovery import resolve_safe_output_path
+
+            out_root = (
+                sandbox_root_path
+                if eff_sandbox_str
+                else (
+                    Path(cfg.workspace).expanduser().resolve()
+                    if cfg.workspace
+                    else (Path(cfg.models_dir).parent if cfg.models_dir else Path.cwd().resolve())
+                )
+            )
+            raw_out = output_path if output_path is not None else f".llama-mcp/outputs/{preset}-{int(time.time())}.wav"
+            try:
+                safe_out_path = resolve_safe_output_path(raw_out, out_root)
+            except ValueError as exc:
+                return _fmt_err(f"Error: {exc}")
+
+        image_uris: list[str] | None = None
+        if image_paths:
+            vis_err = _validate_vision_preset_preflight(cfg.models_ini, preset, meta)
+            if vis_err:
+                return _fmt_err(vis_err)
+            image_uris, img_err = _collect_image_uris(image_paths=image_paths)
+            if img_err:
+                return _fmt_err(img_err)
+
+        if render_paths and secret_slices:
+            return _fmt_err("Error: multimodal output (render_paths) is disabled while secret_slices are active.")
+        if render_paths:
+            vis_err = _validate_vision_preset_preflight(cfg.models_ini, preset, meta)
+            if vis_err:
+                return _fmt_err(vis_err)
+            from llama_mcp_bridge.discovery import render_ephemeral_images
+
+            try:
+                with render_ephemeral_images(render_paths) as rendered_pngs:
+                    rendered_uris = [_encode_image_data_uri(str(png)) for png in rendered_pngs]
+                    image_uris = [*(image_uris or []), *rendered_uris]
+            except (ValueError, RuntimeError, OSError, subprocess.CalledProcessError) as exc:
+                return _fmt_err(f"Error: Renderer failed: {exc}")
+
+        audio_parts: list[dict[str, Any]] | None = None
+        if audio_paths:
+            audio_err = _validate_audio_preset_preflight(cfg.models_ini, preset, meta)
+            if audio_err:
+                return _fmt_err(audio_err)
+            from llama_mcp_bridge.discovery import encode_audio_parts
+
+            try:
+                audio_parts = encode_audio_parts(audio_paths=audio_paths)
+            except ValueError as exc:
+                return _fmt_err(f"Error: {exc}")
+
+        from llama_mcp_bridge.secrets import is_loopback_url, prepare_secret_request
+
+        if secret_slices and not is_loopback_url(f"http://{cfg.host}:{cfg.port}"):
+            return _fmt_err("Error: Refusing to inject secret_slices into non-loopback backend URL.")
+
+        _secret_vault, _secrets_block, file_paths, inspect_mode, _custom_tools_suspended, _secret_warnings = (
+            prepare_secret_request(
+                secret_slices=secret_slices,
+                file_paths=file_paths,
+                inspect_mode=inspect_mode,
             )
         )
-        raw_out = output_path if output_path is not None else f".llama-mcp/outputs/{preset}-{int(time.time())}.wav"
-        try:
-            safe_out_path = resolve_safe_output_path(raw_out, out_root)
-        except ValueError as exc:
-            return _fmt_err(f"Error: {exc}")
+        if secret_slices and is_audio_out:
+            if output_path:
+                _secret_vault.clear()
+                return _fmt_err("Error: multimodal output is disabled while secret_slices are active.")
+            is_audio_out = False
+            safe_out_path = None
+            _secret_warnings.append("[Security notice: multimodal output disabled because secret_slices are active]")
+        elif _custom_tools_suspended and (is_audio_out or safe_out_path is not None):
+            is_audio_out = False
+            safe_out_path = None
+            _secret_warnings.append("Security: multimodal output disabled due to secret-bearing file in file_paths.")
 
-    image_uris: list[str] | None = None
-    if image_paths:
-        vis_err = _validate_vision_preset_preflight(cfg.models_ini, preset, meta)
-        if vis_err:
-            return _fmt_err(vis_err)
-        image_uris, img_err = _collect_image_uris(image_paths=image_paths)
-        if img_err:
-            return _fmt_err(img_err)
-
-    if render_paths and secret_slices:
-        return _fmt_err("Error: multimodal output (render_paths) is disabled while secret_slices are active.")
-    if render_paths:
-        vis_err = _validate_vision_preset_preflight(cfg.models_ini, preset, meta)
-        if vis_err:
-            return _fmt_err(vis_err)
-        from llama_mcp_bridge.discovery import render_ephemeral_images
-
-        try:
-            with render_ephemeral_images(render_paths) as rendered_pngs:
-                rendered_uris = [_encode_image_data_uri(str(png)) for png in rendered_pngs]
-                image_uris = [*(image_uris or []), *rendered_uris]
-        except (ValueError, RuntimeError, OSError, subprocess.CalledProcessError) as exc:
-            return _fmt_err(f"Error: Renderer failed: {exc}")
-
-    audio_parts: list[dict[str, Any]] | None = None
-    if audio_paths:
-        audio_err = _validate_audio_preset_preflight(cfg.models_ini, preset, meta)
-        if audio_err:
-            return _fmt_err(audio_err)
-        from llama_mcp_bridge.discovery import encode_audio_parts
-
-        try:
-            audio_parts = encode_audio_parts(audio_paths=audio_paths)
-        except ValueError as exc:
-            return _fmt_err(f"Error: {exc}")
-
-    from llama_mcp_bridge.secrets import is_loopback_url, prepare_secret_request
-
-    if secret_slices and not is_loopback_url(f"http://{cfg.host}:{cfg.port}"):
-        return _fmt_err("Error: Refusing to inject secret_slices into non-loopback backend URL.")
-
-    _secret_vault, _secrets_block, file_paths, inspect_mode, _custom_tools_suspended, _secret_warnings = (
-        prepare_secret_request(
-            secret_slices=secret_slices,
-            file_paths=file_paths,
-            inspect_mode=inspect_mode,
-        )
-    )
-    if secret_slices and is_audio_out:
-        if output_path:
+        if is_audio_out and safe_out_path is not None:
             _secret_vault.clear()
-            return _fmt_err("Error: multimodal output is disabled while secret_slices are active.")
-        is_audio_out = False
-        safe_out_path = None
-        _secret_warnings.append("[Security notice: multimodal output disabled because secret_slices are active]")
-    elif _custom_tools_suspended and (is_audio_out or safe_out_path is not None):
-        is_audio_out = False
-        safe_out_path = None
-        _secret_warnings.append("Security: multimodal output disabled due to secret-bearing file in file_paths.")
+            if isinstance(prompt, list):
+                return json.dumps({"error": "TTS audio output is only supported for a single string prompt."})
+            return _query_llama_tts(preset, prompt, safe_out_path, timeout_s=timeout_s)
 
-    if is_audio_out and safe_out_path is not None:
-        _secret_vault.clear()
+        if _secrets_block:
+            prompt = (
+                f"{_secrets_block}\n\n{prompt}"
+                if isinstance(prompt, str)
+                else [f"{_secrets_block}\n\n{p}" for p in prompt]
+            )
+
+        def _finalize_secret_output(text: str) -> str:
+            try:
+                redacted = _secret_vault.redact(text)
+                if _secret_warnings:
+                    warn_prefix = "\n".join(f"[WARNING] {w}" for w in _secret_warnings)
+                    redacted = f"{warn_prefix}\n\n{redacted}" if redacted else warn_prefix
+                return redacted
+            finally:
+                _secret_vault.clear()
+                _trim_process_memory(len(text))
+
+        if inspect_mode:
+            if isinstance(prompt, list):
+                return json.dumps({"error": "inspect_mode=True is only supported for a single string prompt."})
+            from llama_mcp_bridge.inspector import run_bounded_inspection
+
+            seeded_prompt = prompt
+            if file_paths or search_query:
+                preset_ctx_size = _resolve_preset_ctx_size(cfg.models_ini, preset)
+                token_budget = max(512, min(cfg.max_total_chars // 4, preset_ctx_size - max_tokens - 256))
+                seeded_prompt, tier_err = _assemble_tiered_context(
+                    prompt=prompt,
+                    file_slices=None,
+                    search_query=search_query,
+                    file_paths=file_paths,
+                    search_backend=cfg.search_backend,
+                    ignore=ignore,
+                    max_total_chars=cfg.max_total_chars,
+                    token_budget=token_budget,
+                    server_url=server_url,
+                    api_key=cfg.api_key,
+                    use_embeddings=use_embeddings,
+                    embeddings_model=meta.get("embeddings_preset") or cfg.embeddings_preset,
+                    system_prompt=effective_system_prompt,
+                    max_tokens=max_tokens,
+                    preset_ctx_size=preset_ctx_size,
+                    sandbox_root=sandbox_root_path if eff_sandbox_str else None,
+                    include=include,
+                    gitignore_paths=gitignore_paths,
+                    use_gitignore=use_gitignore,
+                )
+                if tier_err:
+                    return tier_err
+
+            def _inspect_query(step_prompt: str, *, use_schema: bool = False) -> str:
+                return query_llama(
+                    model=preset,
+                    system_prompt=effective_system_prompt,
+                    prompt=step_prompt,
+                    max_tokens=max_tokens,
+                    timeout=int(cfg.request_timeout_s),
+                    image_data_uris=image_uris,
+                    json_schema=json_schema if (use_schema or json_schema is not None) else None,
+                    stream=stream,
+                    fallback_preset=meta.get("fallback_preset"),
+                    timeout_s=timeout_s,
+                    ctx=ctx,
+                    show_thinking=effective_show_thinking,
+                    audio_parts=audio_parts,
+                )
+
+            raw_insp = run_bounded_inspection(
+                seeded_prompt,
+                query_fn=lambda sp: _inspect_query(sp, use_schema=False),
+                final_query_fn=(lambda sp: _inspect_query(sp, use_schema=True)) if json_schema is not None else None,
+                sandbox_root=sandbox_root_path,
+                models_ini=cfg.models_ini,
+                server_url=server_url,
+                api_key=cfg.api_key,
+                max_steps=max_inspect_steps,
+                max_file_bytes=cfg.max_file_bytes,
+                use_embeddings=use_embeddings,
+                include=include,
+                ignore=ignore,
+                gitignore_paths=gitignore_paths,
+                use_gitignore=use_gitignore,
+            )
+            cleaned_insp = clean_mcp_output(
+                raw_insp,
+                include_audit_notice=(json_schema is None and getattr(cfg, "include_audit_notice", True)),
+                show_thinking=effective_show_thinking,
+            )
+            if safe_out_path is not None and not cleaned_insp.startswith("Error:"):
+                cleaned_insp = _finalize_secret_output(cleaned_insp)
+                safe_out_path.parent.mkdir(parents=True, exist_ok=True)
+                encoded_bytes = cleaned_insp.encode("utf-8")
+                safe_out_path.write_bytes(encoded_bytes)
+                return f"Saved output ({len(encoded_bytes)} bytes) to {safe_out_path}"
+            return _finalize_secret_output(cleaned_insp)
+
         if isinstance(prompt, list):
-            return json.dumps({"error": "TTS audio output is only supported for a single string prompt."})
-        return _query_llama_tts(preset, prompt, safe_out_path, timeout_s=timeout_s)
+            if not prompt or any(not isinstance(p, str) or not p.strip() for p in prompt):
+                return json.dumps({"error": "prompt list must be non-empty and contain only non-empty strings."})
 
-    if _secrets_block:
-        prompt = (
-            f"{_secrets_block}\n\n{prompt}"
-            if isinstance(prompt, str)
-            else [f"{_secrets_block}\n\n{p}" for p in prompt]
-        )
+            slot_parallel = 1
+            if cfg.models_ini and Path(cfg.models_ini).is_file():
+                cp = configparser.ConfigParser(interpolation=None)
+                try:
+                    cp.read(cfg.models_ini, encoding="utf-8")
+                    raw_p = cp.get(preset, "parallel", fallback="") or cp.get("*", "parallel", fallback="1")
+                    slot_parallel = max(1, int(raw_p))
+                except (configparser.Error, ValueError):
+                    slot_parallel = 1
+            eff_parallel = max(1, min(parallel, slot_parallel) if parallel is not None else slot_parallel)
 
-    def _finalize_secret_output(text: str) -> str:
-        try:
-            redacted = _secret_vault.redact(text)
-            if _secret_warnings:
-                warn_prefix = "\n".join(f"[WARNING] {w}" for w in _secret_warnings)
-                redacted = f"{warn_prefix}\n\n{redacted}" if redacted else warn_prefix
-            return redacted
-        finally:
-            _secret_vault.clear()
-            _trim_process_memory(len(text))
+            shared_prefix = ""
+            if (file_paths or search_query) and (search_query or not use_embeddings):
+                preset_ctx_size = _resolve_preset_ctx_size(cfg.models_ini, preset)
+                token_budget = max(512, min(cfg.max_total_chars // 4, preset_ctx_size - max_tokens - 256))
+                shared_prefix, tier_err = _assemble_tiered_context(
+                    prompt="",
+                    file_slices=None,
+                    search_query=search_query,
+                    file_paths=file_paths,
+                    search_backend=cfg.search_backend,
+                    ignore=ignore,
+                    max_total_chars=cfg.max_total_chars,
+                    token_budget=token_budget,
+                    server_url=server_url,
+                    api_key=cfg.api_key,
+                    use_embeddings=use_embeddings,
+                    embeddings_model=meta.get("embeddings_preset") or cfg.embeddings_preset,
+                    system_prompt=effective_system_prompt,
+                    max_tokens=max_tokens,
+                    preset_ctx_size=preset_ctx_size,
+                    sandbox_root=sandbox_root_path if eff_sandbox_str else None,
+                    include=include,
+                    gitignore_paths=gitignore_paths,
+                    use_gitignore=use_gitignore,
+                )
+                if tier_err:
+                    return json.dumps({"error": tier_err})
 
-    if inspect_mode:
-        if isinstance(prompt, list):
-            return json.dumps({"error": "inspect_mode=True is only supported for a single string prompt."})
-        from llama_mcp_bridge.inspector import run_bounded_inspection
+            def _run_one(item: tuple[int, str]) -> dict[str, Any]:
+                idx, item_prompt = item
+                if (file_paths or search_query) and use_embeddings and not search_query:
+                    preset_ctx_size = _resolve_preset_ctx_size(cfg.models_ini, preset)
+                    token_budget = max(512, min(cfg.max_total_chars // 4, preset_ctx_size - max_tokens - 256))
+                    full_p, t_err = _assemble_tiered_context(
+                        prompt=item_prompt,
+                        file_slices=None,
+                        search_query=None,
+                        file_paths=file_paths,
+                        search_backend=cfg.search_backend,
+                        ignore=ignore,
+                        max_total_chars=cfg.max_total_chars,
+                        token_budget=token_budget,
+                        server_url=server_url,
+                        api_key=cfg.api_key,
+                        use_embeddings=True,
+                        embeddings_model=meta.get("embeddings_preset") or cfg.embeddings_preset,
+                        system_prompt=effective_system_prompt,
+                        max_tokens=max_tokens,
+                        preset_ctx_size=preset_ctx_size,
+                        sandbox_root=sandbox_root_path if eff_sandbox_str else None,
+                        include=include,
+                        gitignore_paths=gitignore_paths,
+                        use_gitignore=use_gitignore,
+                    )
+                    if t_err:
+                        return {"index": idx, "prompt": item_prompt, "ok": False, "output": t_err}
+                else:
+                    full_p = f"{shared_prefix.rstrip()}\n\n{item_prompt}" if shared_prefix.strip() else item_prompt
 
-        seeded_prompt = prompt
-        if file_paths or search_query:
+                raw_out = query_llama(
+                    model=preset,
+                    system_prompt=effective_system_prompt,
+                    prompt=full_p,
+                    max_tokens=max_tokens,
+                    timeout=int(cfg.request_timeout_s),
+                    image_data_uris=image_uris,
+                    json_schema=json_schema,
+                    stream=stream,
+                    fallback_preset=meta.get("fallback_preset"),
+                    timeout_s=timeout_s,
+                    ctx=ctx,
+                    show_thinking=effective_show_thinking,
+                    audio_parts=audio_parts,
+                )
+                cleaned_out = clean_mcp_output(
+                    raw_out,
+                    include_audit_notice=(json_schema is None and getattr(cfg, "include_audit_notice", True)),
+                    show_thinking=effective_show_thinking,
+                )
+                return {
+                    "index": idx,
+                    "prompt": item_prompt,
+                    "ok": not cleaned_out.startswith("Error:"),
+                    "output": cleaned_out,
+                }
+
+            from concurrent.futures import ThreadPoolExecutor
+
+            with ThreadPoolExecutor(max_workers=eff_parallel) as pool:
+                results = list(pool.map(_run_one, enumerate(prompt)))
+            payload_json = _finalize_secret_output(
+                json.dumps({"preset": preset, "parallel": eff_parallel, "results": results}, indent=2)
+            )
+            if safe_out_path is not None:
+                safe_out_path.parent.mkdir(parents=True, exist_ok=True)
+                encoded_bytes = payload_json.encode("utf-8")
+                safe_out_path.write_bytes(encoded_bytes)
+                return f"Saved output ({len(encoded_bytes)} bytes) to {safe_out_path}"
+            return payload_json
+
+        if (search_query or file_paths) and overflow_strategy != "chunk":
             preset_ctx_size = _resolve_preset_ctx_size(cfg.models_ini, preset)
             token_budget = max(512, min(cfg.max_total_chars // 4, preset_ctx_size - max_tokens - 256))
-            seeded_prompt, tier_err = _assemble_tiered_context(
+            full_prompt, tier_err = _assemble_tiered_context(
                 prompt=prompt,
                 file_slices=None,
                 search_query=search_query,
@@ -1211,134 +1416,19 @@ def ask_preset(
                 include=include,
                 gitignore_paths=gitignore_paths,
                 use_gitignore=use_gitignore,
+                overflow_strategy=overflow_strategy,
             )
             if tier_err:
                 return tier_err
-
-        def _inspect_query(step_prompt: str, *, use_schema: bool = False) -> str:
-            return query_llama(
-                model=preset,
-                system_prompt=effective_system_prompt,
-                prompt=step_prompt,
-                max_tokens=max_tokens,
-                timeout=int(cfg.request_timeout_s),
-                image_data_uris=image_uris,
-                json_schema=json_schema if (use_schema or json_schema is not None) else None,
-                stream=stream,
-                fallback_preset=meta.get("fallback_preset"),
-                timeout_s=timeout_s,
-                ctx=ctx,
-                show_thinking=effective_show_thinking,
-                audio_parts=audio_parts,
-            )
-
-        raw_insp = run_bounded_inspection(
-            seeded_prompt,
-            query_fn=lambda sp: _inspect_query(sp, use_schema=False),
-            final_query_fn=(lambda sp: _inspect_query(sp, use_schema=True)) if json_schema is not None else None,
-            sandbox_root=sandbox_root_path,
-            models_ini=cfg.models_ini,
-            server_url=server_url,
-            api_key=cfg.api_key,
-            max_steps=max_inspect_steps,
-            max_file_bytes=cfg.max_file_bytes,
-            use_embeddings=use_embeddings,
-            include=include,
-            ignore=ignore,
-            gitignore_paths=gitignore_paths,
-            use_gitignore=use_gitignore,
-        )
-        cleaned_insp = clean_mcp_output(
-            raw_insp,
-            include_audit_notice=(json_schema is None and getattr(cfg, "include_audit_notice", True)),
-            show_thinking=effective_show_thinking,
-        )
-        if safe_out_path is not None and not cleaned_insp.startswith("Error:"):
-            cleaned_insp = _finalize_secret_output(cleaned_insp)
-            safe_out_path.parent.mkdir(parents=True, exist_ok=True)
-            encoded_bytes = cleaned_insp.encode("utf-8")
-            safe_out_path.write_bytes(encoded_bytes)
-            return f"Saved output ({len(encoded_bytes)} bytes) to {safe_out_path}"
-        return _finalize_secret_output(cleaned_insp)
-
-    if isinstance(prompt, list):
-        if not prompt or any(not isinstance(p, str) or not p.strip() for p in prompt):
-            return json.dumps({"error": "prompt list must be non-empty and contain only non-empty strings."})
-
-        slot_parallel = 1
-        if cfg.models_ini and Path(cfg.models_ini).is_file():
-            cp = configparser.ConfigParser(interpolation=None)
-            try:
-                cp.read(cfg.models_ini, encoding="utf-8")
-                raw_p = cp.get(preset, "parallel", fallback="") or cp.get("*", "parallel", fallback="1")
-                slot_parallel = max(1, int(raw_p))
-            except (configparser.Error, ValueError):
-                slot_parallel = 1
-        eff_parallel = max(1, min(parallel, slot_parallel) if parallel is not None else slot_parallel)
-
-        shared_prefix = ""
-        if (file_paths or search_query) and (search_query or not use_embeddings):
-            preset_ctx_size = _resolve_preset_ctx_size(cfg.models_ini, preset)
-            token_budget = max(512, min(cfg.max_total_chars // 4, preset_ctx_size - max_tokens - 256))
-            shared_prefix, tier_err = _assemble_tiered_context(
-                prompt="",
-                file_slices=None,
-                search_query=search_query,
-                file_paths=file_paths,
-                search_backend=cfg.search_backend,
-                ignore=ignore,
-                max_total_chars=cfg.max_total_chars,
-                token_budget=token_budget,
-                server_url=server_url,
-                api_key=cfg.api_key,
-                use_embeddings=use_embeddings,
-                embeddings_model=meta.get("embeddings_preset") or cfg.embeddings_preset,
-                system_prompt=effective_system_prompt,
-                max_tokens=max_tokens,
-                preset_ctx_size=preset_ctx_size,
-                sandbox_root=sandbox_root_path if eff_sandbox_str else None,
-                include=include,
-                gitignore_paths=gitignore_paths,
-                use_gitignore=use_gitignore,
-            )
-            if tier_err:
-                return json.dumps({"error": tier_err})
-
-        def _run_one(item: tuple[int, str]) -> dict[str, Any]:
-            idx, item_prompt = item
-            if (file_paths or search_query) and use_embeddings and not search_query:
-                preset_ctx_size = _resolve_preset_ctx_size(cfg.models_ini, preset)
-                token_budget = max(512, min(cfg.max_total_chars // 4, preset_ctx_size - max_tokens - 256))
-                full_p, t_err = _assemble_tiered_context(
-                    prompt=item_prompt,
-                    file_slices=None,
-                    search_query=None,
-                    file_paths=file_paths,
-                    search_backend=cfg.search_backend,
-                    ignore=ignore,
-                    max_total_chars=cfg.max_total_chars,
-                    token_budget=token_budget,
-                    server_url=server_url,
-                    api_key=cfg.api_key,
-                    use_embeddings=True,
-                    embeddings_model=meta.get("embeddings_preset") or cfg.embeddings_preset,
-                    system_prompt=effective_system_prompt,
-                    max_tokens=max_tokens,
-                    preset_ctx_size=preset_ctx_size,
-                    sandbox_root=sandbox_root_path if eff_sandbox_str else None,
-                    include=include,
-                    gitignore_paths=gitignore_paths,
-                    use_gitignore=use_gitignore,
+            if overflow_strategy == "error" and file_paths and len(full_prompt) > cfg.max_total_chars:
+                return _fmt_err(
+                    f"Error: Attached files exceed max_total_chars ({len(full_prompt)} > {cfg.max_total_chars}) "
+                    "with overflow_strategy='error'."
                 )
-                if t_err:
-                    return {"index": idx, "prompt": item_prompt, "ok": False, "output": t_err}
-            else:
-                full_p = f"{shared_prefix.rstrip()}\n\n{item_prompt}" if shared_prefix.strip() else item_prompt
-
-            raw_out = query_llama(
+            raw = query_llama(
                 model=preset,
                 system_prompt=effective_system_prompt,
-                prompt=full_p,
+                prompt=full_prompt,
                 max_tokens=max_tokens,
                 timeout=int(cfg.request_timeout_s),
                 image_data_uris=image_uris,
@@ -1350,64 +1440,119 @@ def ask_preset(
                 show_thinking=effective_show_thinking,
                 audio_parts=audio_parts,
             )
-            cleaned_out = clean_mcp_output(
-                raw_out,
+            cleaned = clean_mcp_output(
+                raw,
                 include_audit_notice=(json_schema is None and getattr(cfg, "include_audit_notice", True)),
                 show_thinking=effective_show_thinking,
             )
-            return {
-                "index": idx,
-                "prompt": item_prompt,
-                "ok": not cleaned_out.startswith("Error:"),
-                "output": cleaned_out,
-            }
+            if safe_out_path is not None and not cleaned.startswith("Error:"):
+                safe_out_path.parent.mkdir(parents=True, exist_ok=True)
+                encoded_bytes = cleaned.encode("utf-8")
+                safe_out_path.write_bytes(encoded_bytes)
+                return f"Saved output ({len(encoded_bytes)} bytes) to {safe_out_path}"
+            return _finalize_secret_output(cleaned)
 
-        from concurrent.futures import ThreadPoolExecutor
+        slice_prefix = ""
 
-        with ThreadPoolExecutor(max_workers=eff_parallel) as pool:
-            results = list(pool.map(_run_one, enumerate(prompt)))
-        payload_json = _finalize_secret_output(
-            json.dumps({"preset": preset, "parallel": eff_parallel, "results": results}, indent=2)
-        )
-        if safe_out_path is not None:
-            safe_out_path.parent.mkdir(parents=True, exist_ok=True)
-            encoded_bytes = payload_json.encode("utf-8")
-            safe_out_path.write_bytes(encoded_bytes)
-            return f"Saved output ({len(encoded_bytes)} bytes) to {safe_out_path}"
-        return payload_json
+        if search_query:
+            from llama_mcp_bridge.discovery import search_keyword_slices
 
-    if (search_query or file_paths) and overflow_strategy != "chunk":
-        preset_ctx_size = _resolve_preset_ctx_size(cfg.models_ini, preset)
-        token_budget = max(512, min(cfg.max_total_chars // 4, preset_ctx_size - max_tokens - 256))
-        full_prompt, tier_err = _assemble_tiered_context(
-            prompt=prompt,
-            file_slices=None,
-            search_query=search_query,
-            file_paths=file_paths,
-            search_backend=cfg.search_backend,
-            ignore=ignore,
-            max_total_chars=cfg.max_total_chars,
-            token_budget=token_budget,
-            server_url=server_url,
-            api_key=cfg.api_key,
-            use_embeddings=use_embeddings,
-            embeddings_model=meta.get("embeddings_preset") or cfg.embeddings_preset,
-            system_prompt=effective_system_prompt,
-            max_tokens=max_tokens,
-            preset_ctx_size=preset_ctx_size,
-            sandbox_root=sandbox_root_path if eff_sandbox_str else None,
-            include=include,
-            gitignore_paths=gitignore_paths,
-            use_gitignore=use_gitignore,
-            overflow_strategy=overflow_strategy,
-        )
-        if tier_err:
-            return tier_err
-        if overflow_strategy == "error" and file_paths and len(full_prompt) > cfg.max_total_chars:
-            return _fmt_err(
-                f"Error: Attached files exceed max_total_chars ({len(full_prompt)} > {cfg.max_total_chars}) "
-                "with overflow_strategy='error'."
+            search_roots = (
+                [Path(p).expanduser() for p in file_paths]
+                if file_paths
+                else ([sandbox_root_path] if eff_sandbox_str else [Path(cfg.workspace or ".")])
             )
+            search_ctx, _ = search_keyword_slices(
+                search_query,
+                search_roots,
+                backend=cfg.search_backend,
+                max_total_chars=cfg.max_total_chars,
+                ignore_patterns=ignore,
+            )
+            if search_ctx:
+                slice_prefix = f"{slice_prefix}\n\n{search_ctx}" if slice_prefix else search_ctx
+
+        effective_prompt = f"{slice_prefix}\n\n{prompt}" if slice_prefix else prompt
+
+        if overflow_strategy == "chunk" and file_paths:
+            from llama_mcp_bridge.discovery import chunk_files_for_budget
+
+            chunk_prompts, err = chunk_files_for_budget(
+                prompt,
+                file_paths,
+                ignore=ignore,
+                include=include,
+                use_gitignore=use_gitignore,
+                gitignore_paths=gitignore_paths,
+                server_url=server_url,
+                api_key=cfg.api_key,
+                sandbox_root=sandbox_root_path if eff_sandbox_str else None,
+            )
+            if err:
+                return err
+            if len(chunk_prompts) > 1:
+                chunk_outputs: list[str] = []
+                for idx, cp_prompt in enumerate(chunk_prompts, start=1):
+                    raw_chunk = query_llama(
+                        model=preset,
+                        system_prompt=effective_system_prompt,
+                        prompt=cp_prompt,
+                        max_tokens=max_tokens,
+                        timeout=int(cfg.request_timeout_s),
+                        image_data_uris=image_uris,
+                        json_schema=json_schema,
+                        stream=stream,
+                        timeout_s=timeout_s,
+                        ctx=ctx,
+                        show_thinking=False,
+                    )
+                    if raw_chunk.startswith("Error:"):
+                        return raw_chunk
+                    chunk_outputs.append(
+                        f"[Chunk {idx}/{len(chunk_prompts)}]\n"
+                        f"{clean_mcp_output(raw_chunk, include_audit_notice=False)}"
+                    )
+                combined_prompt = (
+                    f"Synthesise the following {len(chunk_outputs)} partial analyses into a single "
+                    f"coherent answer for the original task.\n\nOriginal Task:\n{prompt}\n\n"
+                    + "\n\n".join(chunk_outputs)
+                )
+                raw = query_llama(
+                    model=preset,
+                    system_prompt=effective_system_prompt,
+                    prompt=combined_prompt,
+                    max_tokens=max_tokens,
+                    timeout=int(cfg.request_timeout_s),
+                    json_schema=json_schema,
+                    stream=stream,
+                    timeout_s=timeout_s,
+                    ctx=ctx,
+                    show_thinking=effective_show_thinking,
+                )
+                return _finalize_secret_output(
+                    clean_mcp_output(
+                        raw,
+                        include_audit_notice=(json_schema is None and getattr(cfg, "include_audit_notice", True)),
+                        show_thinking=effective_show_thinking,
+                        secret_vault=_secret_vault,
+                    )
+                )
+            full_prompt = chunk_prompts[0]
+        else:
+            full_prompt, err = _build_prompt_with_files(
+                effective_prompt,
+                file_paths,
+                ignore=ignore,
+                include=include,
+                use_gitignore=use_gitignore,
+                gitignore_paths=gitignore_paths,
+                overflow_strategy=overflow_strategy,
+                server_url=server_url,
+                api_key=cfg.api_key,
+            )
+            if err:
+                return err
+
         raw = query_llama(
             model=preset,
             system_prompt=effective_system_prompt,
@@ -1417,16 +1562,17 @@ def ask_preset(
             image_data_uris=image_uris,
             json_schema=json_schema,
             stream=stream,
-            fallback_preset=meta.get("fallback_preset"),
             timeout_s=timeout_s,
             ctx=ctx,
             show_thinking=effective_show_thinking,
             audio_parts=audio_parts,
+            fallback_preset=meta.get("fallback_preset"),
         )
         cleaned = clean_mcp_output(
             raw,
             include_audit_notice=(json_schema is None and getattr(cfg, "include_audit_notice", True)),
             show_thinking=effective_show_thinking,
+            secret_vault=_secret_vault,
         )
         if safe_out_path is not None and not cleaned.startswith("Error:"):
             safe_out_path.parent.mkdir(parents=True, exist_ok=True)
@@ -1434,135 +1580,6 @@ def ask_preset(
             safe_out_path.write_bytes(encoded_bytes)
             return f"Saved output ({len(encoded_bytes)} bytes) to {safe_out_path}"
         return _finalize_secret_output(cleaned)
-
-    slice_prefix = ""
-
-    if search_query:
-        from llama_mcp_bridge.discovery import search_keyword_slices
-
-        search_roots = (
-            [Path(p).expanduser() for p in file_paths]
-            if file_paths
-            else ([sandbox_root_path] if eff_sandbox_str else [Path(cfg.workspace or ".")])
-        )
-        search_ctx, _ = search_keyword_slices(
-            search_query,
-            search_roots,
-            backend=cfg.search_backend,
-            max_total_chars=cfg.max_total_chars,
-            ignore_patterns=ignore,
-        )
-        if search_ctx:
-            slice_prefix = f"{slice_prefix}\n\n{search_ctx}" if slice_prefix else search_ctx
-
-    effective_prompt = f"{slice_prefix}\n\n{prompt}" if slice_prefix else prompt
-
-    if overflow_strategy == "chunk" and file_paths:
-        from llama_mcp_bridge.discovery import chunk_files_for_budget
-
-        chunk_prompts, err = chunk_files_for_budget(
-            prompt,
-            file_paths,
-            ignore=ignore,
-            include=include,
-            use_gitignore=use_gitignore,
-            gitignore_paths=gitignore_paths,
-            server_url=server_url,
-            api_key=cfg.api_key,
-            sandbox_root=sandbox_root_path if eff_sandbox_str else None,
-        )
-        if err:
-            return err
-        if len(chunk_prompts) > 1:
-            chunk_outputs: list[str] = []
-            for idx, cp_prompt in enumerate(chunk_prompts, start=1):
-                raw_chunk = query_llama(
-                    model=preset,
-                    system_prompt=effective_system_prompt,
-                    prompt=cp_prompt,
-                    max_tokens=max_tokens,
-                    timeout=int(cfg.request_timeout_s),
-                    image_data_uris=image_uris,
-                    json_schema=json_schema,
-                    stream=stream,
-                    timeout_s=timeout_s,
-                    ctx=ctx,
-                    show_thinking=False,
-                )
-                if raw_chunk.startswith("Error:"):
-                    return raw_chunk
-                chunk_outputs.append(
-                    f"[Chunk {idx}/{len(chunk_prompts)}]\n"
-                    f"{clean_mcp_output(raw_chunk, include_audit_notice=False)}"
-                )
-            combined_prompt = (
-                f"Synthesise the following {len(chunk_outputs)} partial analyses into a single "
-                f"coherent answer for the original task.\n\nOriginal Task:\n{prompt}\n\n"
-                + "\n\n".join(chunk_outputs)
-            )
-            raw = query_llama(
-                model=preset,
-                system_prompt=effective_system_prompt,
-                prompt=combined_prompt,
-                max_tokens=max_tokens,
-                timeout=int(cfg.request_timeout_s),
-                json_schema=json_schema,
-                stream=stream,
-                timeout_s=timeout_s,
-                ctx=ctx,
-                show_thinking=effective_show_thinking,
-            )
-            return _finalize_secret_output(
-                clean_mcp_output(
-                    raw,
-                    include_audit_notice=(json_schema is None and getattr(cfg, "include_audit_notice", True)),
-                    show_thinking=effective_show_thinking,
-                    secret_vault=_secret_vault,
-                )
-            )
-        full_prompt = chunk_prompts[0]
-    else:
-        full_prompt, err = _build_prompt_with_files(
-            effective_prompt,
-            file_paths,
-            ignore=ignore,
-            include=include,
-            use_gitignore=use_gitignore,
-            gitignore_paths=gitignore_paths,
-            overflow_strategy=overflow_strategy,
-            server_url=server_url,
-            api_key=cfg.api_key,
-        )
-        if err:
-            return err
-
-    raw = query_llama(
-        model=preset,
-        system_prompt=effective_system_prompt,
-        prompt=full_prompt,
-        max_tokens=max_tokens,
-        timeout=int(cfg.request_timeout_s),
-        image_data_uris=image_uris,
-        json_schema=json_schema,
-        stream=stream,
-        timeout_s=timeout_s,
-        ctx=ctx,
-        show_thinking=effective_show_thinking,
-        audio_parts=audio_parts,
-        fallback_preset=meta.get("fallback_preset"),
-    )
-    cleaned = clean_mcp_output(
-        raw,
-        include_audit_notice=(json_schema is None and getattr(cfg, "include_audit_notice", True)),
-        show_thinking=effective_show_thinking,
-        secret_vault=_secret_vault,
-    )
-    if safe_out_path is not None and not cleaned.startswith("Error:"):
-        safe_out_path.parent.mkdir(parents=True, exist_ok=True)
-        encoded_bytes = cleaned.encode("utf-8")
-        safe_out_path.write_bytes(encoded_bytes)
-        return f"Saved output ({len(encoded_bytes)} bytes) to {safe_out_path}"
-    return _finalize_secret_output(cleaned)
 
 
 @mcp.tool(annotations=_READONLY_ANNOTATIONS)
@@ -1769,11 +1786,16 @@ def main() -> None:
         return
     _register_configured_tools()
     if cfg.enterprise_mode:
+        from llama_mcp_bridge.enterprise.admin_cli import _resolve_key
         from llama_mcp_bridge.enterprise.policy import evaluate_integrity_policy
 
+        ratchet_path = Path(cfg.workspace) / "integrity_ratchet.json"
+        signing_key = _resolve_key(None) if ratchet_path.is_file() else None
         decision = evaluate_integrity_policy(
             getattr(cfg, "integrity_mode", "none"),
-            external_floor=args.min_integrity_mode or getattr(cfg, "min_integrity_mode", None),
+            external_floor=args.min_integrity_mode or getattr(cfg, "min_integrity_mode", None) or None,
+            ratchet_path=ratchet_path if signing_key is not None else None,
+            key=signing_key,
         )
         if decision.quarantined:
             _LOGGER.error("Fail-closed policy gate blocked startup: %s", decision.reason)

@@ -23,7 +23,7 @@ def test_load_secret_slice_symlinks_out_of_sandbox_and_ranges(tmp_path: Path) ->
     outside_dir = tmp_path / "outside"
     outside_dir.mkdir()
     secret_file = outside_dir / ".env.prod"
-    secret_file.write_text("LINE1=a\nLINE2=b\nLINE3=c\nLINE4=d\n", encoding="utf-8")
+    secret_file.write_text("LINE1=a\nLINE2=b\nLINE3=c\nLINE4=d\n", encoding="utf-8", newline="\n")
 
     # Symlink inside workspace pointing outside
     link = ws / ".env"

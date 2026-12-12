@@ -211,6 +211,9 @@ def load_config(explicit_dir: Path | str | None = None) -> BridgeConfig:
         config.enterprise_mode = True
     if env_tenant:
         config.tenant = env_tenant
+    env_min_integrity = os.environ.get("LLAMA_MCP_MIN_INTEGRITY_MODE", "").strip()
+    if env_min_integrity:
+        config.min_integrity_mode = env_min_integrity
 
     if (config.audit_enabled or config.audit_log or config.shared_models_dir or config.tenant) and not config.enterprise_mode:
         raise ValueError(
