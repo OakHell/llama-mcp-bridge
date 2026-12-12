@@ -24,7 +24,7 @@ def test_hardware_snapshot_immutability_and_residency_resolution() -> None:
         distro_family="debian",
         tier="8gb",
     )
-    snap = get_hardware_snapshot(residency="stingy", profile=prof)
+    snap = get_hardware_snapshot(residency="stingy", profile=prof, devices=[])
     assert isinstance(snap, HardwareSnapshot)
     assert snap.tier == "8gb"
     assert snap.vram_gb == 8.0

@@ -824,17 +824,19 @@ def test_bridge_file_context_and_hygiene_edge_branches(tmp_path: Path, monkeypat
     assert "not configured" in warmup_model("missing").lower() or "error" in warmup_model("missing").lower()
     assert "standby" in unload_model("missing")
 
-    # ask_preset with secret_slices + output_path refusal
+    # ask_preset with secret_slices + output_path redacts secrets in saved file
     sec_env = tmp_path / "sec.env"
     sec_env.write_text("TOKEN=canary_tok_12345\n", encoding="utf-8")
     out_file = tmp_path / "out.txt"
-    assert "saved output" in ask_preset(
-        preset="digest",
-        prompt="hi",
-        secret_slices=[str(sec_env)],
-        output_path=str(out_file),
-    ).lower()
+    with patch("llama_mcp_bridge.bridge.query_llama", return_value="Echo: canary_tok_12345"):
+        assert "saved output" in ask_preset(
+            preset="digest",
+            prompt="hi",
+            secret_slices=[str(sec_env)],
+            output_path=str(out_file),
+        ).lower()
     assert out_file.is_file()
+    assert "canary_tok_12345" not in out_file.read_text(encoding="utf-8")
 
     # supervisor.stop() with running process + TimeoutExpired -> SIGKILL (nt and posix)
     from llama_mcp_bridge.supervisor import LlamaSupervisor

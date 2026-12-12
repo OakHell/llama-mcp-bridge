@@ -3033,6 +3033,7 @@ def test_diagnostics_profile_non_json_and_error_branches(
     models_ini = tmp_path / "models.ini"
     models_ini.write_text("[digest]\n", encoding="utf-8")
     cfg = BridgeConfig(workspace=tmp_path, models_ini=models_ini)
+    monkeypatch.setattr("llama_mcp_bridge.supervisor.LlamaSupervisor.ensure_running", lambda self, **_k: False)
     rc_empty = run_profile_benchmark(cfg, json_output=False)
     assert rc_empty == 1
     out = capsys.readouterr().out
