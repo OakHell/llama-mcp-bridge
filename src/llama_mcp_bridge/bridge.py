@@ -1350,6 +1350,11 @@ def ask_preset(
         )
         if tier_err:
             return tier_err
+        if overflow_strategy == "error" and file_paths and len(full_prompt) > cfg.max_total_chars:
+            return _fmt_err(
+                f"Error: Attached files exceed max_total_chars ({len(full_prompt)} > {cfg.max_total_chars}) "
+                "with overflow_strategy='error'."
+            )
         raw = query_llama(
             model=preset,
             system_prompt=effective_system_prompt,
@@ -1702,6 +1707,16 @@ def main() -> None:
         )
         return
     _register_configured_tools()
+    if cfg.enterprise_mode:
+        from llama_mcp_bridge.enterprise.policy import evaluate_integrity_policy
+
+        decision = evaluate_integrity_policy(
+            getattr(cfg, "integrity_mode", "none"),
+            external_floor=args.min_integrity_mode or getattr(cfg, "min_integrity_mode", None),
+        )
+        if decision.quarantined:
+            _LOGGER.error("Fail-closed policy gate blocked startup: %s", decision.reason)
+            raise SystemExit(1)
     metrics_port = args.metrics_port or cfg.metrics_port or (9090 if args.metrics else 0)
     if metrics_port > 0:
         start_metrics_server(metrics_port, METRICS, host=cfg.host, enterprise_mode=cfg.enterprise_mode)
@@ -1813,13 +1828,15 @@ def unload_model(
     cfg = load_config()
     if not _is_preset_allowed(preset, cfg):
         return json.dumps({"ok": False, "preset": preset, "error": f"Access denied for preset '{preset}'."})
-    _get_lease_tracker().release(preset)
     headers = build_auth_headers(cfg.api_key)
     base = f"http://{cfg.host}:{cfg.port}"
     try:
         r = requests.post(f"{base}/models/unload", json={"model": preset}, headers=headers, timeout=10)
+        if r.status_code < 400:
+            _get_lease_tracker().release(preset)
         return json.dumps({"ok": r.status_code < 400, "preset": preset, "status_code": r.status_code})
     except requests.ConnectionError:
+        _get_lease_tracker().release(preset)
         return json.dumps({"ok": True, "preset": preset, "status": "standby"})
     except requests.RequestException as exc:
         return json.dumps({"ok": False, "preset": preset, "error": str(exc)})
