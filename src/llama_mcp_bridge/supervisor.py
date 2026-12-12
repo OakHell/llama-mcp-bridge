@@ -719,10 +719,9 @@ class ModelLeaseTracker:
                 idle_candidates.sort()
                 _, victim = idle_candidates[0]
 
-            if not unload_fn(victim):
-                return False, f"Failed to evict idle preset '{victim}' to free a slot."
+                if not unload_fn(victim):
+                    return False, f"Failed to evict idle preset '{victim}' to free a slot."
 
-            with self._lock:
                 self._leases.pop(victim, None)
                 self._loaded_order.pop(victim, None)
                 loaded_models.discard(victim)

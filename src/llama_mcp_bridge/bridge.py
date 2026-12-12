@@ -137,16 +137,16 @@ def check_and_reload_models_ini(ctx: Any = None, target_mcp: FastMCP | None = No
         except OSError:
             snap = _snapshot_models_ini(ini_path)
         if _MODELS_INI_STATE is None:
-            _MODELS_INI_STATE = snap
             if ini_path.is_file():
                 materialize_server_models_ini(ini_path)
+            _MODELS_INI_STATE = snap
             return False
         if snap == _MODELS_INI_STATE:
             return False
-        _MODELS_INI_STATE = snap
         invalidate_models_ini_snapshot(ini_path)
         if ini_path.is_file():
             materialize_server_models_ini(ini_path)
+        _MODELS_INI_STATE = snap
     _register_configured_tools(target_mcp)
     session = getattr(ctx, "session", None)
     sender = getattr(session, "send_tool_list_changed", None) or getattr(ctx, "send_tool_list_changed", None)
@@ -805,9 +805,10 @@ def _assemble_tiered_context(
 
     # Tier 2: search_keyword_slices only when eff_search_query is set and unsliced_paths is empty
     if eff_search_query and not unsliced_paths and used_ctx_tokens < eff_budget:
+        search_roots = [sandbox_root] if sandbox_root is not None else [Path(".")]
         t2_ctx, _ = search_keyword_slices(
             eff_search_query,
-            [Path(".")],
+            search_roots,
             backend=search_backend,
             max_total_chars=max_total_chars,
             ignore_patterns=ignore,
@@ -1205,6 +1206,7 @@ def ask_preset(
             show_thinking=effective_show_thinking,
         )
         if safe_out_path is not None and not cleaned_insp.startswith("Error:"):
+            cleaned_insp = _finalize_secret_output(cleaned_insp)
             safe_out_path.parent.mkdir(parents=True, exist_ok=True)
             encoded_bytes = cleaned_insp.encode("utf-8")
             safe_out_path.write_bytes(encoded_bytes)
@@ -1316,13 +1318,15 @@ def ask_preset(
 
         with ThreadPoolExecutor(max_workers=eff_parallel) as pool:
             results = list(pool.map(_run_one, enumerate(prompt)))
-        payload_json = json.dumps({"preset": preset, "parallel": eff_parallel, "results": results}, indent=2)
+        payload_json = _finalize_secret_output(
+            json.dumps({"preset": preset, "parallel": eff_parallel, "results": results}, indent=2)
+        )
         if safe_out_path is not None:
             safe_out_path.parent.mkdir(parents=True, exist_ok=True)
             encoded_bytes = payload_json.encode("utf-8")
             safe_out_path.write_bytes(encoded_bytes)
             return f"Saved output ({len(encoded_bytes)} bytes) to {safe_out_path}"
-        return _finalize_secret_output(payload_json)
+        return payload_json
 
     if (search_query or file_paths) and overflow_strategy != "chunk":
         preset_ctx_size = _resolve_preset_ctx_size(cfg.models_ini, preset)
