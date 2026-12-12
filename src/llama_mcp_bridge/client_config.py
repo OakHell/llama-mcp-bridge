@@ -195,19 +195,21 @@ def _cleanup_harness_mcp_configs(dry_run: bool = False) -> list[Path]:
             continue
         if not isinstance(data, dict):
             continue
+        changed = False
         for top_key in ("mcpServers", "context_servers"):
             servers = data.get(top_key)
             if not isinstance(servers, dict) or "local-ai" not in servers:
                 continue
+            changed = True
+            if not dry_run:
+                del servers["local-ai"]
+                if not servers:
+                    del data[top_key]
+        if changed:
             if dry_run:
                 print(f"[DRY-RUN] Would remove 'local-ai' from {cfg_file}")
-                updated.append(cfg_file)
-                break
-            del servers["local-ai"]
-            if not servers:
-                del data[top_key]
-            cfg_file.write_text(json.dumps(data, indent=2) + "\n", encoding="utf-8")
-            print(f"Removed 'local-ai' from {cfg_file}")
+            else:
+                cfg_file.write_text(json.dumps(data, indent=2) + "\n", encoding="utf-8")
+                print(f"Removed 'local-ai' from {cfg_file}")
             updated.append(cfg_file)
-            break
     return updated

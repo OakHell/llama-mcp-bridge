@@ -62,15 +62,15 @@ def _resolve_skill_destinations(
         return [work / ".agents" / "skills" / "llama-mcp-setup" / "SKILL.md"]
     if norm == "auto":
         found: list[Path] = []
-        if (home / ".claude").exists():
+        if (home / ".claude").is_dir():
             found.append(home / ".claude" / "skills" / "llama-mcp-setup" / "SKILL.md")
-        if (home / ".gemini" / "config").exists():
+        if (home / ".gemini" / "config").is_dir():
             found.append(home / ".gemini" / "config" / "skills" / "llama-mcp-setup" / "SKILL.md")
-        if (home / ".gemini" / "antigravity").exists():
+        if (home / ".gemini" / "antigravity").is_dir():
             found.append(home / ".gemini" / "antigravity" / "skills" / "llama-mcp-setup" / "SKILL.md")
-        if (home / ".gemini").exists():
+        if (home / ".gemini").is_dir():
             found.append(home / ".gemini" / "skills" / "llama-mcp-setup" / "SKILL.md")
-        if (home / ".cursor").exists():
+        if (home / ".cursor").is_dir():
             found.append(home / ".cursor" / "skills" / "llama-mcp-setup" / "SKILL.md")
         if not found:
             found.append(work / ".agents" / "skills" / "llama-mcp-setup" / "SKILL.md")
