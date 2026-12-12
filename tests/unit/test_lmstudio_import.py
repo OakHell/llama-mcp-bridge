@@ -242,7 +242,7 @@ def test_ollama_import_helpers_system_layer_and_missing_projector(tmp_path: Path
     assert len(rep.imported) == 1
 
 
-def test_wave3_lmstudio_shard_validation_and_hygiene_redaction(tmp_path: Path) -> None:
+def test_lmstudio_shard_validation_and_hygiene_redaction(tmp_path: Path) -> None:
     """Cover lmstudio_import incomplete shard/ambiguous mmproj/stem collision and hygiene early-return redaction."""
     from llama_mcp_bridge.hardware import SystemProfile
     from llama_mcp_bridge.hygiene import clean_mcp_output

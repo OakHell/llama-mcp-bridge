@@ -922,7 +922,7 @@ def test_gguf_tokenizer_and_block_count_bounds(tmp_path: Path) -> None:
         parse_gguf_header(too_many)
 
 
-def test_wave3_spark_unified_memory_and_egpu_selection(monkeypatch: pytest.MonkeyPatch) -> None:
+def test_spark_unified_memory_and_egpu_selection(monkeypatch: pytest.MonkeyPatch) -> None:
     """_probe_nvidia handles DGX Spark GB10 / RTX Spark unified memory and prefers highest-VRAM eGPU."""
     from types import SimpleNamespace
 

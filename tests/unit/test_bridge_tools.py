@@ -1026,7 +1026,7 @@ def test_supervisor_health_status_and_stderr_branches(
         assert sup.get_stderr_tail() == ""
 
 
-def test_wave2_sandbox_containment_and_loopback_secret_rejection(tmp_path: Path, monkeypatch) -> None:
+def test_sandbox_containment_and_loopback_secret_rejection(tmp_path: Path, monkeypatch) -> None:
     """Caller sandbox_root cannot escape operator sandbox_root, and secret_slices reject non-loopback hosts."""
     from llama_mcp_bridge.bridge import _contain_caller_sandbox_root, ask_preset, search_files
     from llama_mcp_bridge.sandbox import SandboxViolationError
@@ -1061,7 +1061,7 @@ def test_wave2_sandbox_containment_and_loopback_secret_rejection(tmp_path: Path,
     assert "non-loopback" in err_sec.lower()
 
 
-def test_wave2_credentialed_non_loopback_http_rejected(tmp_path: Path, monkeypatch) -> None:
+def test_credentialed_non_loopback_http_rejected(tmp_path: Path, monkeypatch) -> None:
     """query_llama refuses to send API credentials over plain HTTP to a non-loopback host."""
     from llama_mcp_bridge.bridge import query_llama
 
@@ -1083,7 +1083,7 @@ def test_wave2_credentialed_non_loopback_http_rejected(tmp_path: Path, monkeypat
     assert "unencrypted http" in res.lower()
 
 
-def test_wave2_sandbox_slices_overflow_error_and_verified_tools(tmp_path: Path, monkeypatch) -> None:
+def test_sandbox_slices_overflow_error_and_verified_tools(tmp_path: Path, monkeypatch) -> None:
     """Verify sandboxed slices/chunks, overflow_strategy='error', and verified-bytes custom_tools loading."""
     from llama_mcp_bridge.bridge import _assemble_tiered_context
     from llama_mcp_bridge.custom_tools import CustomToolError, load_custom_tools
