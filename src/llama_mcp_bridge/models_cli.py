@@ -631,8 +631,7 @@ def main() -> None:
         else:
             pruned = prune_dangling_model_links(models_dir)
             print(f"Pruned {len(pruned)} dangling model symlink(s).")
-        if args.action == "list" and not args.presets:
-            return
+        return
 
     add_targets = args.add_flag or (args.presets if args.action == "add" else None)
     remove_targets = args.remove_flag or (args.presets if args.action == "remove" else None)

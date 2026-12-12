@@ -61,6 +61,13 @@ def resolve_effective_integrity_mode(
     return max(candidates, key=lambda m: _MODE_RANK[m])
 
 
+def default_integrity_ratchet_path(base_dir: Path | None = None) -> Path:
+    """Return the canonical integrity ratchet anchor path under *base_dir* (or config home)."""
+    from llama_mcp_bridge.config import get_config_home
+
+    return (base_dir if base_dir is not None else get_config_home()) / "integrity_ratchet.json"
+
+
 def _read_ratchet_hwm(ratchet_path: Path, key: bytes) -> str | None:
     if not ratchet_path.is_file():
         return None

@@ -189,6 +189,8 @@ def build_ignore_matcher(
             if not is_dir:
                 anc = resolved.parent
                 while anc != sb and _is_within_root(anc, sb):
+                    if (anc / ".git").exists():
+                        break
                     if _is_ignored(anc, is_dir=True):
                         return True
                     anc = anc.parent

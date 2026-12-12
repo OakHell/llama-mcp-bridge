@@ -1052,7 +1052,8 @@ def main() -> None:
         verify_failed = False
         if args.dry_run:
             target_tier = args.tier or "all"
-            print(f"[DRY-RUN] Would verify Hugging Face model URLs for tier={target_tier} (max_workers={args.max_workers}).")
+            if not args.json:
+                print(f"[DRY-RUN] Would verify Hugging Face model URLs for tier={target_tier} (max_workers={args.max_workers}).")
         else:
             cfg = load_config()
             cache_path = Path(cfg.workspace) / ".cache" / "verify_models.json"

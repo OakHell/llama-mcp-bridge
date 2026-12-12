@@ -1196,17 +1196,19 @@ def _load_scoped_tools(
     from llama_mcp_bridge.custom_tools import CustomToolRegistry, load_custom_tools
     from llama_mcp_bridge.enterprise.policy import evaluate_integrity_policy
 
+    cfg_mode = getattr(load_config(), "integrity_mode", "none")
+    resolved_mode = os.environ.get("LLAMA_MCP_INTEGRITY_MODE") or cfg_mode
     if os.environ.get("LLAMA_MCP_ENTERPRISE") == "1":
-        cfg_mode = getattr(load_config(), "integrity_mode", "none")
         decision = evaluate_integrity_policy(
-            os.environ.get("LLAMA_MCP_INTEGRITY_MODE") or cfg_mode,
+            resolved_mode,
             external_floor=os.environ.get("LLAMA_MCP_MIN_INTEGRITY_MODE") or None,
         )
         if decision.quarantined:
             return CustomToolRegistry({})
+        resolved_mode = decision.effective_mode
 
     ini_path = tools_ini if tools_ini is not None else (workspace / "tools.ini")
-    all_tools = load_custom_tools(ini_path)
+    all_tools = load_custom_tools(ini_path, integrity_mode=resolved_mode)
     allow_set = set(allowed_tools) if allowed_tools else None
     scoped = {
         name: spec

@@ -136,29 +136,41 @@ def main(argv: list[str] | None = None) -> int:
         if not ok:
             print(f"Refusing mode change: chain verification failed ({msg}).", file=sys.stderr)
             return 1
+        from llama_mcp_bridge.enterprise.tenant import advisory_file_lock
+
         target_mode = normalise_integrity_mode(args.mode)
         ratchet_p = Path(args.ratchet) if args.ratchet else None
-        prev_ratchet: bytes | None = ratchet_p.read_bytes() if (ratchet_p is not None and ratchet_p.is_file()) else None
-        res = evaluate_integrity_policy(
-            target_mode,
-            ratchet_path=args.ratchet,
-            key=key,
-            signed_downgrade=True,
-            ledger=ledger,
-        )
-        if res.quarantined or res.effective_mode != target_mode:
-            print(
-                f"Error: Integrity mode transition to '{target_mode}' was not applied "
-                f"(effective={res.effective_mode}, quarantined={res.quarantined}: {res.reason}).",
-                file=sys.stderr,
+        lock_target = ratchet_p.with_suffix(".lock") if ratchet_p is not None else ledger.ledger_path.with_suffix(".lock")
+        with advisory_file_lock(lock_target):
+            prev_ratchet: bytes | None = ratchet_p.read_bytes() if (ratchet_p is not None and ratchet_p.is_file()) else None
+            res = evaluate_integrity_policy(
+                target_mode,
+                ratchet_path=args.ratchet,
+                key=key,
+                signed_downgrade=True,
+                ledger=ledger,
             )
-            return 1
-        try:
-            ledger.append("integrity_mode_transition", {"mode": res.effective_mode})
-        except OSError:
-            if ratchet_p is not None and prev_ratchet is not None:
-                ratchet_p.write_bytes(prev_ratchet)
-            raise
+            if res.quarantined or res.effective_mode != target_mode:
+                print(
+                    f"Error: Integrity mode transition to '{target_mode}' was not applied "
+                    f"(effective={res.effective_mode}, quarantined={res.quarantined}: {res.reason}).",
+                    file=sys.stderr,
+                )
+                return 1
+            written_ratchet: bytes | None = (
+                ratchet_p.read_bytes() if (ratchet_p is not None and ratchet_p.is_file()) else None
+            )
+            try:
+                ledger.append("integrity_mode_transition", {"mode": res.effective_mode})
+            except OSError:
+                if (
+                    ratchet_p is not None
+                    and prev_ratchet is not None
+                    and ratchet_p.is_file()
+                    and ratchet_p.read_bytes() == written_ratchet
+                ):
+                    ratchet_p.write_bytes(prev_ratchet)
+                raise
         print(f"Integrity mode set to {res.effective_mode}.")
         return 0
 

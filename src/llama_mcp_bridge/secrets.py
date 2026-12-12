@@ -65,7 +65,7 @@ def load_secret_slice(
         raw_bytes = fh.read(max_bytes + 1)
     if len(raw_bytes) > max_bytes:
         raise ValueError(f"Secret file exceeds 2 MiB safety limit: {raw_path}")
-    content = raw_bytes.decode("utf-8", errors="replace")
+    content = raw_bytes.decode("utf-8", errors="replace").replace("\r\n", "\n").replace("\r", "\n")
     if start_line is None and end_line is None:
         return content
     lines = content.splitlines(keepends=True)
@@ -110,8 +110,7 @@ def _derive_variants(secret: str) -> list[str]:
 
     # 1. Exact prefix/suffix slices (>= 8 chars, or 7 chars when >= 3 char classes), bounded for long secrets
     if 7 <= len(secret) <= 256 and not _DELIM_SPLIT_RE.search(secret):
-        lengths = set(range(7, min(len(secret), 25))) | set(range(max(7, len(secret) - 16), len(secret)))
-        for length in lengths:
+        for length in range(7, len(secret)):
             pref = secret[:length]
             if len(set(pref)) >= 3 and (length >= 8 or _char_classes(pref) >= 3):
                 variants.add(pref)

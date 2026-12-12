@@ -158,12 +158,16 @@ def validate_tool_arguments(
     return resolved_args
 
 
-def load_custom_tools(tools_ini: Path) -> dict[str, CustomToolSpec]:
+def load_custom_tools(tools_ini: Path, *, integrity_mode: str | None = None) -> dict[str, CustomToolSpec]:
     """Load ``[tool:<name>]`` definitions from *tools_ini*."""
     if not tools_ini.is_file():
         return {}
-    integrity_mode = os.environ.get("LLAMA_MCP_INTEGRITY_MODE", "none").strip().lower()
-    if integrity_mode in ("static", "chained"):
+    eff_mode = (
+        integrity_mode
+        if integrity_mode is not None
+        else os.environ.get("LLAMA_MCP_INTEGRITY_MODE", "none")
+    ).strip().lower()
+    if eff_mode in ("static", "chained"):
         import configparser
 
         from llama_mcp_bridge.signing import read_and_verify_raw_bytes

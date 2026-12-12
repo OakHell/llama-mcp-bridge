@@ -150,7 +150,7 @@ def _load_ini_config(config_path: Path) -> dict[str, str]:
     return config_dict
 
 
-_CONFIG_CACHE: dict[tuple[str, int | None, bytes | None, str, str, str, str], BridgeConfig] = {}
+_CONFIG_CACHE: dict[tuple[str, int | None, bytes | None, str, str, str, str, str], BridgeConfig] = {}
 
 
 def load_config(explicit_dir: Path | str | None = None) -> BridgeConfig:
@@ -171,7 +171,17 @@ def load_config(explicit_dir: Path | str | None = None) -> BridgeConfig:
     env_api_key = os.environ.get("LLAMA_MCP_API_KEY", "").strip()
     env_enterprise = os.environ.get("LLAMA_MCP_ENTERPRISE", "").strip()
     env_tenant = os.environ.get("LLAMA_MCP_TENANT", "").strip()
-    cache_key = (str(config_home), ini_mtime_ns, ini_bytes, sys.platform, env_api_key, env_enterprise, env_tenant)
+    env_min_integrity = os.environ.get("LLAMA_MCP_MIN_INTEGRITY_MODE", "").strip().lower()
+    cache_key = (
+        str(config_home),
+        ini_mtime_ns,
+        ini_bytes,
+        sys.platform,
+        env_api_key,
+        env_enterprise,
+        env_tenant,
+        env_min_integrity,
+    )
     if cache_key in _CONFIG_CACHE:
         return replace(_CONFIG_CACHE[cache_key])
 

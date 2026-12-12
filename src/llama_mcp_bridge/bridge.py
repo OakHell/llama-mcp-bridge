@@ -1383,9 +1383,19 @@ def ask_preset(
 
             with ThreadPoolExecutor(max_workers=eff_parallel) as pool:
                 results = list(pool.map(_run_one, enumerate(prompt)))
-            payload_json = _finalize_secret_output(
-                json.dumps({"preset": preset, "parallel": eff_parallel, "results": results}, indent=2)
-            )
+            if _secret_vault is not None:
+                for item in results:
+                    item["prompt"] = _secret_vault.redact(str(item.get("prompt", "")))
+                    item["output"] = _secret_vault.redact(str(item.get("output", "")))
+                _secret_vault.clear()
+            batch_envelope: dict[str, Any] = {
+                "preset": preset,
+                "parallel": eff_parallel,
+                "results": results,
+            }
+            if _secret_warnings:
+                batch_envelope["warnings"] = list(_secret_warnings)
+            payload_json = json.dumps(batch_envelope, indent=2)
             if safe_out_path is not None:
                 safe_out_path.parent.mkdir(parents=True, exist_ok=True)
                 encoded_bytes = payload_json.encode("utf-8")
@@ -1787,9 +1797,12 @@ def main() -> None:
     _register_configured_tools()
     if cfg.enterprise_mode:
         from llama_mcp_bridge.enterprise.admin_cli import _resolve_key
-        from llama_mcp_bridge.enterprise.policy import evaluate_integrity_policy
+        from llama_mcp_bridge.enterprise.policy import (
+            default_integrity_ratchet_path,
+            evaluate_integrity_policy,
+        )
 
-        ratchet_path = Path(cfg.workspace) / "integrity_ratchet.json"
+        ratchet_path = default_integrity_ratchet_path()
         signing_key = _resolve_key(None) if ratchet_path.is_file() else None
         decision = evaluate_integrity_policy(
             getattr(cfg, "integrity_mode", "none"),

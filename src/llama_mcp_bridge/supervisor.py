@@ -696,9 +696,9 @@ class ModelLeaseTracker:
         """Extend lease if warm, or evict oldest non-leased idle models before loading."""
         cap = max(1, models_max)
         while True:
-            now = time.monotonic()
             victim: str | None = None
             with self._lock:
+                now = time.monotonic()
                 if preset in loaded_models:
                     self._leases[preset] = now + max(0, idle_timeout_s)
                     self._loaded_order[preset] = now

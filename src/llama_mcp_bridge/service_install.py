@@ -586,6 +586,11 @@ def _generate_service_file(dry_run: bool) -> None:
                 else ""
             )
             systemd_dir.mkdir(parents=True, exist_ok=True)
+            service_path.touch(mode=0o600, exist_ok=True)
+            try:
+                os.chmod(service_path, 0o600)
+            except OSError:
+                pass
             service_path.write_text(_render_unit(api_key_flag), encoding="utf-8")
             try:
                 subprocess.run(["systemctl", "--user", "daemon-reload"], check=True)

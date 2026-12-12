@@ -291,7 +291,13 @@ def test_enterprise_audit_policy_admin_and_tenant_100pct(
 
     from llama_mcp_bridge.enterprise import admin_cli
     from llama_mcp_bridge.enterprise.audit import ChainedAuditLedger
-    from llama_mcp_bridge.enterprise.policy import evaluate_integrity_policy
+    from llama_mcp_bridge.enterprise.policy import (
+        default_integrity_ratchet_path,
+        evaluate_integrity_policy,
+    )
+
+    assert default_integrity_ratchet_path(tmp_path) == tmp_path / "integrity_ratchet.json"
+    assert default_integrity_ratchet_path().name == "integrity_ratchet.json"
     from llama_mcp_bridge.enterprise.tenant import resolve_tenant_workspace
 
     key = b"k-100pct-enterprise"
@@ -542,7 +548,13 @@ def test_gui_integration_schema_valid_and_covers_all_scripts() -> None:
 def test_enterprise_audit_and_policy_non_dict_json_and_authorized_downgrade(tmp_path: Path) -> None:
     """Verify non-object JSON in ledger/head/ratchet fails cleanly and authorized downgrade excludes old HWM."""
     from llama_mcp_bridge.enterprise.audit import ChainedAuditLedger
-    from llama_mcp_bridge.enterprise.policy import evaluate_integrity_policy
+    from llama_mcp_bridge.enterprise.policy import (
+        default_integrity_ratchet_path,
+        evaluate_integrity_policy,
+    )
+
+    assert default_integrity_ratchet_path(tmp_path) == tmp_path / "integrity_ratchet.json"
+    assert default_integrity_ratchet_path().name == "integrity_ratchet.json"
 
     key = b"unit-test-hmac-key-32-bytes-long"
     ledger_path = tmp_path / "audit.jsonl"

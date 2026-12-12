@@ -32,6 +32,10 @@ def test_load_secret_slice_symlinks_out_of_sandbox_and_ranges(tmp_path: Path) ->
     assert "LINE2=b" in load_secret_slice(link)
     assert load_secret_slice(secret_file, start_line=2, end_line=3) == "LINE2=b\nLINE3=c\n"
 
+    crlf_file = outside_dir / ".env.crlf"
+    crlf_file.write_bytes(b"LINE1=a\r\nLINE2=b\r\nLINE3=c\r\nLINE4=d\r\n")
+    assert load_secret_slice(crlf_file, start_line=2, end_line=3) == "LINE2=b\nLINE3=c\n"
+
     spec = parse_secret_slice_spec(f"{link}:2-3")
     assert spec.start_line == 2
     assert spec.end_line == 3
