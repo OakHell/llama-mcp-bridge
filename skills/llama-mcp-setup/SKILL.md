@@ -102,14 +102,14 @@ Always run black-box CLI diagnostics before inspecting source code or logs:
 - Pass inline slices in `file_paths` (`["path/to/file.py:42", "path/to/file.py:10-55"]`) to `ask_preset` to prepend line-numbered `<file_slice>` blocks.
 - Use `search_files` for standalone sandboxed hybrid BM25 + `/v1/embeddings` search without invoking a generative LLM.
 - Pass `prompt=[...]` (with optional `parallel=N`) to `ask_preset` for slot-bounded parallel execution, and `inspect_mode=True` (`max_inspect_steps=1..6`) for bounded read-only workspace inspection (`read_slice`, `list_dir`, `search_code`) when the target files are not known upfront.
-- Relative paths resolve against the server's `cwd` when `sandbox_root` is omitted; pass `sandbox_root="/abs/path/to/project"` (or absolute paths) when querying another directory, running a shared daemon, or enforcing `S11` containment (e.g., `inspect_mode=True`).
+- Relative paths resolve against the server's `cwd` when `sandbox_root` is omitted; pass `sandbox_root="/abs/path/to/project"` when querying another directory, running a shared daemon, or enforcing `S11` containment (e.g., `inspect_mode=True`).
 - Run `llama-mcp-install --migrate-config` (non-destructive) or `llama-mcp-install --regenerate-config` (recalculates GGUF `ctx-size` / `reasoning-budget`) to upgrade configs; `models.ini` edits are hot-reloaded automatically on the next tool call.
 - Pass `search_query` to `ask_preset` to search via `[search]` `search_backend` (`rg` -> `findstr`/`grep` -> `python`, `schema_version = 3` in `bridge.ini`) with structural `adaptive_window` expansion.
 - Pass `use_embeddings = True` on `ask_preset` to fuse `/v1/embeddings` cosine ranks with BM25 via RRF, packed by the 3-tier `/tokenize` budgeter (Tier 1 `file_slices`, Tier 2 `search_query`, Tier 3 hybrid-ranked `file_paths`).
 - Run `llama-mcp-install --enable-embeddings` (or `--enable-embeddings=lite`) to add `[embed]` / `[embed-lite]` and set `[search] embeddings_preset` in `bridge.ini`; embedding-only presets are internal to `use_embeddings=True` and cannot be called directly via `ask_preset`.
 
 ### Custom Tools & Secret Redaction (`v1.10.0`–`v1.11.0`)
-- Optional uncurated [`examples/tools.example.ini`](examples/tools.example.ini) (`tools.ini`) supports three-gate opt-in (`[custom_tools] enabled = true`, per-tool `enabled = true`, and explicit runtime opt-in), `shell=False`, stripped secret env vars, and canonical workspace containment.
+- Optional uncurated [`examples/tools.example.ini`](https://github.com/ak47-dev/llama-mcp-bridge/blob/main/examples/tools.example.ini) (`tools.ini`) supports three-gate opt-in (`[custom_tools] enabled = true`, per-tool `enabled = true`, and explicit runtime opt-in), `shell=False`, stripped secret env vars, and canonical workspace containment.
 - Pass `secret_slices=["/path/to/.env:1-20"]` on `ask_preset` for single-file non-traversing (out-of-sandbox/symlinked) secret inspection with deterministic `⟦SEC:n⟧` egress redaction. Never pass `.env`/`.pem`/`.key` files in `file_paths` (doing so triggers automatic eviction, disables `inspect_mode` and `custom_tools` for that turn, and logs `unsafe_secret_in_file_slice`).
 - In `llama-mcp-chat`, use `/tools`, `/secrets`, and `/ctx`; `session.json` is automatically scrubbed of registered secrets on disk.
 

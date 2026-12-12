@@ -48,7 +48,7 @@ def test_no_stale_dynamic_per_preset_tool_references_in_docs() -> None:
         ROOT / "skills" / "llama-mcp-setup" / "SKILL.md",
         *sorted((ROOT / "docs").glob("*.md")),
     ]
-    stale_pattern = re.compile(r"\bask_<(?:name|preset)>\b")
+    stale_pattern = re.compile(r"\bask_<(?:name|preset)>")
     for path in doc_paths:
         text = path.read_text(encoding="utf-8")
         assert not stale_pattern.search(text), f"Stale per-preset tool reference in {path.name}"

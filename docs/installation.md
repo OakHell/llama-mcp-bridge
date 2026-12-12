@@ -45,7 +45,7 @@ llama-mcp-install --configure-client cursor --apply
 llama-mcp-install --install-service
 ```
 
-- **Linux:** Installs `~/.config/systemd/user/llama-mcp-bridge.service` (`systemctl --user status llama-mcp-bridge`).
-- **macOS:** Installs `~/Library/LaunchAgents/com.llama-mcp-bridge.plist` (`launchctl list`).
+- **Linux:** Installs `~/.config/systemd/user/llama-server.service` (`systemctl --user status llama-server`).
+- **macOS:** Installs `~/Library/LaunchAgents/com.llama-server.plist` (`launchctl list`).
 - **Windows:** Registers a scheduled task / background service.
 - **FreeBSD:** Registers an `@reboot` crontab entry (requiring an absolute `llama_server_bin` path when `--install-service` is run with `dry_run=False`). Install `llama.cpp` via `pkg install llama.cpp` (or build from ports) and run `llama-mcp-install --mode system-bin`.
