@@ -616,3 +616,14 @@ def test_admin_cli_explicit_key_and_recovery_token(tmp_path: Path, monkeypatch) 
     )
     assert rc_bad == 1
     assert ratchet.exists()
+
+
+def test_admin_cli_audit_rewind_corrupt_tail_returns_nonzero(tmp_path: Path, monkeypatch) -> None:
+    """Verify audit-rewind handles corrupt JSON tail gracefully and returns 1."""
+    from llama_mcp_bridge.enterprise.admin_cli import main as admin_main
+
+    ledger = tmp_path / "audit_chain.jsonl"
+    ledger.write_text("{not-valid-json\n", encoding="utf-8")
+    monkeypatch.setenv("LLAMA_MCP_SIGNING_KEY", "test-secret-key")
+    rc = admin_main(["--ledger", str(ledger), "audit-rewind"])
+    assert rc == 1

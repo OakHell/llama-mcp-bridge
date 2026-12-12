@@ -1276,3 +1276,27 @@ def test_supervisor_wait_for_healthy_and_ensure_running_branches(tmp_path: Path)
         assert sup.stop() is True
         m_kill.assert_called_once()
         assert not pid_file.exists()
+
+
+def test_supervisor_stop_refuses_non_llama_cmdline_and_restart_propagates_failure(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Verify stop() refuses to kill an unrelated PID via /proc cmdline and restart() propagates stop() failure."""
+    import os
+
+    from llama_mcp_bridge.config import BridgeConfig
+    from llama_mcp_bridge.supervisor import LlamaSupervisor
+
+    cfg = BridgeConfig(workspace=str(tmp_path), models_ini=str(tmp_path / "models.ini"), port=19999)
+    sup = LlamaSupervisor(cfg)
+    pid_path = tmp_path / "llama-server.pid"
+    pid_path.write_text(str(os.getpid()), encoding="utf-8")
+    monkeypatch.setattr(sup, "_check_health", lambda: False)
+    assert sup.stop() is False
+    assert not pid_path.exists()
+    assert sup.get_process_id() is None
+    assert sup.get_health_status().is_healthy is False
+
+    # restart() returns False when stop() fails
+    monkeypatch.setattr(sup, "stop", lambda: False)
+    assert sup.restart() is False
