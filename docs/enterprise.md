@@ -3,7 +3,7 @@
 `llama-mcp-bridge` provides a `1.x`-stable enterprise control plane activated via `--enterprise` or `[bridge] enterprise_mode = true`.
 
 ## 1. Multi-Tenant Isolation & Quotas
-- Pass `--tenant <id>` (or configure `[enterprise]`) to isolate per-tenant workspaces under `<workspace>/tenants/<id>`.
+- Pass `--tenant <id>` (with `--enterprise` or `[bridge] enterprise_mode = true`) to scope per-tenant workspaces under `<workspace>/tenants/<id>` via `resolve_tenant_workspace()` and isolate per-tenant backend keys. Set an explicit `sandbox_root` (or per-tenant sandbox) for strict filesystem containment.
 - `TenantQuotaManager` (`enterprise/quotas.py`) enforces thread-safe per-tenant:
   - **Active concurrency** (`max_concurrent_requests`),
   - **Rolling-window token budgets** (`max_tokens_per_window`),

@@ -26,8 +26,7 @@ uv tool install dist/llama_mcp_bridge-1.13.2-py3-none-any.whl
 # Prebuilt llama-server binary + hardware-matched models.ini + starter downloads
 llama-mcp-install --mode prebuilt -y
 
-# Multi-GPU hosts (>= 2 GPUs) automatically launch the routing wizard;
-# pass --no-prompt for deterministic role-specialized multi-server routing.
+# Non-interactive prebuilt setup (configure multi-GPU routing afterwards via llama-mcp-models --configure-devices)
 llama-mcp-install --mode prebuilt --no-prompt -y
 
 # Configure an MCP client (claude-code, cursor, cline, windsurf, zed, antigravity)

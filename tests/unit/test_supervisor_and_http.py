@@ -1173,7 +1173,10 @@ def test_supervisor_status_when_stopped_and_missing_binary(tmp_path: Path) -> No
     sup = LlamaSupervisor(cfg)
     status = sup.get_status()
     assert isinstance(status, dict)
-    with patch("shutil.which", return_value=None):
+    with (
+        patch.object(sup, "_check_health", return_value=False),
+        patch("llama_mcp_bridge.supervisor.subprocess.Popen", side_effect=FileNotFoundError("no binary")),
+    ):
         assert sup.ensure_running() is False
 
 
