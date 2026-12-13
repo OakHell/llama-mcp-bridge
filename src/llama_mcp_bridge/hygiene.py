@@ -77,6 +77,53 @@ class BlockProtector:
         self.vault: dict[str, str] = {}
         self._counter = 0
 
+    _FENCE_OPEN_RE = re.compile(r'^[ \t]{0,3}(`{3,}|~{3,})([^\r\n]*)$')
+
+    def _mask_code_fences(self, text: str) -> str:
+        """Scan lines once to mask fenced code blocks without regex backtracking."""
+        lines = text.splitlines(keepends=True)
+        out: list[str] = []
+        in_fence = False
+        fence_char = ""
+        fence_len = 0
+        fence_buf: list[str] = []
+
+        for line in lines:
+            stripped_nl = line.rstrip("\r\n")
+            if not in_fence:
+                m = self._FENCE_OPEN_RE.match(stripped_nl)
+                if m:
+                    delim = m.group(1)
+                    rest = m.group(2)
+                    # Backtick info strings cannot contain backticks (CommonMark)
+                    if delim[0] == "`" and "`" in rest:
+                        out.append(line)
+                        continue
+                    in_fence = True
+                    fence_char = delim[0]
+                    fence_len = len(delim)
+                    fence_buf = [line]
+                    continue
+                out.append(line)
+            else:
+                fence_buf.append(line)
+                s = stripped_nl.lstrip(" \t")
+                leading = len(stripped_nl) - len(s)
+                if leading <= 3 and s.startswith(fence_char * fence_len):
+                    tail = s.lstrip(fence_char)
+                    if tail.strip(" \t") == "":
+                        token = f"@@@MCP_PROTECTED_BLOCK_{self._counter}@@@"
+                        self.vault[token] = "".join(fence_buf)
+                        self._counter += 1
+                        out.append(token)
+                        in_fence = False
+                        fence_buf = []
+                        continue
+
+        if in_fence and fence_buf:
+            out.extend(fence_buf)
+        return "".join(out)
+
     def mask(self, text: str) -> str:
         self.vault.clear()
         self._counter = 0
@@ -88,7 +135,7 @@ class BlockProtector:
             return token
 
         # Mask fenced blocks first, then math, then inline backticks
-        masked = self.CODE_FENCE_RE.sub(_stash, text)
+        masked = self._mask_code_fences(text)
         masked = self.DISPLAY_MATH_RE.sub(_stash, masked)
         masked = self.INLINE_CODE_RE.sub(_stash, masked)
         return masked
@@ -370,10 +417,15 @@ def clean_mcp_output(
     """
     is_safe, safe_output = InputSafetyGuard.is_passthrough(raw_output)
     if is_safe:
+        if secret_vault is not None and safe_output:
+            return str(secret_vault.redact(safe_output))
         return safe_output
 
     if show_thinking:
-        return str(raw_output).strip()
+        result = str(raw_output).strip()
+        if secret_vault is not None and result:
+            return str(secret_vault.redact(result))
+        return result
 
     original_len = len(str(raw_output))
     total_reasoning_chars_scrubbed = 0

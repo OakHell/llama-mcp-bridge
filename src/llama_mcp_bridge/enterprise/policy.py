@@ -61,11 +61,20 @@ def resolve_effective_integrity_mode(
     return max(candidates, key=lambda m: _MODE_RANK[m])
 
 
+def default_integrity_ratchet_path(base_dir: Path | None = None) -> Path:
+    """Return the canonical integrity ratchet anchor path under *base_dir* (or config home)."""
+    from llama_mcp_bridge.config import get_config_home
+
+    return (base_dir if base_dir is not None else get_config_home()) / "integrity_ratchet.json"
+
+
 def _read_ratchet_hwm(ratchet_path: Path, key: bytes) -> str | None:
     if not ratchet_path.is_file():
         return None
     try:
         data = json.loads(ratchet_path.read_text(encoding="utf-8"))
+        if not isinstance(data, dict):
+            raise IntegrityPolicyError(f"Corrupt integrity ratchet anchor at {ratchet_path}: expected JSON object")
         hwm = normalise_integrity_mode(str(data.get("hwm", "")))
         sig = str(data.get("signature", ""))
     except (OSError, ValueError, TypeError, json.JSONDecodeError) as exc:
@@ -103,7 +112,11 @@ def evaluate_integrity_policy(
                 ledger.append("integrity_quarantine", {"reason": str(exc)})
             return PolicyEvaluationResult(effective_mode="chained", quarantined=True, reason=str(exc))
 
-    effective = resolve_effective_integrity_mode(cfg_norm, external_floor=ext_norm, ratchet_hwm=hwm_norm)
+    effective = resolve_effective_integrity_mode(
+        cfg_norm,
+        external_floor=ext_norm,
+        ratchet_hwm=None if signed_downgrade else hwm_norm,
+    )
 
     if not signed_downgrade:
         if ext_norm is not None and _MODE_RANK[cfg_norm] < _MODE_RANK[ext_norm]:

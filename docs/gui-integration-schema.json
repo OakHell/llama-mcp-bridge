@@ -10,7 +10,7 @@
     "llama-mcp-install": {
       "entrypoint": "llama_mcp_bridge.installer:main",
       "non_interactive": true,
-      "flags": ["--dry-run", "--yes", "--no-prompt", "--json", "--doctor", "--selftest", "--profile", "--tune", "--configure-devices", "--migrate-config", "--check-update", "--export-config", "--diff-config", "--model-info", "--uninstall", "--purge"],
+      "flags": ["--dry-run", "--yes", "--no-prompt", "--json", "--doctor", "--selftest", "--profile", "--migrate-config", "--check-update", "--export-config", "--diff-config", "--model-info", "--uninstall", "--purge"],
       "uninstall_json_fields": ["dry_run", "purge", "aborted", "reclaimed_bytes", "removed_paths", "preserved_paths", "mcp_configs_cleaned", "skills_removed", "services_removed", "audit_chain_present"],
       "exit_codes": {"0": "success or standby", "1": "check or install failure"}
     },
@@ -23,20 +23,22 @@
     "llama-mcp-models": {
       "entrypoint": "llama_mcp_bridge.models_cli:main",
       "non_interactive": true,
-      "subcommands": ["list", "add", "remove", "prune", "import-ollama", "import-lmstudio"],
-      "flags": ["--json", "--yes", "--no-prompt", "--bench", "--verify-draft", "--with-draft"],
+      "subcommands": ["list", "add", "remove", "migrate-layout", "import"],
+      "flags": ["--prune-links", "--import-ollama", "--import-lmstudio", "--lmstudio-dir", "--tune", "--configure-devices", "--json", "--yes", "--no-prompt", "--bench", "--verify-draft", "--with-draft"],
       "exit_codes": {"0": "success", "1": "failure"}
     },
     "llama-mcp-config": {
       "entrypoint": "llama_mcp_bridge.config_cli:main",
       "non_interactive": true,
-      "flags": ["--json", "--check"],
+      "subcommands": ["check"],
+      "flags": ["--type"],
       "exit_codes": {"0": "valid", "1": "invalid"}
     },
     "llama-mcp-chat": {
       "entrypoint": "llama_mcp_bridge.chat_lite:main",
       "non_interactive": true,
-      "flags": ["--workspace", "--preset", "--session", "--ipc", "--prompt"],
+      "positional": ["prompt"],
+      "flags": ["--workspace", "--preset", "--session", "--ipc"],
       "exit_codes": {"0": "success", "1": "error"}
     },
     "llama-mcp-admin": {
@@ -67,8 +69,8 @@
   },
   "mcp_tools": [
     {"name": "get_bridge_status", "params": []},
-    {"name": "ask_preset", "params": ["preset", "prompt", "prompts", "file_paths", "secret_slices", "inspect_mode", "use_embeddings", "json_schema", "show_thinking", "output_path", "enable_custom_tools"]},
-    {"name": "search_files", "params": ["pattern", "path", "max_matches", "max_window", "ignore_patterns"]},
+    {"name": "ask_preset", "params": ["preset", "prompt", "file_paths", "secret_slices", "inspect_mode", "use_embeddings", "json_schema", "show_thinking", "output_path", "sandbox_root"]},
+    {"name": "search_files", "params": ["query", "file_paths", "top_k", "max_chars", "ignore", "include", "use_gitignore", "sandbox_root"]},
     {"name": "warmup_model", "params": ["preset"]},
     {"name": "unload_model", "params": ["preset"]}
   ]

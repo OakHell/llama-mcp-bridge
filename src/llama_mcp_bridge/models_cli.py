@@ -358,18 +358,23 @@ def _handle_custom_add(
         src = Path(file_path or "").expanduser().resolve()
         if not src.is_file():
             raise FileNotFoundError(f"Local GGUF file not found: {src}")
-        if not dry_run:
-            models_dir.mkdir(parents=True, exist_ok=True)
         model_dest = models_dir / src.name
-        if not dry_run and src != model_dest.resolve():
-            shutil.copy2(src, model_dest)
+        mm_src: Path | None = None
         mmproj_dest = None
         if mmproj_hint:
             mm_src = Path(mmproj_hint).expanduser().resolve()
             if not mm_src.is_file():
                 raise FileNotFoundError(f"Local mmproj file not found: {mm_src}")
             mmproj_dest = models_dir / mm_src.name
-            if not dry_run and mm_src != mmproj_dest.resolve():
+            if mmproj_dest == model_dest:
+                raise ValueError(
+                    f"mmproj filename '{mm_src.name}' collides with primary model destination '{model_dest.name}'."
+                )
+        if not dry_run:
+            models_dir.mkdir(parents=True, exist_ok=True)
+            if src != model_dest.resolve():
+                shutil.copy2(src, model_dest)
+            if mm_src is not None and mmproj_dest is not None and mm_src != mmproj_dest.resolve():
                 shutil.copy2(mm_src, mmproj_dest)
 
     if dry_run:
@@ -621,9 +626,24 @@ def main() -> None:
     if args.prune_links:
         from llama_mcp_bridge.paths import prune_dangling_model_links
 
-        pruned = prune_dangling_model_links(models_dir)
-        print(f"Pruned {len(pruned)} dangling model symlink(s).")
-        if args.action == "list" and not args.presets:
+        if getattr(args, "dry_run", False):
+            print("[dry-run] Would prune dangling model symlinks.")
+        else:
+            pruned = prune_dangling_model_links(models_dir)
+            print(f"Pruned {len(pruned)} dangling model symlink(s).")
+        has_other_action = (
+            (args.action is not None and args.action != "list")
+            or bool(args.presets)
+            or bool(args.add_flag)
+            or bool(args.remove_flag)
+            or bool(getattr(args, "prune", False))
+            or bool(getattr(args, "import_ollama", False))
+            or bool(getattr(args, "import_lmstudio", False))
+            or bool(getattr(args, "hf", None))
+            or bool(getattr(args, "file", None))
+            or bool(getattr(args, "canonical", None))
+        )
+        if not has_other_action:
             return
 
     add_targets = args.add_flag or (args.presets if args.action == "add" else None)
@@ -633,6 +653,9 @@ def main() -> None:
         if not args.presets:
             print("Error: 'import' requires a model file path.")
             sys.exit(1)
+        if getattr(args, "dry_run", False):
+            print(f"[dry-run] Would import {args.presets[0]} into canonical store ({models_dir}) using mode={args.mode}.")
+            return
         from llama_mcp_bridge.presets import import_to_canonical
 
         try:

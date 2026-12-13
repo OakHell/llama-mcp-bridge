@@ -38,6 +38,7 @@ def _isolate_host_env(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
         "LLAMA_MCP_BRIDGE_INI",
         "LLAMA_MCP_ENTERPRISE",
         "LLAMA_MCP_TENANT",
+        "LLAMA_MCP_API_KEY",
     ):
         monkeypatch.delenv(var, raising=False)
 

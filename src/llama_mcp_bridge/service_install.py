@@ -557,23 +557,41 @@ def _generate_service_file(dry_run: bool) -> None:
         if shutil.which("systemctl") and Path("/run/systemd/system").exists():
             systemd_dir = Path.home() / ".config" / "systemd" / "user"
             service_path = systemd_dir / "llama-server.service"
-            unit = (
-                "[Unit]\n"
-                "Description=llama.cpp Router Server for llama-mcp-bridge\n"
-                "After=network.target\n\n"
-                "[Service]\n"
-                f"WorkingDirectory={cfg.workspace}\n"
-                f"ExecStart={server_bin} --models-preset {server_models_ini} "
-                f"--host {cfg.host} --port {cfg.port}\n"
-                "Restart=on-failure\n\n"
-                "[Install]\n"
-                "WantedBy=default.target\n"
-            )
+            import shlex
+
+            has_api_key = bool(getattr(cfg, "api_key", ""))
+            srv_q = shlex.quote(str(server_bin)) if " " in str(server_bin) else str(server_bin)
+            ini_q = shlex.quote(str(server_models_ini)) if " " in str(server_models_ini) else str(server_models_ini)
+            def _render_unit(key_flag: str) -> str:
+                return (
+                    "[Unit]\n"
+                    "Description=llama.cpp Router Server for llama-mcp-bridge\n"
+                    "After=network.target\n\n"
+                    "[Service]\n"
+                    f"WorkingDirectory={cfg.workspace}\n"
+                    f"ExecStart={srv_q} --models-preset {ini_q} "
+                    f"--host {cfg.host} --port {cfg.port}{key_flag}\n"
+                    "Restart=on-failure\n\n"
+                    "[Install]\n"
+                    "WantedBy=default.target\n"
+                )
+
             if dry_run:
-                print(f"[DRY-RUN] Would write {service_path}:\n{unit}")
+                preview_flag = " --api-key <redacted>" if has_api_key else ""
+                print(f"[DRY-RUN] Would write {service_path}:\n{_render_unit(preview_flag)}")
                 return
+            api_key_flag = (
+                f" --api-key {shlex.quote(cfg.api_key).replace('$', '$$')}"
+                if has_api_key
+                else ""
+            )
             systemd_dir.mkdir(parents=True, exist_ok=True)
-            service_path.write_text(unit, encoding="utf-8")
+            service_path.touch(mode=0o600, exist_ok=True)
+            try:
+                os.chmod(service_path, 0o600)
+            except OSError:
+                pass
+            service_path.write_text(_render_unit(api_key_flag), encoding="utf-8")
             try:
                 subprocess.run(["systemctl", "--user", "daemon-reload"], check=True)
                 subprocess.run(["systemctl", "--user", "enable", "--now", "llama-server.service"], check=True)
@@ -708,7 +726,7 @@ def _strip_crontab_entries(dry_run: bool) -> list[str]:
     kept = [
         ln
         for ln in lines
-        if "# llama-mcp-bridge" not in ln and "llama-mcp-bridge" not in ln
+        if "# llama-mcp-bridge" not in ln
     ]
     if len(kept) == len(lines):
         return []

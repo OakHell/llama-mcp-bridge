@@ -383,7 +383,8 @@ def rank_files_bm25(files: list[Path], prompt: str) -> list[Path]:
     total_len = 0
     for fp in files:
         try:
-            text = fp.read_bytes()[:65536].decode("utf-8", errors="ignore").lower()
+            with fp.open("rb") as fh:
+                text = fh.read(65536).decode("utf-8", errors="ignore").lower()
         except OSError:
             text = ""
         tokens = re.findall(r"[a-zA-Z0-9_]+", f"{fp.as_posix().lower()} {text}")
@@ -545,13 +546,22 @@ def chunk_files_for_budget(
     token_budget: int | None = None,
     server_url: str | None = None,
     api_key: str = "",
+    sandbox_root: Path | None = None,
 ) -> tuple[list[str], str | None]:
     """Split attached files into prompt chunks that each fit within token_budget."""
     if not file_paths:
         return [prompt], None
 
+    eff_paths = list(file_paths)
+    if sandbox_root is not None:
+        sb = sandbox_root.expanduser().resolve()
+        eff_paths = [
+            str(sb / fp) if not Path(fp).expanduser().is_absolute() else fp
+            for fp in eff_paths
+        ]
+
     target_files, err = _expand_target_files(
-        file_paths,
+        eff_paths,
         ignore=ignore,
         include=include,
         use_gitignore=use_gitignore,
@@ -559,6 +569,17 @@ def chunk_files_for_budget(
     )
     if err:
         return [], err
+    if sandbox_root is not None:
+        from llama_mcp_bridge.sandbox import SandboxViolationError, resolve_sandbox_path
+
+        sb = sandbox_root.expanduser().resolve()
+        validated: list[Path] = []
+        for tf in target_files:
+            try:
+                validated.append(resolve_sandbox_path(str(tf), sb))
+            except SandboxViolationError as exc:
+                return [], f"Error: {exc}"
+        target_files = validated
     if not target_files:
         return [], "Error: No files remained after applying ignore/include filters."
 
@@ -912,16 +933,27 @@ def build_file_slices_context(
     file_slices: Sequence[str],
     max_total_chars: int = 100_000,
     context_lines: int = 8,
+    sandbox_root: Path | None = None,
 ) -> tuple[str, list[str]]:
     """Group, clamp, merge, and format line-numbered <file_slice> blocks within max_total_chars."""
     grouped: dict[Path, list[tuple[int, int]]] = {}
     display_paths: dict[Path, str] = {}
     for raw_spec in file_slices:
         raw_path, start, end = parse_file_slice_spec(raw_spec, context_lines=context_lines)
-        p = Path(raw_path).expanduser()
-        if not p.is_file():
-            raise ValueError(f"Slice target file not found: {raw_path}")
-        resolved = p.resolve()
+        if sandbox_root is not None:
+            from llama_mcp_bridge.sandbox import SandboxViolationError, resolve_sandbox_path
+
+            try:
+                resolved = resolve_sandbox_path(raw_path, sandbox_root)
+            except SandboxViolationError as exc:
+                raise ValueError(str(exc)) from exc
+            if not resolved.is_file():
+                raise ValueError(f"Slice target file not found: {raw_path}")
+        else:
+            p = Path(raw_path).expanduser()
+            if not p.is_file():
+                raise ValueError(f"Slice target file not found: {raw_path}")
+            resolved = p.resolve()
         grouped.setdefault(resolved, []).append((start, end))
         display_paths.setdefault(resolved, raw_path)
 
@@ -943,8 +975,11 @@ def build_file_slices_context(
             numbered = "\n".join(f"{ln:4d} | {lines[ln - 1]}" for ln in range(s, e + 1))
             numbered = numbered.replace("</file_slice>", "&lt;/file_slice&gt;")
             block = f'<file_slice path="{disp}" lines="{s}-{e}">\n{numbered}\n</file_slice>'
-            if total_chars + len(block) > max_total_chars and blocks:
-                break
+            if total_chars + len(block) > max_total_chars:
+                if blocks:
+                    break
+                if max_total_chars > 0:
+                    block = block[:max_total_chars]
             blocks.append(block)
             total_chars += len(block) + 2
     return "\n\n".join(blocks), accessed
@@ -1061,10 +1096,10 @@ def search_keyword_slices(
 
     hits: list[tuple[Path, int]] = []
     if chosen == "rg" and _safe_which("rg"):
-        cmd = ["rg", "--line-number", "--no-heading", "--color=never"]
+        cmd = ["rg", "--line-number", "--no-heading", "--color=never", "--with-filename"]
         if not regex:
             cmd.append("--fixed-strings")
-        cmd.extend([pattern, *[str(r) for r in valid_roots]])
+        cmd.extend(["-e", pattern, "--", *[str(r) for r in valid_roots]])
         res = subprocess.run(cmd, check=False, capture_output=True, text=True, encoding="utf-8", errors="replace")
         hits = _parse_line_hits(res.stdout)
     elif chosen == "findstr" and _safe_which("findstr"):
@@ -1076,10 +1111,10 @@ def search_keyword_slices(
         else:
             chosen = "python"
     elif chosen == "grep" and _safe_which("grep"):
-        cmd = ["grep", "-rnE" if regex else "-rnF"]
+        cmd = ["grep", "-rnHE" if regex else "-rnHF"]
         for d in DEFAULT_IGNORES:
             cmd.extend(["--exclude-dir", d])
-        cmd.extend([pattern, *[str(r) for r in valid_roots]])
+        cmd.extend(["-e", pattern, "--", *[str(r) for r in valid_roots]])
         res = subprocess.run(cmd, check=False, capture_output=True, text=True, encoding="utf-8", errors="replace")
         hits = _parse_line_hits(res.stdout)
     if chosen == "python" or chosen not in ("rg", "findstr", "grep"):
@@ -1139,8 +1174,11 @@ def search_keyword_slices(
             numbered = "\n".join(f"{ln:4d} | {lines[ln - 1]}" for ln in range(s, min(e, len(lines)) + 1))
             numbered = numbered.replace("</file_slice>", "&lt;/file_slice&gt;")
             block = f'<file_slice path="{disp}" lines="{s}-{e}">\n{numbered}\n</file_slice>'
-            if total_chars + len(block) > max_total_chars and blocks:
-                break
+            if total_chars + len(block) > max_total_chars:
+                if blocks:
+                    break
+                if max_total_chars > 0:
+                    block = block[:max_total_chars]
             blocks.append(block)
             total_chars += len(block) + 2
     return "\n\n".join(blocks), accessed
@@ -1283,6 +1321,7 @@ def rank_sections_hybrid(
     api_key: str = "",
     top_k_candidates: int = 24,
     rrf_k: int = 60,
+    used_embeddings_out: list[bool] | None = None,
 ) -> list[SectionChunk]:
     """Rank sections with BM25, optionally fusing /v1/embeddings cosine ranks via RRF."""
     bm25_ranked = rank_sections_bm25(query, sections)
@@ -1330,6 +1369,8 @@ def rank_sections_hybrid(
         ]
         sem_scored.sort(reverse=True)
         sem_ranked = [item[2] for item in sem_scored]
+        if used_embeddings_out is not None:
+            used_embeddings_out.append(True)
         return fuse_rrf_rankings(bm25_ranked, sem_ranked, k=rrf_k)
     except (OSError, ValueError, KeyError, IndexError, urllib.error.URLError):
         return bm25_ranked
@@ -1473,6 +1514,7 @@ def _search_ranked_chunks(
             meta = resolve_preset_metadata(models_ini, "*")
             resolved_emb = meta.get("embeddings_preset")
 
+    used_emb_flags: list[bool] = []
     ranked = rank_sections_hybrid(
         clean_query,
         sections,
@@ -1480,6 +1522,7 @@ def _search_ranked_chunks(
         server_url=server_url,
         embeddings_model=resolved_emb or "",
         api_key=api_key,
+        used_embeddings_out=used_emb_flags,
     )
 
     hits = [
@@ -1494,7 +1537,7 @@ def _search_ranked_chunks(
         )
         for idx, chunk in enumerate(ranked, start=1)
     ]
-    return hits, (resolved_emb if (use_embeddings and resolved_emb) else None), len(sections)
+    return hits, (resolved_emb if (used_emb_flags and resolved_emb) else None), len(sections)
 
 
 def run_semantic_search(

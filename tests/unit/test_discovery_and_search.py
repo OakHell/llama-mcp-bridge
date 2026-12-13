@@ -164,7 +164,7 @@ def test_binary_file_skipping(tmp_path: Path):
     prompt, err = _build_prompt_with_files("Check", [str(tmp_path)])
     assert err is None
     assert "code.py" in prompt
-    assert "data.bin" not in prompt
+    assert "image.png" not in prompt
     assert "print('hello')" in prompt
 
 def test_ask_coder_long_context_budget_footer(tmp_path: Path):
@@ -1154,3 +1154,37 @@ def test_discovery_render_tools_and_output_path_guards(
     assert any("mutool" in c[0] for c in cmds_seen)
     assert any("gs" in c[0] for c in cmds_seen)
     assert any("inkscape" in c[0] for c in cmds_seen)
+
+
+def test_ripgrep_option_injection_hardening(tmp_path: Path) -> None:
+    """Verify ripgrep passes pattern after -e and roots after -- to prevent option injection."""
+    from unittest.mock import MagicMock, patch
+
+    from llama_mcp_bridge.discovery import search_keyword_slices
+
+    dash_dir = tmp_path / "-weird-root"
+    dash_dir.mkdir()
+    sample = dash_dir / "file.py"
+    sample.write_text("--flag-match\n", encoding="utf-8")
+
+    captured: list[list[str]] = []
+
+    def _fake_run(cmd: list[str], **_kwargs: object) -> MagicMock:
+        captured.append(list(cmd))
+        return MagicMock(returncode=0, stdout=f"{sample}:1:--flag-match\n")
+
+    with (
+        patch("llama_mcp_bridge.discovery._safe_which", return_value="/usr/bin/rg"),
+        patch("llama_mcp_bridge.discovery.subprocess.run", side_effect=_fake_run),
+    ):
+        ctx, _accessed = search_keyword_slices("--pre=echo", [dash_dir], backend="rg")
+
+    assert captured, "Expected subprocess.run to be invoked for rg"
+    cmd = captured[0]
+    assert "--with-filename" in cmd
+    e_idx = cmd.index("-e")
+    sep_idx = cmd.index("--")
+    assert cmd[e_idx + 1] == "--pre=echo"
+    assert sep_idx > e_idx + 1
+    assert cmd[sep_idx + 1] == str(dash_dir)
+    assert "--flag-match" in ctx

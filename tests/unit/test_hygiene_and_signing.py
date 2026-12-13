@@ -125,7 +125,7 @@ def test_hygiene_keyword_markers_and_thematic_break() -> None:
 
     marker_text = "Thinking Process:\nLet me check.\n\nFinal Answer:\n42"
     out_marker = clean_mcp_output(marker_text)
-    assert "42" in out_marker
+    assert out_marker.strip() == "42"
     assert "Thinking Process" not in out_marker
 
     hr_text = "Thinking Process:\nWait, let me verify.\n---\nActual answer here."

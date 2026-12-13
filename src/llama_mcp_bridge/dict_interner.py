@@ -311,5 +311,9 @@ def check_slice_status(path: str | Path, start: int, end: int, expected_hash: st
         return "BROKEN"
     if start < 1 or len(lines) < end:
         return "STALE"
-    current = compute_snippet_minihash(p, start, end)
+    import hashlib as _hashlib
+
+    lo = max(1, start)
+    hi = max(lo, end)
+    current = _hashlib.blake2b("".join(lines[lo - 1 : hi]).encode("utf-8"), digest_size=6).hexdigest()
     return "OK" if current == expected_hash else "STALE"

@@ -830,9 +830,12 @@ def verify_tier_models(
         try:
             existing_cache: dict[str, Any] = {}
             if cache_path.is_file():
-                loaded = json.loads(cache_path.read_text(encoding="utf-8"))
-                if isinstance(loaded, dict):
-                    existing_cache = loaded
+                try:
+                    loaded = json.loads(cache_path.read_text(encoding="utf-8"))
+                    if isinstance(loaded, dict):
+                        existing_cache = loaded
+                except (OSError, json.JSONDecodeError):
+                    existing_cache = {}
             existing_cache[cache_key] = {"ts": time.time(), "results": results}
             cache_path.parent.mkdir(parents=True, exist_ok=True)
             import tempfile
@@ -1534,13 +1537,16 @@ def import_to_canonical(
             shutil.move(str(src), str(dest))
         return dest
 
-    canon_model = _ingest_one(src_model)
-    canon_mmproj: Path | None = None
+    src_mm: Path | None = None
     if mmproj_path is not None:
         src_mm = mmproj_path.expanduser().resolve()
         if not src_mm.is_file():
             raise FileNotFoundError(f"mmproj file not found: {mmproj_path}")
-        canon_mmproj = _ingest_one(src_mm)
+        if src_mm == src_model or src_mm.name == src_model.name:
+            raise ValueError(f"mmproj filename collides with model filename: {src_mm.name}")
+
+    canon_model = _ingest_one(src_model)
+    canon_mmproj: Path | None = _ingest_one(src_mm) if src_mm is not None else None
     return canon_model, canon_mmproj
 
 
@@ -1682,7 +1688,11 @@ def resolve_effective_preset_tier(
         if exec_mode == "combined":
             pool = [
                 d for d in devs
-                if (not backend or str(getattr(d, "backend", "")).lower() == backend)
+                if (
+                    not backend
+                    or str(getattr(d, "backend", "")).lower() == backend
+                    or backend in {str(b).lower() for b in (getattr(d, "backends", ()) or ())}
+                )
                 and str(getattr(d, "device_type", "")) != "cpu"
             ]
             if pool:

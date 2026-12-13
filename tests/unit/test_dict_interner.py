@@ -12,9 +12,9 @@ def test_dict_interner_gates_low_frequency_and_low_savings() -> None:
     assert res1.dict_table == {}
     assert res1.saved_tokens == 0
 
-    # Two uses of a short path -> saved_tokens < 6 -> never promoted
+    # Two uses of a qualifying (>=12 chars) but unprofitable path -> saved_tokens < 6 -> never promoted
     res2 = interner.intern_messages([
-        {"role": "user", "content": "Check a/b/c.py and a/b/c.py."},
+        {"role": "user", "content": "Check a/b/c_def.py and a/b/c_def.py."},
     ])
     assert res2.dict_table == {}
 
@@ -97,7 +97,8 @@ def test_revision_slice_tracker_coalescing_and_invalidation(tmp_path) -> None:
 
     # Edit file -> new revision fingerprint -> never merge, invalidate old
     f.write_text("b\n" * 250, encoding="utf-8")
-    rev2 = f"{rev1}-edited"
+    rev2 = compute_file_revision_fingerprint(f)
+    assert rev2 != rev1
     ivs_new, sup_new = tracker.add_slice(str(f), rev2, 10, 20)
     assert sup_new is True
     assert ivs_new == [(10, 20)]

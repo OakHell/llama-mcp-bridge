@@ -1209,7 +1209,9 @@ def test_build_file_slices_context_clamping_escaping_and_budget(tmp_path: Path) 
 
     f2 = tmp_path / "other.py"
     f2.write_text("a = 1\nb = 2\n", encoding="utf-8")
-    ctx_trunc, _ = build_file_slices_context([f"{f}:1-20", f"{f2}:1-2"], max_total_chars=100)
+    budget = len(str(f)) + 120
+    ctx_trunc, _ = build_file_slices_context([f"{f}:1-20", f"{f2}:1-2"], max_total_chars=budget)
+    assert len(ctx_trunc) <= budget
     assert "sample.py" in ctx_trunc
     assert "other.py" not in ctx_trunc
 

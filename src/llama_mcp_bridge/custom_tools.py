@@ -75,7 +75,7 @@ def resolve_sandbox_path(raw_path: str, workspace_root: Path) -> Path:
         raise CustomToolError(f"Path '{raw_path}' escapes workspace_root '{root_resolved}'.") from exc
 
     rel_parts = rel.parts
-    if any(part in _BLOCKED_INTERNAL_PARTS for part in rel_parts):
+    if any(part.lower() in _BLOCKED_INTERNAL_PARTS or part.lower().startswith(".env") for part in rel_parts):
         raise CustomToolError(f"Access to sensitive internal path '{raw_path}' is blocked.")
     if len(rel_parts) >= 2 and rel_parts[0] == ".git" and rel_parts[1] == "hooks":
         raise CustomToolError("Access to .git/hooks is blocked.")
@@ -90,7 +90,14 @@ def sanitize_env(base_env: Mapping[str, str] | None = None) -> dict[str, str]:
         upper = k.upper()
         if any(sub in upper for sub in _SENSITIVE_ENV_SUBSTRINGS):
             continue
-        if upper.startswith(_SENSITIVE_ENV_PREFIXES):
+        if upper.startswith(_SENSITIVE_ENV_PREFIXES) or upper in {
+            "LD_PRELOAD",
+            "LD_LIBRARY_PATH",
+            "DYLD_INSERT_LIBRARIES",
+            "PYTHONPATH",
+            "NODE_OPTIONS",
+            "LLAMA_MCP_SIGNING_KEY",
+        }:
             continue
         clean[k] = v
     return clean
@@ -151,11 +158,32 @@ def validate_tool_arguments(
     return resolved_args
 
 
-def load_custom_tools(tools_ini: Path) -> dict[str, CustomToolSpec]:
+def load_custom_tools(tools_ini: Path, *, integrity_mode: str | None = None) -> dict[str, CustomToolSpec]:
     """Load ``[tool:<name>]`` definitions from *tools_ini*."""
     if not tools_ini.is_file():
         return {}
-    cp = read_ini_safely(tools_ini)
+    eff_mode = (
+        integrity_mode
+        if integrity_mode is not None
+        else os.environ.get("LLAMA_MCP_INTEGRITY_MODE", "none")
+    ).strip().lower()
+    if eff_mode in ("static", "chained"):
+        import configparser
+
+        from llama_mcp_bridge.signing import read_and_verify_raw_bytes
+
+        key = os.environ.get("LLAMA_MCP_SIGNING_KEY", "").strip().encode("utf-8")
+        if not key:
+            raise CustomToolError("LLAMA_MCP_SIGNING_KEY is required when integrity_mode is static/chained.")
+        sig_path = tools_ini.with_suffix(tools_ini.suffix + ".sig")
+        try:
+            verified_bytes = read_and_verify_raw_bytes(tools_ini, sig_path, key)
+        except (OSError, ValueError) as exc:
+            raise CustomToolError(f"tools.ini signature verification failed: {exc}") from exc
+        cp = configparser.ConfigParser(interpolation=None)
+        cp.read_string(verified_bytes.decode("utf-8"))
+    else:
+        cp = read_ini_safely(tools_ini)
     tools: dict[str, CustomToolSpec] = {}
     for section in cp.sections():
         if not section.startswith("tool:"):
@@ -225,7 +253,10 @@ class CustomToolRegistry:
 
         # Gate 3: Schema, path containment & flag-injection validation
         safe_args = validate_tool_arguments(spec, arguments, workspace_root)
-        argv = [spec.command] + [arg.format(**safe_args) for arg in spec.args_template]
+        from collections import defaultdict
+
+        fmt_args = defaultdict(str, safe_args)
+        argv = [spec.command] + [arg.format_map(fmt_args) for arg in spec.args_template]
 
         # Gate 2: Execution isolation (shell=False, cwd=workspace_root, sanitized env)
         proc = subprocess.run(

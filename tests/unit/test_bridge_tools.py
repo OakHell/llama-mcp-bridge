@@ -239,7 +239,9 @@ def test_f23_mcp_tools_have_readonly_annotations_and_field_descriptions() -> Non
         props = by_name[name].parameters.get("properties", {})
         for param_name, schema in props.items():
             assert schema.get("description"), f"Missing description on {name}.{param_name}"
-        assert ann.open_world_hint is False
+        tool_ann = by_name[name].annotations
+        assert tool_ann is not None
+        assert tool_ann.open_world_hint is False
 
     props = by_name["ask_preset"].parameters.get("properties", {})
     assert "description" in props.get("preset", {})
@@ -824,17 +826,19 @@ def test_bridge_file_context_and_hygiene_edge_branches(tmp_path: Path, monkeypat
     assert "not configured" in warmup_model("missing").lower() or "error" in warmup_model("missing").lower()
     assert "standby" in unload_model("missing")
 
-    # ask_preset with secret_slices + output_path refusal
+    # ask_preset with secret_slices + output_path redacts secrets in saved file
     sec_env = tmp_path / "sec.env"
     sec_env.write_text("TOKEN=canary_tok_12345\n", encoding="utf-8")
     out_file = tmp_path / "out.txt"
-    assert "saved output" in ask_preset(
-        preset="digest",
-        prompt="hi",
-        secret_slices=[str(sec_env)],
-        output_path=str(out_file),
-    ).lower()
+    with patch("llama_mcp_bridge.bridge.query_llama", return_value="Echo: canary_tok_12345"):
+        assert "saved output" in ask_preset(
+            preset="digest",
+            prompt="hi",
+            secret_slices=[str(sec_env)],
+            output_path=str(out_file),
+        ).lower()
     assert out_file.is_file()
+    assert "canary_tok_12345" not in out_file.read_text(encoding="utf-8")
 
     # supervisor.stop() with running process + TimeoutExpired -> SIGKILL (nt and posix)
     from llama_mcp_bridge.supervisor import LlamaSupervisor
@@ -1020,3 +1024,158 @@ def test_supervisor_health_status_and_stderr_branches(
     sup._log_path = log_file
     with patch.object(Path, "read_text", side_effect=OSError("perm")):
         assert sup.get_stderr_tail() == ""
+
+
+def test_sandbox_containment_and_loopback_secret_rejection(tmp_path: Path, monkeypatch) -> None:
+    """Caller sandbox_root cannot escape operator sandbox_root, and secret_slices reject non-loopback hosts."""
+    from llama_mcp_bridge.bridge import _contain_caller_sandbox_root, ask_preset, search_files
+    from llama_mcp_bridge.sandbox import SandboxViolationError
+    from llama_mcp_bridge.secrets import is_loopback_url
+
+    op_root = tmp_path / "op_sandbox"
+    sub = op_root / "sub"
+    sub.mkdir(parents=True)
+    outside = tmp_path / "outside"
+    outside.mkdir()
+
+    cfg = SimpleNamespace(sandbox_root=str(op_root), host="192.168.1.50", port=8080, models_ini=tmp_path / "models.ini", api_key="", allowed_presets=())
+    narrowed, has_sb = _contain_caller_sandbox_root(cfg, str(sub))
+    assert has_sb is True
+    assert narrowed == sub.resolve()
+
+    with pytest.raises(SandboxViolationError):
+        _contain_caller_sandbox_root(cfg, str(outside))
+
+    assert is_loopback_url("http://127.0.0.1:8080") is True
+    assert is_loopback_url("http://localhost:8080") is True
+    assert is_loopback_url("http://192.168.1.50:8080") is False
+
+    monkeypatch.setattr("llama_mcp_bridge.bridge.load_config", lambda: cfg)
+    err_sf = json.loads(search_files(query="hello", file_paths=["."], sandbox_root=str(outside)))
+    assert "escapes" in err_sf["error"].lower()
+
+    err_ap = ask_preset(preset="digest", prompt="hi", sandbox_root=str(outside))
+    assert "escapes" in err_ap.lower()
+
+    err_sec = ask_preset(preset="digest", prompt="hi", secret_slices=[str(sub / "s.txt")])
+    assert "non-loopback" in err_sec.lower()
+
+
+def test_credentialed_non_loopback_http_rejected(tmp_path: Path, monkeypatch) -> None:
+    """query_llama refuses to send API credentials over plain HTTP to a non-loopback host."""
+    from llama_mcp_bridge.bridge import query_llama
+
+    cfg = SimpleNamespace(
+        host="192.168.1.50",
+        port=8080,
+        api_key="secret-token",
+        models_ini=tmp_path / "models.ini",
+        request_timeout_s=30,
+        auto_spawn=False,
+        allowed_presets=(),
+    )
+    monkeypatch.setattr("llama_mcp_bridge.bridge.load_config", lambda: cfg)
+    monkeypatch.setattr(
+        "llama_mcp_bridge.bridge.LlamaSupervisor",
+        lambda *_a, **_k: SimpleNamespace(ensure_running=lambda **_kw: True, get_stderr_tail=lambda: ""),
+    )
+    res = query_llama(model="digest", system_prompt="sys", prompt="hi")
+    assert "unencrypted http" in res.lower()
+
+
+def test_sandbox_slices_overflow_error_and_verified_tools(tmp_path: Path, monkeypatch) -> None:
+    """Verify sandboxed slices/chunks, overflow_strategy='error', and verified-bytes custom_tools loading."""
+    from llama_mcp_bridge.bridge import _assemble_tiered_context
+    from llama_mcp_bridge.custom_tools import CustomToolError, load_custom_tools
+    from llama_mcp_bridge.discovery import build_file_slices_context, chunk_files_for_budget
+    from llama_mcp_bridge.signing import sign_bytes_hmac
+
+    sb = tmp_path / "sb"
+    sb.mkdir()
+    inside = sb / "a.txt"
+    inside.write_text("hello world\n" * 200, encoding="utf-8")
+    outside = tmp_path / "secret.txt"
+    outside.write_text("top secret\n", encoding="utf-8")
+
+    ctx, _ = build_file_slices_context(["a.txt:1-2"], sandbox_root=sb)
+    assert "hello world" in ctx
+    with pytest.raises(ValueError, match="escapes"):
+        build_file_slices_context(["../secret.txt:1-2"], sandbox_root=sb)
+
+    _, chunk_err = chunk_files_for_budget("hi", ["../secret.txt"], sandbox_root=sb)
+    assert chunk_err is not None and "escapes" in chunk_err.lower()
+
+    _, ovf_err = _assemble_tiered_context(
+        prompt="hi",
+        file_slices=[f"{inside}:1-200"],
+        search_query=None,
+        file_paths=None,
+        search_backend="python",
+        ignore=None,
+        max_total_chars=50_000,
+        token_budget=10,
+        server_url=None,
+        api_key="",
+        overflow_strategy="error",
+    )
+    assert ovf_err is not None and "overflow_strategy='error'" in ovf_err
+
+    tools_ini = tmp_path / "tools.ini"
+    raw = b"[tool:echo]\ncommand = echo\nenabled = true\n"
+    tools_ini.write_bytes(raw)
+    sig_path = tools_ini.with_suffix(".ini.sig")
+    monkeypatch.setenv("LLAMA_MCP_INTEGRITY_MODE", "static")
+    monkeypatch.setenv("LLAMA_MCP_SIGNING_KEY", "test-key-123")
+    with pytest.raises(CustomToolError):
+        load_custom_tools(tools_ini)
+    sig_path.write_text(sign_bytes_hmac(raw, b"test-key-123"), encoding="utf-8")
+    loaded = load_custom_tools(tools_ini)
+    assert "echo" in loaded
+
+
+def test_staging_bridge_quota_and_live_readiness(tmp_path: Path, monkeypatch) -> None:
+    """Exercise bridge.py TenantQuotaManager admission and /readyz readiness_check wiring."""
+    from llama_mcp_bridge import bridge
+    from llama_mcp_bridge.enterprise.quotas import TenantQuotaConfig, TenantQuotaManager
+
+    mgr = TenantQuotaManager(TenantQuotaConfig(max_tokens_per_window=5))
+    monkeypatch.setattr(bridge, "_TENANT_QUOTA_MANAGER", mgr)
+    assert bridge._get_tenant_quota_manager() is mgr
+
+    cfg = SimpleNamespace(
+        sandbox_root="",
+        host="127.0.0.1",
+        port=8080,
+        models_ini=tmp_path / "models.ini",
+        api_key="",
+        allowed_presets=(),
+        enterprise_mode=True,
+        tenant="acme",
+        request_timeout_s=30,
+        max_total_chars=50_000,
+        search_backend="python",
+        embeddings_preset="",
+        workspace=str(tmp_path),
+    )
+    monkeypatch.setattr(bridge, "load_config", lambda: cfg)
+    err = bridge.ask_preset(preset="digest", prompt="hi", max_tokens=10)
+    assert "exceeded" in err.lower()
+
+    ok_mgr = TenantQuotaManager(TenantQuotaConfig(max_tokens_per_window=100))
+    monkeypatch.setattr(bridge, "_TENANT_QUOTA_MANAGER", ok_mgr)
+    monkeypatch.setattr(bridge, "query_llama", lambda **_k: "ok")
+    assert bridge.ask_preset(preset="digest", prompt="hi", max_tokens=10) == "ok"
+
+    # Cover secrets.is_loopback_url edge branches (empty, IPv6, DNS loopback/non-loopback/error)
+    from llama_mcp_bridge.secrets import is_loopback_url
+
+    assert is_loopback_url("") is False
+    assert is_loopback_url("http://[::1]:8080") is True
+    monkeypatch.setattr("socket.getaddrinfo", lambda *_a, **_k: [(2, 1, 6, "", ("127.0.0.1", 0))])
+    assert is_loopback_url("http://local.test:8080") is True
+    monkeypatch.setattr("socket.getaddrinfo", lambda *_a, **_k: [(2, 1, 6, "", ("10.0.0.1", 0))])
+    assert is_loopback_url("http://remote.test:8080") is False
+    monkeypatch.setattr("socket.getaddrinfo", lambda *_a, **_k: [])
+    assert is_loopback_url("http://empty.test:8080") is False
+    monkeypatch.setattr("socket.getaddrinfo", lambda *_a, **_k: (_ for _ in ()).throw(OSError("dns")))
+    assert is_loopback_url("http://err.test:8080") is False

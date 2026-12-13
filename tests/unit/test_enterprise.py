@@ -291,7 +291,13 @@ def test_enterprise_audit_policy_admin_and_tenant_100pct(
 
     from llama_mcp_bridge.enterprise import admin_cli
     from llama_mcp_bridge.enterprise.audit import ChainedAuditLedger
-    from llama_mcp_bridge.enterprise.policy import evaluate_integrity_policy
+    from llama_mcp_bridge.enterprise.policy import (
+        default_integrity_ratchet_path,
+        evaluate_integrity_policy,
+    )
+
+    assert default_integrity_ratchet_path(tmp_path) == tmp_path / "integrity_ratchet.json"
+    assert default_integrity_ratchet_path().name == "integrity_ratchet.json"
     from llama_mcp_bridge.enterprise.tenant import resolve_tenant_workspace
 
     key = b"k-100pct-enterprise"
@@ -478,16 +484,24 @@ def test_enterprise_tenant_symlink_guards_and_nonempty_lock(tmp_path: Path) -> N
     # 1. Symlinked tenants_root
     ws1 = tmp_path / "ws1"
     ws1.mkdir()
-    (ws1 / "tenants").symlink_to(target_dir, target_is_directory=True)
-    with pytest.raises(ValueError, match="Refusing symlinked tenants root"):
-        resolve_tenant_workspace(ws1, "acme")
+    try:
+        (ws1 / "tenants").symlink_to(target_dir, target_is_directory=True)
+    except OSError:
+        pass
+    else:
+        with pytest.raises(ValueError, match="Refusing symlinked tenants root"):
+            resolve_tenant_workspace(ws1, "acme")
 
     # 2. Symlinked tenant_dir before mkdir
     ws2 = tmp_path / "ws2"
     (ws2 / "tenants").mkdir(parents=True)
-    (ws2 / "tenants" / "acme").symlink_to(target_dir, target_is_directory=True)
-    with pytest.raises(ValueError, match="Refusing symlinked tenant directory"):
-        resolve_tenant_workspace(ws2, "acme")
+    try:
+        (ws2 / "tenants" / "acme").symlink_to(target_dir, target_is_directory=True)
+    except OSError:
+        pass
+    else:
+        with pytest.raises(ValueError, match="Refusing symlinked tenant directory"):
+            resolve_tenant_workspace(ws2, "acme")
 
     # 3. Symlinked tenant_dir after mkdir (TOCTOU)
     ws3 = tmp_path / "ws3"
@@ -529,3 +543,156 @@ def test_gui_integration_schema_valid_and_covers_all_scripts() -> None:
     assert schema["schema_version"] == pyproject["project"]["version"]
     scripts = set(pyproject["project"]["scripts"].keys())
     assert scripts.issubset(set(schema["binaries"].keys()))
+
+
+def test_enterprise_audit_and_policy_non_dict_json_and_authorized_downgrade(tmp_path: Path) -> None:
+    """Verify non-object JSON in ledger/head/ratchet fails cleanly and authorized downgrade excludes old HWM."""
+    from llama_mcp_bridge.enterprise.audit import ChainedAuditLedger
+    from llama_mcp_bridge.enterprise.policy import (
+        default_integrity_ratchet_path,
+        evaluate_integrity_policy,
+    )
+
+    assert default_integrity_ratchet_path(tmp_path) == tmp_path / "integrity_ratchet.json"
+    assert default_integrity_ratchet_path().name == "integrity_ratchet.json"
+
+    key = b"unit-test-hmac-key-32-bytes-long"
+    ledger_path = tmp_path / "audit.jsonl"
+    head_path = tmp_path / "audit.head.json"
+    ratchet_path = tmp_path / "ratchet.json"
+
+    ledger = ChainedAuditLedger(ledger_path, key)
+    head_path = ledger.head_path
+    ledger.append("boot", {"ok": True})
+
+    # Non-dict head anchor
+    head_path.write_text("null", encoding="utf-8")
+    ok_h, msg_h = ledger.verify_chain()
+    assert not ok_h and "JSON object" in msg_h
+
+    # Non-dict ledger block
+    ledger_path.write_text("null\n", encoding="utf-8")
+    ok_b, msg_b = ledger.verify_chain()
+    assert not ok_b and "JSON object" in msg_b
+
+    # Non-dict ratchet anchor -> quarantined
+    ratchet_path.write_text("[]", encoding="utf-8")
+    res_bad = evaluate_integrity_policy("static", ratchet_path=ratchet_path, key=key)
+    assert res_bad.quarantined is True
+
+    # Authorized downgrade from chained -> static
+    ratchet_path.unlink()
+    res_up = evaluate_integrity_policy("chained", ratchet_path=ratchet_path, key=key)
+    assert res_up.effective_mode == "chained"
+    res_down = evaluate_integrity_policy(
+        "static", ratchet_path=ratchet_path, key=key, signed_downgrade=True
+    )
+    assert res_down.quarantined is False
+    assert res_down.effective_mode == "static"
+
+
+def test_quota_check_and_reserve_and_tenant_isolation() -> None:
+    """TenantQuotaManager.check_and_reserve enforces token budgets and isolate_tenant_backend_url scopes URLs."""
+    from llama_mcp_bridge.enterprise.quotas import TenantQuotaConfig, TenantQuotaManager
+    from llama_mcp_bridge.enterprise.tenant import isolate_tenant_backend_url
+
+    assert isolate_tenant_backend_url("http://127.0.0.1:8080/", "acme") == "http://127.0.0.1:8080#tenant=acme"
+
+    mgr = TenantQuotaManager(TenantQuotaConfig(max_tokens_per_window=10))
+    ok, msg = mgr.check_and_reserve("acme", tokens=6)
+    assert ok is True
+    assert msg == "ok"
+    ok2, msg2 = mgr.check_and_reserve("acme", tokens=6)
+    assert ok2 is False
+    assert "exceeded" in msg2.lower()
+    ok3, _ = mgr.check_and_reserve("acme", tokens=0)
+    assert ok3 is True
+
+
+def test_admin_cli_explicit_key_and_recovery_token(tmp_path: Path, monkeypatch) -> None:
+    """admin_cli rejects missing explicit key when required and rejects mismatched recovery token."""
+    from llama_mcp_bridge.enterprise.admin_cli import main as admin_main
+
+    ledger = tmp_path / "audit_chain.jsonl"
+    ratchet = tmp_path / "ratchet.json"
+    ratchet.write_text("{}", encoding="utf-8")
+
+    monkeypatch.setenv("LLAMA_MCP_REQUIRE_EXPLICIT_KEY", "1")
+    monkeypatch.delenv("LLAMA_MCP_SIGNING_KEY", raising=False)
+    assert admin_main(["--ledger", str(ledger), "--ratchet", str(ratchet), "init-chain"]) == 1
+
+    monkeypatch.setenv("LLAMA_MCP_SIGNING_KEY", "prod-secret-key")
+    monkeypatch.setenv("LLAMA_MCP_RECOVERY_TOKEN", "expected-token")
+    rc_bad = admin_main(
+        ["--ledger", str(ledger), "--ratchet", str(ratchet), "--break-glass-reset-integrity", "--recovery-token", "wrong"]
+    )
+    assert rc_bad == 1
+    assert ratchet.exists()
+
+
+def test_admin_cli_audit_rewind_corrupt_tail_returns_nonzero(tmp_path: Path, monkeypatch) -> None:
+    """Verify audit-rewind handles corrupt JSON tail gracefully and returns 1."""
+    from llama_mcp_bridge.enterprise.admin_cli import main as admin_main
+
+    ledger = tmp_path / "audit_chain.jsonl"
+    ledger.write_text("{not-valid-json\n", encoding="utf-8")
+    monkeypatch.setenv("LLAMA_MCP_SIGNING_KEY", "test-secret-key")
+    rc = admin_main(["--ledger", str(ledger), "audit-rewind"])
+    assert rc == 1
+
+
+def test_admin_cli_rolls_back_ratchet_when_transition_append_fails(
+    tmp_path: Path, monkeypatch
+) -> None:
+    """Verify set-integrity-mode restores previous ratchet bytes if ledger.append raises OSError."""
+    from unittest.mock import patch
+
+    import pytest
+
+    from llama_mcp_bridge.enterprise.admin_cli import main as admin_main
+    from llama_mcp_bridge.enterprise.policy import evaluate_integrity_policy
+
+    ledger = tmp_path / "audit_chain.jsonl"
+    ratchet = tmp_path / "ratchet.json"
+    monkeypatch.setenv("LLAMA_MCP_SIGNING_KEY", "prod-secret-key")
+    assert admin_main(["--ledger", str(ledger), "--ratchet", str(ratchet), "init-chain"]) == 0
+    evaluate_integrity_policy("chained", ratchet_path=ratchet, key=b"prod-secret-key")
+    original = ratchet.read_bytes()
+
+    with (
+        patch("llama_mcp_bridge.enterprise.audit.ChainedAuditLedger.append", side_effect=OSError("disk full")),
+        pytest.raises(OSError, match="disk full"),
+    ):
+        admin_main(["--ledger", str(ledger), "--ratchet", str(ratchet), "set-integrity-mode", "static"])
+    assert ratchet.read_bytes() == original
+
+
+def test_admin_cli_keeps_ratchet_when_post_append_head_write_fails(
+    tmp_path: Path, monkeypatch
+) -> None:
+    """Verify set-integrity-mode does NOT roll back ratchet if ledger.append already persisted the block."""
+    from unittest.mock import patch
+
+    import pytest
+
+    from llama_mcp_bridge.enterprise.admin_cli import main as admin_main
+    from llama_mcp_bridge.enterprise.policy import evaluate_integrity_policy
+
+    ledger = tmp_path / "audit_chain.jsonl"
+    ratchet = tmp_path / "ratchet.json"
+    monkeypatch.setenv("LLAMA_MCP_SIGNING_KEY", "prod-secret-key")
+    assert admin_main(["--ledger", str(ledger), "--ratchet", str(ratchet), "init-chain"]) == 0
+    evaluate_integrity_policy("chained", ratchet_path=ratchet, key=b"prod-secret-key")
+    original = ratchet.read_bytes()
+
+    def _append_then_fail(self, event: str, payload: dict) -> None:
+        with self.ledger_path.open("a", encoding="utf-8") as fh:
+            fh.write('{"event":"integrity_mode_transition"}\n')
+        raise OSError("head write failed")
+
+    with (
+        patch("llama_mcp_bridge.enterprise.audit.ChainedAuditLedger.append", new=_append_then_fail),
+        pytest.raises(OSError, match="head write failed"),
+    ):
+        admin_main(["--ledger", str(ledger), "--ratchet", str(ratchet), "set-integrity-mode", "static"])
+    assert ratchet.read_bytes() != original

@@ -16,7 +16,7 @@
 - **Core:** `preset`, `prompt: str | list[str]` (with `parallel=N`), `system_prompt`, `show_thinking`, `max_tokens`, `timeout_s`, `stream`, `json_schema`, `output_path`.
 - **Context & Search:** `file_paths` (supports `path:start-end` slices), `search_query`, `use_embeddings=True` (3-tier `/tokenize` budgeter), `overflow_strategy` (`truncate | chunk | error`), `sandbox_root`, `ignore`, `include`, `use_gitignore`, `gitignore_paths`.
 - **Multimodal:** `image_paths`, `audio_paths`, `render_paths` (ephemeral `.pdf`/`.svg` rendering).
-- **Inspection & Secrets:** `inspect_mode=True` (`max_inspect_steps=1..6`), `secret_slices` (single-file/line-slice `SecretVault`), and `enable_custom_tools=True` (three-gate `tools.ini` opt-in).
+- **Inspection & Secrets:** `inspect_mode=True` (`max_inspect_steps=1..6`), `secret_slices` (single-file/line-slice `SecretVault`). Custom `tools.ini` execution is available in `llama-mcp-chat` (`/tool`).
 
 ### Reasoning Management (`reasoning-format` & `hygiene.py`)
 Thinking-capable presets use `reasoning-format = deepseek` and `reasoning-budget` in `models.ini`. By default (`show_thinking = false`), `hygiene.py` strips `<think>...</think>` blocks and `reasoning_content` from tool outputs. Set `show_thinking = true` (per-preset or per-call) to preserve them.
@@ -37,7 +37,7 @@ Thinking-capable presets use `reasoning-format = deepseek` and `reasoning-budget
 | :--- | :--- |
 | **Sessions** | `/sessions`, `/switch <id>`, `/new [id]`, `/history`, `/clear`, `/reset`, `/delete <id>`, `/quit` |
 | **Model & Mode** | `/preset [name]`, `/workspace <path>`, `/inspect <on\|off>`, `/embeddings <on\|off>`, `/ctx <tokens\|reset>` |
-| **Files & Tools** | `/ls [path]`, `/find <query>`, `/file <path[:start-end]>`, `/unfile`, `/secrets <path[:start-end]>`, `/tools [name]` |
+| **Files & Tools** | `/ls [path]`, `/find <query>`, `/file <path[:start-end]>`, `/unfile`, `/secrets add <path[:start-end]>`, `/tools [name]` |
 
 ### Sub-Linear Context & Disk Scrubbing
 - **Lossless `[DICT]` Interning (`dict_interner.py`):** Interns repeated file paths (`⟦F1⟧`), slice spans (`⟦S1⟧`), and prompt stems (`⟦Q1⟧`) into an append-only `[DICT]` header (excluding fenced/inline code) with `RevisionSliceTracker` interval coalescing.

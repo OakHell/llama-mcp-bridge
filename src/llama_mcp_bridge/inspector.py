@@ -80,7 +80,8 @@ def _parse_action(raw: str) -> tuple[dict[str, Any] | None, str | None]:
         return None, None
     if not isinstance(obj, dict) or "action" not in obj:
         return None, None
-    if obj.get("action") not in _ALLOWED_ACTIONS:
+    action_val = obj.get("action")
+    if not isinstance(action_val, str) or action_val not in _ALLOWED_ACTIONS:
         return None, f"Unknown action {obj.get('action')!r}; allowed: read_slice, list_dir, search_code, final."
     return obj, None
 
@@ -131,8 +132,13 @@ def run_bounded_inspection(
         reply = query_fn(step_prompt)
         action_obj, parse_err = _parse_action(reply)
         if parse_err:
-            observations.append(f"Observation (protocol error): {parse_err}")
-            total_chars += len(observations[-1])
+            err_obs = f"Observation (protocol error): {parse_err}"
+            remaining = max_inspection_chars - total_chars
+            if remaining <= 0:
+                break
+            err_obs = err_obs[:remaining]
+            observations.append(err_obs)
+            total_chars += len(err_obs)
             continue
         if action_obj is None:
             return reply

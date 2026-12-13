@@ -51,7 +51,7 @@ class JsonLogFormatter(logging.Formatter):
             "message": record.getMessage(),
         }
         for key, val in record.__dict__.items():
-            if key not in _RESERVED_ATTRS and not key.startswith("_") and key != "event":
+            if key not in _RESERVED_ATTRS and not key.startswith("_") and key not in payload:
                 payload[key] = val
         if record.exc_info:
             payload["exc_info"] = self.formatException(record.exc_info)

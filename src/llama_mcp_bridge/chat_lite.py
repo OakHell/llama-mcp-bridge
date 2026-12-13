@@ -143,10 +143,12 @@ def hard_truncate_latest(messages: list[ChatMessage], *, max_tokens: int) -> lis
     remaining_tokens = max(8, max_tokens - other_tokens)
     max_chars = max(16, (remaining_tokens - 4) * 4)
     latest = out[-1]
+    marker = "... [truncated]"
     if len(latest.content) > max_chars:
+        keep = max(0, max_chars - len(marker))
         out[-1] = ChatMessage(
             role=latest.role,
-            content=latest.content[:max_chars] + "... [truncated]",
+            content=latest.content[:keep] + marker,
             pinned=latest.pinned,
             tool_call_id=latest.tool_call_id,
         )
@@ -513,7 +515,7 @@ class ChatSession:
     ) -> str:
         """Append user turn, shrink context to budget, optionally run bounded inspection, query llama-server, and persist."""
         active_preset = preset or self.preset
-        turn_start_idx = len(self.messages)
+        pre_turn_messages = list(self.messages)
         if not any(m.role == "user" for m in self.messages) and user_prompt:
             self.messages.append(ChatMessage(role="user", content=user_prompt, pinned=True))
         else:
@@ -526,7 +528,7 @@ class ChatSession:
             cfg = load_config()
             sup = LlamaSupervisor(cfg)
             if not sup.ensure_running():
-                del self.messages[turn_start_idx:]
+                self.messages = pre_turn_messages
                 return "Error: llama-server failed to start."
             server_url = f"http://{cfg.host}:{cfg.port}"
             api_key = api_key or cfg.api_key
@@ -596,11 +598,11 @@ class ChatSession:
                         timeout_s=timeout_s,
                     )
         except Exception:
-            del self.messages[turn_start_idx:]
+            self.messages = list(pre_turn_messages)
             raise
 
         if clean_reply.startswith("Error:"):
-            del self.messages[turn_start_idx:]
+            self.messages = list(pre_turn_messages)
             return clean_reply
 
         self.messages.append(ChatMessage(role="assistant", content=clean_reply))
@@ -1191,9 +1193,22 @@ def _load_scoped_tools(
 ) -> Any:
     """Load enabled tools from *tools_ini*, optionally scoped to *allowed_tools*."""
     from llama_mcp_bridge.custom_tools import CustomToolRegistry, load_custom_tools
+    from llama_mcp_bridge.enterprise.policy import evaluate_integrity_policy
+
+    cfg = load_config()
+    cfg_mode = getattr(cfg, "integrity_mode", "none")
+    resolved_mode = os.environ.get("LLAMA_MCP_INTEGRITY_MODE") or cfg_mode
+    if getattr(cfg, "enterprise_mode", False) or os.environ.get("LLAMA_MCP_ENTERPRISE") == "1":
+        decision = evaluate_integrity_policy(
+            resolved_mode,
+            external_floor=os.environ.get("LLAMA_MCP_MIN_INTEGRITY_MODE") or getattr(cfg, "min_integrity_mode", "") or None,
+        )
+        if decision.quarantined:
+            return CustomToolRegistry({})
+        resolved_mode = decision.effective_mode
 
     ini_path = tools_ini if tools_ini is not None else (workspace / "tools.ini")
-    all_tools = load_custom_tools(ini_path)
+    all_tools = load_custom_tools(ini_path, integrity_mode=resolved_mode)
     allow_set = set(allowed_tools) if allowed_tools else None
     scoped = {
         name: spec
@@ -1934,6 +1949,7 @@ def main(argv: list[str] | None = None) -> int:
     )
     if args.preset:
         sess.preset = args.preset
+        sess.ctx_size = _resolve_preset_ctx_size(models_ini, args.preset)
 
     if not prompt_text:
         if sys.stdin.isatty():
