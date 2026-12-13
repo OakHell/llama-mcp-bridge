@@ -840,9 +840,15 @@ def _assemble_tiered_context(
             backend=search_backend,
             max_total_chars=max_total_chars,
             ignore_patterns=ignore,
+            sandbox_root=sandbox_root,
         )
         if t2_ctx:
             t2_toks = _count_tokens_or_chars(t2_ctx, server_url, api_key, _probe_state=probe_state)
+            if overflow_strategy == "error" and used_ctx_tokens + t2_toks > eff_budget:
+                return "", (
+                    f"Error: Keyword search context ({used_ctx_tokens + t2_toks} tokens) exceeds "
+                    f"available budget ({eff_budget} tokens) with overflow_strategy='error'."
+                )
             if used_ctx_tokens + t2_toks <= eff_budget:
                 t2_parts.append(t2_ctx)
                 used_ctx_tokens += t2_toks
@@ -1323,8 +1329,8 @@ def ask_preset(
 
             def _run_one(item: tuple[int, str]) -> dict[str, Any]:
                 idx, item_prompt = item
+                preset_ctx_size = _resolve_preset_ctx_size(cfg.models_ini, preset)
                 if (file_paths or search_query) and use_embeddings and not search_query:
-                    preset_ctx_size = _resolve_preset_ctx_size(cfg.models_ini, preset)
                     token_budget = max(512, min(cfg.max_total_chars // 4, preset_ctx_size - max_tokens - 256))
                     full_p, t_err = _assemble_tiered_context(
                         prompt=item_prompt,
@@ -1351,6 +1357,23 @@ def ask_preset(
                         return {"index": idx, "prompt": item_prompt, "ok": False, "output": t_err}
                 else:
                     full_p = f"{shared_prefix.rstrip()}\n\n{item_prompt}" if shared_prefix.strip() else item_prompt
+                    if preset_ctx_size > 0 and (len(effective_system_prompt) + len(full_p)) // 3 > max(1, preset_ctx_size - max_tokens):
+                        sys_toks = _count_tokens_or_chars(effective_system_prompt, server_url, cfg.api_key)
+                        avail_toks = max(1, preset_ctx_size - max_tokens - sys_toks)
+                        item_toks = _count_tokens_or_chars(full_p, server_url, cfg.api_key)
+                        if item_toks > avail_toks:
+                            if overflow_strategy == "error":
+                                return {
+                                    "index": idx,
+                                    "prompt": item_prompt,
+                                    "ok": False,
+                                    "output": (
+                                        f"Error: Batch prompt #{idx} ({item_toks} tokens) exceeds "
+                                        f"available context budget ({avail_toks} tokens) with overflow_strategy='error'."
+                                    ),
+                                }
+                            if overflow_strategy == "truncate":
+                                full_p = full_p[: max(64, avail_toks * 3)]
 
                 raw_out = query_llama(
                     model=preset,
@@ -1816,7 +1839,11 @@ def main() -> None:
     metrics_port = args.metrics_port or cfg.metrics_port or (9090 if args.metrics else 0)
     if metrics_port > 0:
         def _live_readiness() -> tuple[bool, str]:
-            healthy = bool(LlamaSupervisor(cfg).get_status().get("healthy"))
+            from llama_mcp_bridge.secrets import is_loopback_url
+
+            if cfg.api_key and not is_loopback_url(f"http://{cfg.host}:{cfg.port}"):
+                return (False, "Refusing to send API credentials over plaintext non-loopback HTTP")
+            healthy = bool(LlamaSupervisor(cfg)._check_health())
             return (True, "ok") if healthy else (False, "llama-server not ready")
 
         start_metrics_server(

@@ -581,7 +581,7 @@ def _generate_service_file(dry_run: bool) -> None:
                 print(f"[DRY-RUN] Would write {service_path}:\n{_render_unit(preview_flag)}")
                 return
             api_key_flag = (
-                f" --api-key {shlex.quote(cfg.api_key).replace('$', '$$')}"
+                f" --api-key {shlex.quote(cfg.api_key).replace('%', '%%').replace('$', '$$')}"
                 if has_api_key
                 else ""
             )
@@ -589,8 +589,12 @@ def _generate_service_file(dry_run: bool) -> None:
             service_path.touch(mode=0o600, exist_ok=True)
             try:
                 os.chmod(service_path, 0o600)
-            except OSError:
-                pass
+            except OSError as exc:
+                print(
+                    f"Error: Could not restrict permissions on {service_path} to 0600: {exc}",
+                    file=sys.stderr,
+                )
+                return
             service_path.write_text(_render_unit(api_key_flag), encoding="utf-8")
             try:
                 subprocess.run(["systemctl", "--user", "daemon-reload"], check=True)
@@ -835,7 +839,8 @@ def _uninstall_bridge(
 
     all_remove_paths = [*desktop_paths, *transient_paths, *purge_paths]
     reclaimed_bytes = sum(_path_size_bytes(p) for p in all_remove_paths) + sum(
-        _path_size_bytes(p) for p in skills_removed
+        _path_size_bytes(p) if p.is_symlink() else _path_size_bytes(p / "SKILL.md")
+        for p in skills_removed
     )
 
     audit_chain_present = (workspace / "audit_chain.jsonl").exists()

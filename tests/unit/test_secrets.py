@@ -443,3 +443,26 @@ def test_secret_smuggling_detection_and_egress_variants(tmp_path: Path) -> None:
     assert "-----BEGIN PRIVATE KEY-----" in preserved
     assert "-----END PRIVATE KEY-----" in preserved
     assert "x == y" in preserved
+
+
+def test_secret_vault_redacts_prefix_of_long_secret_over_256_chars() -> None:
+    """Verify secrets longer than 256 chars still generate bounded prefix/suffix redaction candidates."""
+    from llama_mcp_bridge.secrets import SecretVault
+
+    long_secret = "A1b2C3d4" * 40  # 320 chars
+    vault = SecretVault()
+    vault.register_text(f"API_KEY={long_secret}\n")
+    redacted = vault.redact(f"prefix={long_secret[:40]} suffix={long_secret[-40:]}")
+    assert long_secret[:40] not in redacted
+    assert long_secret[-40:] not in redacted
+    assert "⟦SEC:" in redacted
+
+
+def test_prepare_secret_request_propagates_oversized_file_value_error(tmp_path: Path) -> None:
+    """Verify prepare_secret_request propagates ValueError for >2 MiB attachments instead of passing them unscreened."""
+    from llama_mcp_bridge.secrets import prepare_secret_request
+
+    big = tmp_path / "huge.txt"
+    big.write_bytes(b"x" * (2 * 1024 * 1024 + 16))
+    with pytest.raises(ValueError, match="2 MiB"):
+        prepare_secret_request(secret_slices=None, file_paths=[str(big)])

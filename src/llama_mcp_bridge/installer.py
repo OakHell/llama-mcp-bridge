@@ -746,11 +746,13 @@ def _rewrite_models_ini_dir(
                 old_p = Path(cp.get(sec, key))
                 if old_models_dir is not None and old_p.is_absolute():
                     try:
-                        if not old_p.is_relative_to(old_models_dir):
-                            continue
+                        rel_p = old_p.relative_to(old_models_dir)
                     except ValueError:
                         continue
-                if sec != "*" and old_p.parent.name == sec:
+                    cp.set(sec, key, str(new_models_dir / rel_p))
+                elif not old_p.is_absolute() and len(old_p.parts) > 1:
+                    cp.set(sec, key, str(new_models_dir / old_p))
+                elif sec != "*" and old_p.parent.name == sec:
                     cp.set(sec, key, str(new_models_dir / sec / old_p.name))
                 else:
                     cp.set(sec, key, str(new_models_dir / old_p.name))

@@ -1185,14 +1185,8 @@ def _print_tui_help(console: Any | None = None) -> None:
     c.print("[dim]Tip: Type @path or @path:start-end inline in any prompt for one-turn attachment.[/dim]")
 
 
-def _load_scoped_tools(
-    workspace: Path,
-    *,
-    tools_ini: Path | None = None,
-    allowed_tools: list[str] | None = None,
-) -> Any:
-    """Load enabled tools from *tools_ini*, optionally scoped to *allowed_tools*."""
-    from llama_mcp_bridge.custom_tools import CustomToolRegistry, load_custom_tools
+def _resolve_tool_integrity_mode() -> tuple[str | None, bool]:
+    """Return ``(effective_mode, quarantined)`` from loaded BridgeConfig + env."""
     from llama_mcp_bridge.enterprise.policy import evaluate_integrity_policy
 
     cfg = load_config()
@@ -1204,8 +1198,23 @@ def _load_scoped_tools(
             external_floor=os.environ.get("LLAMA_MCP_MIN_INTEGRITY_MODE") or getattr(cfg, "min_integrity_mode", "") or None,
         )
         if decision.quarantined:
-            return CustomToolRegistry({})
+            return None, True
         resolved_mode = decision.effective_mode
+    return resolved_mode, False
+
+
+def _load_scoped_tools(
+    workspace: Path,
+    *,
+    tools_ini: Path | None = None,
+    allowed_tools: list[str] | None = None,
+) -> Any:
+    """Load enabled tools from *tools_ini*, optionally scoped to *allowed_tools*."""
+    from llama_mcp_bridge.custom_tools import CustomToolRegistry, load_custom_tools
+
+    resolved_mode, quarantined = _resolve_tool_integrity_mode()
+    if quarantined:
+        return CustomToolRegistry({})
 
     ini_path = tools_ini if tools_ini is not None else (workspace / "tools.ini")
     all_tools = load_custom_tools(ini_path, integrity_mode=resolved_mode)
@@ -1636,7 +1645,8 @@ def run_interactive_tui(
                     )
 
                     tools_ini_path = (models_ini.parent if models_ini is not None else session.workspace) / "tools.ini"
-                    tools_map = load_custom_tools(tools_ini_path)
+                    resolved_mode, quarantined = _resolve_tool_integrity_mode()
+                    tools_map = {} if quarantined else load_custom_tools(tools_ini_path, integrity_mode=resolved_mode)
                     sub_parts = arg.strip().split(None, 1) if arg.strip() else []
                     sub_cmd = sub_parts[0].lower() if sub_parts else "list"
                     if cmd == "/tools" or sub_cmd == "list":

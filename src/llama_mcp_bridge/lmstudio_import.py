@@ -94,6 +94,11 @@ def import_lmstudio_models(
         for d in pub.iterdir()
         if d.is_dir()
     )
+    reserved_presets: set[str] = set()
+    for _rd in repo_dirs:
+        _groups, _ = _group_repo_ggufs(_rd)
+        for _stem in _groups:
+            reserved_presets.add(re.sub(r"[^a-zA-Z0-9_.-]", "_", _stem))
     seen_presets: set[str] = set()
     for repo_dir in repo_dirs:
         groups, mmprojs = _group_repo_ggufs(repo_dir)
@@ -145,7 +150,7 @@ def import_lmstudio_models(
                 base_pref = f"{pub}_{preset_name}"
                 cand = base_pref
                 suffix = 2
-                while cand in seen_presets:
+                while cand in seen_presets or cand in reserved_presets:
                     cand = f"{base_pref}_{suffix}"
                     suffix += 1
                 preset_name = cand

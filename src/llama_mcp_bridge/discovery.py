@@ -1084,11 +1084,13 @@ def search_keyword_slices(
     max_window: int = 60,
     max_total_chars: int = 100_000,
     ignore_patterns: Sequence[str] | None = None,
+    sandbox_root: Path | None = None,
 ) -> tuple[str, list[str]]:
     """Search roots for pattern via rg/findstr/grep/python and return <file_slice> blocks."""
     if not pattern.strip():
         return "", []
 
+    eff_sandbox = sandbox_root.expanduser().resolve() if sandbox_root is not None else None
     chosen = backend or detect_search_backend()
     valid_roots = [r.expanduser() for r in roots if r.expanduser().exists()]
     if not valid_roots:
@@ -1126,6 +1128,12 @@ def search_keyword_slices(
                     continue
                 if any(part in DEFAULT_IGNORES for part in cand.parts):
                     continue
+                if eff_sandbox is not None:
+                    try:
+                        if not cand.resolve().is_relative_to(eff_sandbox):
+                            continue
+                    except OSError:
+                        continue
                 try:
                     text = cand.read_text(encoding="utf-8", errors="replace")
                 except OSError:
@@ -1138,6 +1146,16 @@ def search_keyword_slices(
                             break
                 if len(hits) >= max_matches:
                     break
+
+    if eff_sandbox is not None:
+        safe_hits: list[tuple[Path, int]] = []
+        for p, ln in hits:
+            try:
+                if p.expanduser().resolve().is_relative_to(eff_sandbox):
+                    safe_hits.append((p, ln))
+            except OSError:
+                continue
+        hits = safe_hits
 
     if ignore_patterns:
         hits = [

@@ -115,6 +115,9 @@ def import_ollama_models(
         return report
 
     manifest_files = sorted(p for p in manifests_root.rglob("*") if p.is_file())
+    reserved_labels: set[str] = {
+        f"{m}-{t}" for m, t in (_manifest_model_and_tag(p, manifests_root) for p in manifest_files)
+    }
     seen_labels: set[str] = set()
     for manifest_path in manifest_files:
         model_name, tag = _manifest_model_and_tag(manifest_path, manifests_root)
@@ -125,7 +128,7 @@ def import_ollama_models(
             base_lbl = f"{ns}-{label}"
             cand_lbl = base_lbl
             suffix = 2
-            while cand_lbl in seen_labels:
+            while cand_lbl in seen_labels or cand_lbl in reserved_labels:
                 cand_lbl = f"{base_lbl}-{suffix}"
                 suffix += 1
             label = cand_lbl

@@ -1,5 +1,15 @@
 # Changelog
 
+## [1.14.0] - 2026-12-13
+- **Security & Enterprise Hardening:**
+  - Enforced verified-bytes policy loading, fail-closed startup quarantine gate, transactional integrity-ratchet locking, and explicit signing-key requirements for `llama-mcp-admin`.
+  - Required HTTPS for credentialed non-loopback requests across inference, tokenization preflight, and readiness probes; hardened systemd unit permissions (`0600`, abort on `chmod` failure) and `%`/`$` escaping.
+  - Hardened `SecretVault` long-secret prefix/suffix redaction, attachment size-limit propagation, sandboxed keyword/glob containment, and `bridge.ini` enterprise integrity enforcement in `llama-mcp-chat` (`/tool` and scoped tool loading).
+- **Lifecycle, Hardware & CLI Improvements:**
+  - Added atomic `ModelLeaseTracker` generation tracking (`acquire_or_extend_with_generation`) and single-revision preset materialisation.
+  - Added NVIDIA RTX Spark / DGX Spark (`GB10`) and AMD/Intel GTT/UMA detection, `aarch64` discrete GPU support, Vulkan/SYCL index alignment, and collision-safe LM Studio / Ollama preset naming.
+  - Hardened `overflow_strategy="error"` enforcement across tiered, keyword, and batch prompts, plus `--dry-run` and `--prune-links` CLI semantics.
+
 ## [1.13.2] - 2026-12-12
 - **Added:**
   - `minimal` (`< 4 GB` VRAM / constrained RAM) and `4gb` (`4 GB`–`< 6 GB` VRAM / CPU) hardware tiers in `hardware.py` and `presets.py`, featuring **LFM3** and **PrismML** presets with `residency = stingy`.

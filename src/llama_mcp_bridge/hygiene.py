@@ -106,19 +106,21 @@ class BlockProtector:
                     continue
                 out.append(line)
             else:
-                fence_buf.append(line)
                 s = stripped_nl.lstrip(" \t")
                 leading = len(stripped_nl) - len(s)
                 if leading <= 3 and s.startswith(fence_char * fence_len):
                     tail = s.lstrip(fence_char)
                     if tail.strip(" \t") == "":
+                        nl = line[len(stripped_nl):]
+                        fence_buf.append(stripped_nl)
                         token = f"@@@MCP_PROTECTED_BLOCK_{self._counter}@@@"
                         self.vault[token] = "".join(fence_buf)
                         self._counter += 1
-                        out.append(token)
+                        out.append(token + nl)
                         in_fence = False
                         fence_buf = []
                         continue
+                fence_buf.append(line)
 
         if in_fence and fence_buf:
             out.extend(fence_buf)
@@ -417,9 +419,9 @@ def clean_mcp_output(
     """
     is_safe, safe_output = InputSafetyGuard.is_passthrough(raw_output)
     if is_safe:
-        if secret_vault is not None and safe_output:
+        if secret_vault is not None and isinstance(safe_output, str) and safe_output:
             return str(secret_vault.redact(safe_output))
-        return safe_output
+        return safe_output if isinstance(safe_output, str) else str(safe_output)
 
     if show_thinking:
         result = str(raw_output).strip()

@@ -1188,3 +1188,27 @@ def test_ripgrep_option_injection_hardening(tmp_path: Path) -> None:
     assert sep_idx > e_idx + 1
     assert cmd[sep_idx + 1] == str(dash_dir)
     assert "--flag-match" in ctx
+
+
+def test_search_keyword_slices_rejects_symlink_escaping_sandbox(tmp_path: Path) -> None:
+    """Verify search_keyword_slices skips symlinks that resolve outside sandbox_root."""
+    from llama_mcp_bridge.discovery import search_keyword_slices
+
+    outside = tmp_path / "outside.txt"
+    outside.write_text("ESCAPED_NEEDLE_123\n", encoding="utf-8")
+    sb = tmp_path / "sandbox"
+    sb.mkdir()
+    inside = sb / "inside.txt"
+    inside.write_text("SAFE_NEEDLE_456\n", encoding="utf-8")
+    link = sb / "escape.txt"
+    try:
+        link.symlink_to(outside)
+    except OSError:
+        pytest.skip("symlinks not permitted on this platform")
+
+    ctx, files = search_keyword_slices("ESCAPED_NEEDLE_123", [sb], backend="python", sandbox_root=sb)
+    assert ctx == ""
+    assert files == []
+    ctx_ok, files_ok = search_keyword_slices("SAFE_NEEDLE_456", [sb], backend="python", sandbox_root=sb)
+    assert "SAFE_NEEDLE_456" in ctx_ok
+    assert any("inside.txt" in f for f in files_ok)

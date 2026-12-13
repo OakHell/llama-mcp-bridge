@@ -109,8 +109,9 @@ def _derive_variants(secret: str) -> list[str]:
         variants.add(secret[::-1])
 
     # 1. Exact prefix/suffix slices (>= 8 chars, or 7 chars when >= 3 char classes), bounded for long secrets
-    if 7 <= len(secret) <= 256 and not _DELIM_SPLIT_RE.search(secret):
-        for length in range(7, len(secret)):
+    if len(secret) >= 7 and not _DELIM_SPLIT_RE.search(secret):
+        max_slice = min(len(secret), 256)
+        for length in range(7, max_slice):
             pref = secret[:length]
             if len(set(pref)) >= 3 and (length >= 8 or _char_classes(pref) >= 3):
                 variants.add(pref)
@@ -389,7 +390,9 @@ def prepare_secret_request(
             if p_raw.is_file():
                 try:
                     content = load_secret_slice(p_raw, spec.start_line, spec.end_line)
-                except (OSError, ValueError):
+                except ValueError:
+                    raise
+                except OSError:
                     content = ""
             if looks_like_secret_file(fp, content):
                 loaded.append((str(spec.path), content))

@@ -6,9 +6,9 @@ Security fixes are applied to the latest `main` release line:
 
 | Version | Supported |
 | :--- | :--- |
-| `1.13.x` | Yes |
-| `1.12.x` | Critical fixes only |
-| `< 1.12.0` | No |
+| `1.14.x` | Yes |
+| `1.13.x` | Critical fixes only |
+| `< 1.13.0` | No |
 
 ## Reporting a Vulnerability
 
@@ -27,7 +27,7 @@ We aim to acknowledge reports within 72 hours and provide a remediation timeline
 ## Security Boundaries
 
 ### Sandbox & File Discovery
-- **`sandbox_root` Containment (`sandbox.py`):** When `sandbox_root` is explicitly configured in `bridge.ini` (or via `LLAMA_MCP_SANDBOX_ROOT`), all file reads (`file_paths`, `image_paths`, `render_paths`, `audio_paths`, `gitignore_paths`), `search_files` queries, `inspect_mode` actions (`read_slice`, `list_dir`, `search_code`), and `output_path` writes (`resolve_safe_output_path()`) are strictly confined within `sandbox_root` with symlink escape protection and Windows drive-letter case normalisation; caller-supplied `sandbox_root` arguments can only narrow within the configured root. When `sandbox_root` is unset, `ask_preset` resolves relative paths against the current working directory and does not confine absolute `file_paths` to the workspace — set an explicit `sandbox_root` wherever strict containment is required.
+- **`sandbox_root` Containment (`sandbox.py`):** When `sandbox_root` is explicitly configured under `[bridge]` in `bridge.ini`, all file reads (`file_paths`, `image_paths`, `render_paths`, `audio_paths`, `gitignore_paths`), `search_files` queries, `inspect_mode` actions (`read_slice`, `list_dir`, `search_code`), and `output_path` writes (`resolve_safe_output_path()`) are strictly confined within `sandbox_root` with symlink escape protection and Windows drive-letter case normalisation; caller-supplied `sandbox_root` arguments can only narrow within the configured root. When `sandbox_root` is unset, `ask_preset` resolves relative paths against the current working directory and does not confine absolute `file_paths` to the workspace — set `[bridge] sandbox_root` in `bridge.ini` wherever strict containment is required.
 - **Layered Ignore Precedence (`discovery.py`):** `build_ignore_matcher()` enforces `include` > `ignore` > `gitignore_paths` > `policy_root` `.gitignore` (stopping at `.git` or `sandbox_root` so parent `.gitignore` files outside the sandbox are never read). Structural `DEFAULT_IGNORES` (`.git`, `.venv`, `node_modules`, `__pycache__`) remain enforced even when matched by `include` patterns, and `<file path="...">` attributes/closing tags are escaped to prevent prompt-framing injection.
 
 ### Secret-Bearing File Redaction (`secrets.py`)
