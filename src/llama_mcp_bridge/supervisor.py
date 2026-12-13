@@ -683,6 +683,12 @@ class ModelLeaseTracker:
         self._lock = threading.Lock()
         self._leases: dict[str, float] = {}
         self._loaded_order: dict[str, float] = {}
+        self._generations: dict[str, int] = {}
+
+    def get_generation(self, preset: str) -> int:
+        """Return the current lease generation counter for *preset*."""
+        with self._lock:
+            return self._generations.get(preset, 0)
 
     def acquire_or_extend(
         self,
@@ -702,11 +708,13 @@ class ModelLeaseTracker:
                 if preset in loaded_models:
                     self._leases[preset] = now + max(0, idle_timeout_s)
                     self._loaded_order[preset] = now
+                    self._generations[preset] = self._generations.get(preset, 0) + 1
                     return True, f"Extended lease for warm preset '{preset}' ({idle_timeout_s}s)."
 
                 if len(loaded_models) < cap:
                     self._leases[preset] = now + max(0, idle_timeout_s)
                     self._loaded_order[preset] = now
+                    self._generations[preset] = self._generations.get(preset, 0) + 1
                     return True, f"Acquired slot for '{preset}' (lease={idle_timeout_s}s)."
 
                 idle_candidates = [
@@ -727,11 +735,14 @@ class ModelLeaseTracker:
 
                 self._leases.pop(victim, None)
                 self._loaded_order.pop(victim, None)
+                self._generations[victim] = self._generations.get(victim, 0) + 1
                 loaded_models.discard(victim)
 
-    def release(self, preset: str) -> None:
-        """Cancel any active lease for preset."""
+    def release(self, preset: str, expected_generation: int | None = None) -> None:
+        """Cancel any active lease for preset if *expected_generation* matches (or is None)."""
         with self._lock:
+            if expected_generation is not None and self._generations.get(preset, 0) != expected_generation:
+                return
             self._leases.pop(preset, None)
 
 

@@ -515,7 +515,6 @@ class ChatSession:
     ) -> str:
         """Append user turn, shrink context to budget, optionally run bounded inspection, query llama-server, and persist."""
         active_preset = preset or self.preset
-        turn_start_idx = len(self.messages)
         pre_turn_messages = list(self.messages)
         if not any(m.role == "user" for m in self.messages) and user_prompt:
             self.messages.append(ChatMessage(role="user", content=user_prompt, pinned=True))
@@ -599,11 +598,11 @@ class ChatSession:
                         timeout_s=timeout_s,
                     )
         except Exception:
-            del self.messages[turn_start_idx:]
+            self.messages = list(pre_turn_messages)
             raise
 
         if clean_reply.startswith("Error:"):
-            del self.messages[turn_start_idx:]
+            self.messages = list(pre_turn_messages)
             return clean_reply
 
         self.messages.append(ChatMessage(role="assistant", content=clean_reply))

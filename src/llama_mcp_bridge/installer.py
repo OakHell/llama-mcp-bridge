@@ -1095,17 +1095,16 @@ def main() -> None:
                 except _json_mod.JSONDecodeError:
                     doc_obj = {}
                 overall_ok = (not verify_failed) and (doc_rc == 0)
-                print(
-                    _json_mod.dumps(
-                        {
-                            "verify_models": results if not args.dry_run else [],
-                            "doctor": doc_obj,
-                            "ok": overall_ok,
-                        },
-                        indent=2,
-                    )
-                )
-                sys.exit(0 if overall_ok else 1)
+                payload_out: dict[str, object] = {
+                    "verify_models": results if not args.dry_run else [],
+                    "doctor": doc_obj,
+                }
+                if args.dry_run:
+                    payload_out["dry_run"] = True
+                else:
+                    payload_out["ok"] = overall_ok
+                print(_json_mod.dumps(payload_out, indent=2))
+                sys.exit(0 if (args.dry_run or overall_ok) else 1)
             doc_rc = 0 if args.dry_run else _run_doctor(json_output=False, verify_sha=args.verify_sha)
             sys.exit(1 if (verify_failed or doc_rc != 0) else 0)
         if args.json:

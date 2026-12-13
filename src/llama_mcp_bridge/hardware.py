@@ -426,19 +426,28 @@ def detect_devices() -> list[DeviceInfo]:
     try:
         res = subprocess.run(["sycl-ls"], capture_output=True, text=True, timeout=3, check=False)
         if res.returncode == 0:
-            sycl_idx = 0
+            lz_idx = 0
+            ocl_idx = 0
             seen_sycl: set[tuple[str, str]] = set()
             for line in res.stdout.splitlines():
-                if "level_zero:gpu" in line.lower() or "opencl:gpu" in line.lower():
+                low_line = line.lower()
+                is_lz = "level_zero:gpu" in low_line
+                is_ocl = "opencl:gpu" in low_line
+                if is_lz or is_ocl:
                     name = line.split("]")[-1].strip() or "Intel GPU"
                     dev_slot = line.split("]")[0].rsplit(":", 1)[-1].strip()
+                    backend_idx = lz_idx if is_lz else ocl_idx
+                    if is_lz:
+                        lz_idx += 1
+                    else:
+                        ocl_idx += 1
                     sycl_key = (dev_slot, name.lower())
                     if sycl_key in seen_sycl:
                         continue
                     seen_sycl.add(sycl_key)
                     found.append(
                         DeviceInfo(
-                            device_id=f"sycl:{sycl_idx}",
+                            device_id=f"sycl:{backend_idx}",
                             name=name,
                             vendor="intel",
                             backend="sycl",
@@ -449,7 +458,6 @@ def detect_devices() -> list[DeviceInfo]:
                             backends=("sycl",),
                         )
                     )
-                    sycl_idx += 1
     except (OSError, subprocess.SubprocessError):
         pass
 

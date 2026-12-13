@@ -140,7 +140,11 @@ def main(argv: list[str] | None = None) -> int:
 
         target_mode = normalise_integrity_mode(args.mode)
         ratchet_p = Path(args.ratchet) if args.ratchet else None
-        lock_target = ratchet_p.with_suffix(".lock") if ratchet_p is not None else ledger.ledger_path.with_suffix(".lock")
+        lock_target = (
+            ratchet_p.with_name(ratchet_p.name + ".tx.lock")
+            if ratchet_p is not None
+            else ledger.ledger_path.with_name(ledger.ledger_path.name + ".tx.lock")
+        )
         with advisory_file_lock(lock_target):
             prev_ratchet: bytes | None = ratchet_p.read_bytes() if (ratchet_p is not None and ratchet_p.is_file()) else None
             res = evaluate_integrity_policy(

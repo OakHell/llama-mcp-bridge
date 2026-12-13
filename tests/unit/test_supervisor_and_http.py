@@ -1319,3 +1319,32 @@ def test_supervisor_stop_refuses_non_llama_cmdline_and_restart_propagates_failur
     # restart() returns False when stop() fails
     monkeypatch.setattr(sup, "stop", lambda: False)
     assert sup.restart() is False
+
+
+def test_model_lease_tracker_generation_prevents_stale_release() -> None:
+    """Verify ModelLeaseTracker.release() ignores stale generations after a concurrent lease extension."""
+    from llama_mcp_bridge.supervisor import ModelLeaseTracker
+
+    tracker = ModelLeaseTracker()
+    loaded: set[str] = set()
+    ok, _ = tracker.acquire_or_extend(
+        "digest", models_max=2, idle_timeout_s=60, loaded_models=loaded, unload_fn=lambda _m: True
+    )
+    assert ok is True
+    gen1 = tracker.get_generation("digest")
+    loaded.add("digest")
+
+    ok2, _ = tracker.acquire_or_extend(
+        "digest", models_max=2, idle_timeout_s=60, loaded_models=loaded, unload_fn=lambda _m: True
+    )
+    assert ok2 is True
+    gen2 = tracker.get_generation("digest")
+    assert gen2 > gen1
+
+    # Stale generation release must not drop the fresh lease
+    tracker.release("digest", expected_generation=gen1)
+    assert "digest" in tracker._leases
+
+    # Matching generation release clears the lease
+    tracker.release("digest", expected_generation=gen2)
+    assert "digest" not in tracker._leases
