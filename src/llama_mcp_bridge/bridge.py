@@ -1900,7 +1900,7 @@ def warmup_model(
         except requests.RequestException:
             return False
 
-    ok, msg = _get_lease_tracker().acquire_or_extend(
+    ok, msg, lease_gen = _get_lease_tracker().acquire_or_extend_with_generation(
         preset,
         models_max=models_max,
         idle_timeout_s=idle_s,
@@ -1913,10 +1913,10 @@ def warmup_model(
         try:
             r = requests.post(f"{base}/models/load", json={"model": preset}, headers=headers, timeout=30)
             if r.status_code >= 400:
-                _get_lease_tracker().release(preset)
+                _get_lease_tracker().release(preset, expected_generation=lease_gen)
                 return json.dumps({"ok": False, "error": f"HTTP {r.status_code}: {r.text}"})
         except requests.RequestException as exc:
-            _get_lease_tracker().release(preset)
+            _get_lease_tracker().release(preset, expected_generation=lease_gen)
             return json.dumps({"ok": False, "error": str(exc)})
     return json.dumps({"ok": True, "preset": preset, "message": msg, "idle_timeout_seconds": idle_s})
 
@@ -1936,13 +1936,14 @@ def unload_model(
         return json.dumps({"ok": False, "preset": preset, "error": f"Access denied for preset '{preset}'."})
     headers = build_auth_headers(cfg.api_key)
     base = f"http://{cfg.host}:{cfg.port}"
+    lease_gen = _get_lease_tracker().get_generation(preset)
     try:
         r = requests.post(f"{base}/models/unload", json={"model": preset}, headers=headers, timeout=10)
         if r.status_code < 400:
-            _get_lease_tracker().release(preset)
+            _get_lease_tracker().release(preset, expected_generation=lease_gen)
         return json.dumps({"ok": r.status_code < 400, "preset": preset, "status_code": r.status_code})
     except requests.ConnectionError:
-        _get_lease_tracker().release(preset)
+        _get_lease_tracker().release(preset, expected_generation=lease_gen)
         return json.dumps({"ok": True, "preset": preset, "status": "standby"})
     except requests.RequestException as exc:
         return json.dumps({"ok": False, "preset": preset, "error": str(exc)})

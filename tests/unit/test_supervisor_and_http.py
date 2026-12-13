@@ -1348,3 +1348,11 @@ def test_model_lease_tracker_generation_prevents_stale_release() -> None:
     # Matching generation release clears the lease
     tracker.release("digest", expected_generation=gen2)
     assert "digest" not in tracker._leases
+
+    # Atomic acquire_or_extend_with_generation returns the exact generation under lock
+    ok3, _, gen3 = tracker.acquire_or_extend_with_generation(
+        "digest", models_max=2, idle_timeout_s=60, loaded_models=loaded, unload_fn=lambda _m: True
+    )
+    assert ok3 is True
+    assert gen3 == tracker.get_generation("digest")
+    assert gen3 > gen2

@@ -690,7 +690,7 @@ class ModelLeaseTracker:
         with self._lock:
             return self._generations.get(preset, 0)
 
-    def acquire_or_extend(
+    def acquire_or_extend_with_generation(
         self,
         preset: str,
         *,
@@ -698,8 +698,12 @@ class ModelLeaseTracker:
         idle_timeout_s: int,
         loaded_models: set[str],
         unload_fn: Callable[[str], bool],
-    ) -> tuple[bool, str]:
-        """Extend lease if warm, or evict oldest non-leased idle models before loading."""
+    ) -> tuple[bool, str, int]:
+        """Extend lease if warm, or evict oldest non-leased idle models before loading.
+
+        Returns ``(ok, message, generation)`` where *generation* is captured atomically
+        under ``self._lock`` so callers can pass it to ``release(..., expected_generation=...)``.
+        """
         cap = max(1, models_max)
         while True:
             victim: str | None = None
@@ -708,14 +712,16 @@ class ModelLeaseTracker:
                 if preset in loaded_models:
                     self._leases[preset] = now + max(0, idle_timeout_s)
                     self._loaded_order[preset] = now
-                    self._generations[preset] = self._generations.get(preset, 0) + 1
-                    return True, f"Extended lease for warm preset '{preset}' ({idle_timeout_s}s)."
+                    gen = self._generations.get(preset, 0) + 1
+                    self._generations[preset] = gen
+                    return True, f"Extended lease for warm preset '{preset}' ({idle_timeout_s}s).", gen
 
                 if len(loaded_models) < cap:
                     self._leases[preset] = now + max(0, idle_timeout_s)
                     self._loaded_order[preset] = now
-                    self._generations[preset] = self._generations.get(preset, 0) + 1
-                    return True, f"Acquired slot for '{preset}' (lease={idle_timeout_s}s)."
+                    gen = self._generations.get(preset, 0) + 1
+                    self._generations[preset] = gen
+                    return True, f"Acquired slot for '{preset}' (lease={idle_timeout_s}s).", gen
 
                 idle_candidates = [
                     (self._loaded_order.get(m, 0.0), m)
@@ -726,17 +732,37 @@ class ModelLeaseTracker:
                     return (
                         False,
                         f"Cannot load '{preset}': all {len(loaded_models)}/{models_max} slots hold active unexpired leases.",
+                        0,
                     )
                 idle_candidates.sort()
                 _, victim = idle_candidates[0]
 
                 if not unload_fn(victim):
-                    return False, f"Failed to evict idle preset '{victim}' to free a slot."
+                    return False, f"Failed to evict idle preset '{victim}' to free a slot.", 0
 
                 self._leases.pop(victim, None)
                 self._loaded_order.pop(victim, None)
                 self._generations[victim] = self._generations.get(victim, 0) + 1
                 loaded_models.discard(victim)
+
+    def acquire_or_extend(
+        self,
+        preset: str,
+        *,
+        models_max: int,
+        idle_timeout_s: int,
+        loaded_models: set[str],
+        unload_fn: Callable[[str], bool],
+    ) -> tuple[bool, str]:
+        """Extend lease if warm, or evict oldest non-leased idle models before loading."""
+        ok, msg, _ = self.acquire_or_extend_with_generation(
+            preset,
+            models_max=models_max,
+            idle_timeout_s=idle_timeout_s,
+            loaded_models=loaded_models,
+            unload_fn=unload_fn,
+        )
+        return ok, msg
 
     def release(self, preset: str, expected_generation: int | None = None) -> None:
         """Cancel any active lease for preset if *expected_generation* matches (or is None)."""

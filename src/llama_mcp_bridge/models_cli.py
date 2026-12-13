@@ -636,6 +636,9 @@ def main() -> None:
             or bool(args.presets)
             or bool(args.add_flag)
             or bool(args.remove_flag)
+            or bool(getattr(args, "prune", False))
+            or bool(getattr(args, "import_ollama", False))
+            or bool(getattr(args, "import_lmstudio", False))
             or bool(getattr(args, "hf", None))
             or bool(getattr(args, "file", None))
             or bool(getattr(args, "canonical", None))
@@ -650,6 +653,9 @@ def main() -> None:
         if not args.presets:
             print("Error: 'import' requires a model file path.")
             sys.exit(1)
+        if getattr(args, "dry_run", False):
+            print(f"[dry-run] Would import {args.presets[0]} into canonical store ({models_dir}) using mode={args.mode}.")
+            return
         from llama_mcp_bridge.presets import import_to_canonical
 
         try:

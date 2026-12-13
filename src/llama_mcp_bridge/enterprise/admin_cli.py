@@ -164,11 +164,14 @@ def main(argv: list[str] | None = None) -> int:
             written_ratchet: bytes | None = (
                 ratchet_p.read_bytes() if (ratchet_p is not None and ratchet_p.is_file()) else None
             )
+            prev_ledger_size = ledger.ledger_path.stat().st_size if ledger.ledger_path.is_file() else 0
             try:
                 ledger.append("integrity_mode_transition", {"mode": res.effective_mode})
             except OSError:
+                cur_ledger_size = ledger.ledger_path.stat().st_size if ledger.ledger_path.is_file() else 0
                 if (
-                    ratchet_p is not None
+                    cur_ledger_size == prev_ledger_size
+                    and ratchet_p is not None
                     and prev_ratchet is not None
                     and ratchet_p.is_file()
                     and ratchet_p.read_bytes() == written_ratchet

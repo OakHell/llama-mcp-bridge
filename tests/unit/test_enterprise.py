@@ -665,3 +665,34 @@ def test_admin_cli_rolls_back_ratchet_when_transition_append_fails(
     ):
         admin_main(["--ledger", str(ledger), "--ratchet", str(ratchet), "set-integrity-mode", "static"])
     assert ratchet.read_bytes() == original
+
+
+def test_admin_cli_keeps_ratchet_when_post_append_head_write_fails(
+    tmp_path: Path, monkeypatch
+) -> None:
+    """Verify set-integrity-mode does NOT roll back ratchet if ledger.append already persisted the block."""
+    from unittest.mock import patch
+
+    import pytest
+
+    from llama_mcp_bridge.enterprise.admin_cli import main as admin_main
+    from llama_mcp_bridge.enterprise.policy import evaluate_integrity_policy
+
+    ledger = tmp_path / "audit_chain.jsonl"
+    ratchet = tmp_path / "ratchet.json"
+    monkeypatch.setenv("LLAMA_MCP_SIGNING_KEY", "prod-secret-key")
+    assert admin_main(["--ledger", str(ledger), "--ratchet", str(ratchet), "init-chain"]) == 0
+    evaluate_integrity_policy("chained", ratchet_path=ratchet, key=b"prod-secret-key")
+    original = ratchet.read_bytes()
+
+    def _append_then_fail(self, event: str, payload: dict) -> None:
+        with self.ledger_path.open("a", encoding="utf-8") as fh:
+            fh.write('{"event":"integrity_mode_transition"}\n')
+        raise OSError("head write failed")
+
+    with (
+        patch("llama_mcp_bridge.enterprise.audit.ChainedAuditLedger.append", new=_append_then_fail),
+        pytest.raises(OSError, match="head write failed"),
+    ):
+        admin_main(["--ledger", str(ledger), "--ratchet", str(ratchet), "set-integrity-mode", "static"])
+    assert ratchet.read_bytes() != original

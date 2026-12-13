@@ -1195,12 +1195,13 @@ def _load_scoped_tools(
     from llama_mcp_bridge.custom_tools import CustomToolRegistry, load_custom_tools
     from llama_mcp_bridge.enterprise.policy import evaluate_integrity_policy
 
-    cfg_mode = getattr(load_config(), "integrity_mode", "none")
+    cfg = load_config()
+    cfg_mode = getattr(cfg, "integrity_mode", "none")
     resolved_mode = os.environ.get("LLAMA_MCP_INTEGRITY_MODE") or cfg_mode
-    if os.environ.get("LLAMA_MCP_ENTERPRISE") == "1":
+    if getattr(cfg, "enterprise_mode", False) or os.environ.get("LLAMA_MCP_ENTERPRISE") == "1":
         decision = evaluate_integrity_policy(
             resolved_mode,
-            external_floor=os.environ.get("LLAMA_MCP_MIN_INTEGRITY_MODE") or None,
+            external_floor=os.environ.get("LLAMA_MCP_MIN_INTEGRITY_MODE") or getattr(cfg, "min_integrity_mode", "") or None,
         )
         if decision.quarantined:
             return CustomToolRegistry({})
