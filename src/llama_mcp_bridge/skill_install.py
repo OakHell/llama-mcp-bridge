@@ -62,15 +62,15 @@ def _resolve_skill_destinations(
         return [work / ".agents" / "skills" / "llama-mcp-setup" / "SKILL.md"]
     if norm == "auto":
         found: list[Path] = []
-        if (home / ".claude").exists():
+        if (home / ".claude").is_dir():
             found.append(home / ".claude" / "skills" / "llama-mcp-setup" / "SKILL.md")
-        if (home / ".gemini" / "config").exists():
+        if (home / ".gemini" / "config").is_dir():
             found.append(home / ".gemini" / "config" / "skills" / "llama-mcp-setup" / "SKILL.md")
-        if (home / ".gemini" / "antigravity").exists():
+        if (home / ".gemini" / "antigravity").is_dir():
             found.append(home / ".gemini" / "antigravity" / "skills" / "llama-mcp-setup" / "SKILL.md")
-        if (home / ".gemini").exists():
+        if (home / ".gemini").is_dir():
             found.append(home / ".gemini" / "skills" / "llama-mcp-setup" / "SKILL.md")
-        if (home / ".cursor").exists():
+        if (home / ".cursor").is_dir():
             found.append(home / ".cursor" / "skills" / "llama-mcp-setup" / "SKILL.md")
         if not found:
             found.append(work / ".agents" / "skills" / "llama-mcp-setup" / "SKILL.md")
@@ -121,11 +121,17 @@ def remove_installed_skills(
     removed: list[Path] = []
     for skill_md in _resolve_skill_destinations("auto", home_dir=home_dir, cwd=cwd):
         skill_dir = skill_md.parent
-        if skill_dir.exists() or skill_dir.is_symlink():
+        if skill_dir.is_symlink():
             removed.append(skill_dir)
             if not dry_run:
-                if skill_dir.is_symlink() or skill_dir.is_file():
-                    skill_dir.unlink(missing_ok=True)
-                else:
-                    shutil.rmtree(skill_dir, ignore_errors=True)
+                skill_dir.unlink(missing_ok=True)
+        elif skill_md.exists() or skill_md.is_symlink():
+            removed.append(skill_dir)
+            if not dry_run:
+                skill_md.unlink(missing_ok=True)
+                try:
+                    if skill_dir.is_dir() and not any(skill_dir.iterdir()):
+                        skill_dir.rmdir()
+                except OSError:
+                    pass
     return removed

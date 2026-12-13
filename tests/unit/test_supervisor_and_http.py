@@ -1173,7 +1173,10 @@ def test_supervisor_status_when_stopped_and_missing_binary(tmp_path: Path) -> No
     sup = LlamaSupervisor(cfg)
     status = sup.get_status()
     assert isinstance(status, dict)
-    with patch("shutil.which", return_value=None):
+    with (
+        patch.object(sup, "_check_health", return_value=False),
+        patch("llama_mcp_bridge.supervisor.subprocess.Popen", side_effect=FileNotFoundError("no binary")),
+    ):
         assert sup.ensure_running() is False
 
 
@@ -1273,3 +1276,83 @@ def test_supervisor_wait_for_healthy_and_ensure_running_branches(tmp_path: Path)
         assert sup.stop() is True
         m_kill.assert_called_once()
         assert not pid_file.exists()
+
+
+def test_supervisor_stop_refuses_non_llama_cmdline_and_restart_propagates_failure(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Verify stop() refuses to kill an unrelated PID via /proc cmdline and restart() propagates stop() failure."""
+    import os
+    from unittest.mock import patch
+
+    from llama_mcp_bridge.config import BridgeConfig
+    from llama_mcp_bridge.supervisor import LlamaSupervisor
+
+    cfg = BridgeConfig(workspace=str(tmp_path), models_ini=str(tmp_path / "models.ini"), port=19999)
+    sup = LlamaSupervisor(cfg)
+    pid_path = tmp_path / "llama-server.pid"
+    pid_path.write_text(str(os.getpid()), encoding="utf-8")
+    monkeypatch.setattr(sup, "_check_health", lambda: False)
+    fake_proc_cmdline = Path(f"/proc/{os.getpid()}/cmdline")
+    orig_is_file = Path.is_file
+    orig_read_bytes = Path.read_bytes
+
+    def _fake_is_file(self: Path) -> bool:
+        if self == fake_proc_cmdline:
+            return True
+        return orig_is_file(self)
+
+    def _fake_read_bytes(self: Path) -> bytes:
+        if self == fake_proc_cmdline:
+            return b"/usr/bin/python3\x00pytest\x00"
+        return orig_read_bytes(self)
+
+    with (
+        patch.object(Path, "is_file", _fake_is_file),
+        patch.object(Path, "read_bytes", _fake_read_bytes),
+    ):
+        assert sup.stop() is False
+    assert not pid_path.exists()
+    assert sup.get_process_id() is None
+    assert sup.get_health_status().is_healthy is False
+
+    # restart() returns False when stop() fails
+    monkeypatch.setattr(sup, "stop", lambda: False)
+    assert sup.restart() is False
+
+
+def test_model_lease_tracker_generation_prevents_stale_release() -> None:
+    """Verify ModelLeaseTracker.release() ignores stale generations after a concurrent lease extension."""
+    from llama_mcp_bridge.supervisor import ModelLeaseTracker
+
+    tracker = ModelLeaseTracker()
+    loaded: set[str] = set()
+    ok, _ = tracker.acquire_or_extend(
+        "digest", models_max=2, idle_timeout_s=60, loaded_models=loaded, unload_fn=lambda _m: True
+    )
+    assert ok is True
+    gen1 = tracker.get_generation("digest")
+    loaded.add("digest")
+
+    ok2, _ = tracker.acquire_or_extend(
+        "digest", models_max=2, idle_timeout_s=60, loaded_models=loaded, unload_fn=lambda _m: True
+    )
+    assert ok2 is True
+    gen2 = tracker.get_generation("digest")
+    assert gen2 > gen1
+
+    # Stale generation release must not drop the fresh lease
+    tracker.release("digest", expected_generation=gen1)
+    assert "digest" in tracker._leases
+
+    # Matching generation release clears the lease
+    tracker.release("digest", expected_generation=gen2)
+    assert "digest" not in tracker._leases
+
+    # Atomic acquire_or_extend_with_generation returns the exact generation under lock
+    ok3, _, gen3 = tracker.acquire_or_extend_with_generation(
+        "digest", models_max=2, idle_timeout_s=60, loaded_models=loaded, unload_fn=lambda _m: True
+    )
+    assert ok3 is True
+    assert gen3 == tracker.get_generation("digest")
+    assert gen3 > gen2

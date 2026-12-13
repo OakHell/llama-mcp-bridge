@@ -23,7 +23,7 @@ def test_load_secret_slice_symlinks_out_of_sandbox_and_ranges(tmp_path: Path) ->
     outside_dir = tmp_path / "outside"
     outside_dir.mkdir()
     secret_file = outside_dir / ".env.prod"
-    secret_file.write_text("LINE1=a\nLINE2=b\nLINE3=c\nLINE4=d\n", encoding="utf-8")
+    secret_file.write_text("LINE1=a\nLINE2=b\nLINE3=c\nLINE4=d\n", encoding="utf-8", newline="\n")
 
     # Symlink inside workspace pointing outside
     link = ws / ".env"
@@ -31,6 +31,10 @@ def test_load_secret_slice_symlinks_out_of_sandbox_and_ranges(tmp_path: Path) ->
 
     assert "LINE2=b" in load_secret_slice(link)
     assert load_secret_slice(secret_file, start_line=2, end_line=3) == "LINE2=b\nLINE3=c\n"
+
+    crlf_file = outside_dir / ".env.crlf"
+    crlf_file.write_bytes(b"LINE1=a\r\nLINE2=b\r\nLINE3=c\r\nLINE4=d\r\n")
+    assert load_secret_slice(crlf_file, start_line=2, end_line=3) == "LINE2=b\nLINE3=c\n"
 
     spec = parse_secret_slice_spec(f"{link}:2-3")
     assert spec.start_line == 2
@@ -439,3 +443,26 @@ def test_secret_smuggling_detection_and_egress_variants(tmp_path: Path) -> None:
     assert "-----BEGIN PRIVATE KEY-----" in preserved
     assert "-----END PRIVATE KEY-----" in preserved
     assert "x == y" in preserved
+
+
+def test_secret_vault_redacts_prefix_of_long_secret_over_256_chars() -> None:
+    """Verify secrets longer than 256 chars still generate bounded prefix/suffix redaction candidates."""
+    from llama_mcp_bridge.secrets import SecretVault
+
+    long_secret = "A1b2C3d4" * 40  # 320 chars
+    vault = SecretVault()
+    vault.register_text(f"API_KEY={long_secret}\n")
+    redacted = vault.redact(f"prefix={long_secret[:40]} suffix={long_secret[-40:]}")
+    assert long_secret[:40] not in redacted
+    assert long_secret[-40:] not in redacted
+    assert "⟦SEC:" in redacted
+
+
+def test_prepare_secret_request_propagates_oversized_file_value_error(tmp_path: Path) -> None:
+    """Verify prepare_secret_request propagates ValueError for >2 MiB attachments instead of passing them unscreened."""
+    from llama_mcp_bridge.secrets import prepare_secret_request
+
+    big = tmp_path / "huge.txt"
+    big.write_bytes(b"x" * (2 * 1024 * 1024 + 16))
+    with pytest.raises(ValueError, match="2 MiB"):
+        prepare_secret_request(secret_slices=None, file_paths=[str(big)])

@@ -63,6 +63,15 @@ class TenantQuotaConfig:
 class TenantQuotaManager:
     """Thread-safe per-tenant quota manager for concurrency, tokens, and VRAM."""
 
+    def check_and_reserve(self, tenant: str, tokens: int = 0) -> tuple[bool, str]:
+        """Admit a tenant request, checking and recording token budget."""
+        try:
+            if tokens > 0:
+                self.consume_tokens(tenant, tokens)
+        except QuotaExceededError as exc:
+            return False, str(exc)
+        return True, "ok"
+
     def __init__(self, default_quota: TenantQuotaConfig | None = None) -> None:
         self._lock = threading.RLock()
         self._default = default_quota or TenantQuotaConfig()

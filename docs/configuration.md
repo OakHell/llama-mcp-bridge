@@ -26,7 +26,7 @@ All INI files are parsed with `ConfigParser(interpolation=None)`.
 | `startup_timeout_seconds`, `health_timeout_s`, `request_timeout_s` | — | Process startup, health check, and request timeouts |
 | `max_tokens`, `max_images`, `max_total_chars` | — | Per-request output, image, and context char limits |
 | `sandbox_root` | `""` | Optional explicit `S11` sandbox root |
-| `pdf_renderer`, `svg_renderer` | auto-detected | External renderers (`pdftoppm`, `rsvg-convert`, etc.) |
+| `[renderers]` `pdf_renderer`, `svg_renderer` | auto-detected | External renderers (`pdftoppm`, `rsvg-convert`, etc.) under `[renderers]` |
 
 ### `[bridge]` — Enterprise Keys (`--enterprise`)
 `enterprise_mode`, `audit_enabled`, `audit_log`, `audit_max_bytes`, `audit_backups`, `shared_models_dir`, `tenant`, `allowed_presets`, `warmup_presets`, `metrics_port`, `verify_signatures`.
@@ -38,8 +38,7 @@ All INI files are parsed with `ConfigParser(interpolation=None)`.
 | `search_backend` | `rg \| findstr \| grep \| python` | Keyword search backend |
 | `embeddings_preset` | `embed` | Internal preset for `/v1/embeddings` |
 | `max_file_bytes` | `524288` | Pre-decode file size cap |
-| `default_ignores`, `use_gitignore` | `true` | Ignore rules and `.gitignore` cascade |
-| `include`, `ignore`, `gitignore_paths` | — | Explicit glob overrides |
+| Per-call `use_gitignore`, `include`, `ignore`, `gitignore_paths` | `true` / — | Per-request `ask_preset` / `search_files` ignore and `.gitignore` controls |
 
 ### `[custom_tools]` — Custom Tool Master Gate
 - `enabled = false` (Gate 1 of the `S13` three-gate opt-in model).

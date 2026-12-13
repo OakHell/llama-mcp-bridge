@@ -445,6 +445,13 @@ class LlamaSupervisor:
                     try:
                         pid = int(pid_path.read_text(encoding="utf-8").strip())
                         if isinstance(pid, int) and not isinstance(pid, bool) and pid > 1:
+                            cmdline_path = Path(f"/proc/{pid}/cmdline")
+                            if cmdline_path.is_file():
+                                cmdline = cmdline_path.read_bytes().decode("utf-8", errors="ignore")
+                                expected_bin = Path(self.config.llama_server_bin or "llama-server").name
+                                if expected_bin not in cmdline and "llama-server" not in cmdline:
+                                    pid_path.unlink(missing_ok=True)
+                                    return False
                             os.kill(pid, signal.SIGTERM)
                         pid_path.unlink(missing_ok=True)
                         return True
@@ -485,6 +492,7 @@ class LlamaSupervisor:
                 self._process = None
                 self._running = False
                 self._health_status.is_healthy = False
+                self._health_status.process_id = None
                 self._health_status.error_message = "Server stopped"
                 if pid_path:
                     pid_path.unlink(missing_ok=True)
@@ -500,7 +508,8 @@ class LlamaSupervisor:
         Returns:
             True if restart was successful, False otherwise.
         """
-        self.stop()
+        if not self.stop():
+            return False
         return self.ensure_running()
 
     def get_process_id(self) -> int | None:
@@ -674,6 +683,67 @@ class ModelLeaseTracker:
         self._lock = threading.Lock()
         self._leases: dict[str, float] = {}
         self._loaded_order: dict[str, float] = {}
+        self._generations: dict[str, int] = {}
+
+    def get_generation(self, preset: str) -> int:
+        """Return the current lease generation counter for *preset*."""
+        with self._lock:
+            return self._generations.get(preset, 0)
+
+    def acquire_or_extend_with_generation(
+        self,
+        preset: str,
+        *,
+        models_max: int,
+        idle_timeout_s: int,
+        loaded_models: set[str],
+        unload_fn: Callable[[str], bool],
+    ) -> tuple[bool, str, int]:
+        """Extend lease if warm, or evict oldest non-leased idle models before loading.
+
+        Returns ``(ok, message, generation)`` where *generation* is captured atomically
+        under ``self._lock`` so callers can pass it to ``release(..., expected_generation=...)``.
+        """
+        cap = max(1, models_max)
+        while True:
+            victim: str | None = None
+            with self._lock:
+                now = time.monotonic()
+                if preset in loaded_models:
+                    self._leases[preset] = now + max(0, idle_timeout_s)
+                    self._loaded_order[preset] = now
+                    gen = self._generations.get(preset, 0) + 1
+                    self._generations[preset] = gen
+                    return True, f"Extended lease for warm preset '{preset}' ({idle_timeout_s}s).", gen
+
+                if len(loaded_models) < cap:
+                    self._leases[preset] = now + max(0, idle_timeout_s)
+                    self._loaded_order[preset] = now
+                    gen = self._generations.get(preset, 0) + 1
+                    self._generations[preset] = gen
+                    return True, f"Acquired slot for '{preset}' (lease={idle_timeout_s}s).", gen
+
+                idle_candidates = [
+                    (self._loaded_order.get(m, 0.0), m)
+                    for m in loaded_models
+                    if self._leases.get(m, 0.0) <= now
+                ]
+                if not idle_candidates:
+                    return (
+                        False,
+                        f"Cannot load '{preset}': all {len(loaded_models)}/{models_max} slots hold active unexpired leases.",
+                        0,
+                    )
+                idle_candidates.sort()
+                _, victim = idle_candidates[0]
+
+                if not unload_fn(victim):
+                    return False, f"Failed to evict idle preset '{victim}' to free a slot.", 0
+
+                self._leases.pop(victim, None)
+                self._loaded_order.pop(victim, None)
+                self._generations[victim] = self._generations.get(victim, 0) + 1
+                loaded_models.discard(victim)
 
     def acquire_or_extend(
         self,
@@ -685,45 +755,20 @@ class ModelLeaseTracker:
         unload_fn: Callable[[str], bool],
     ) -> tuple[bool, str]:
         """Extend lease if warm, or evict oldest non-leased idle models before loading."""
-        cap = max(1, models_max)
-        while True:
-            now = time.monotonic()
-            victim: str | None = None
-            with self._lock:
-                if preset in loaded_models:
-                    self._leases[preset] = now + max(0, idle_timeout_s)
-                    self._loaded_order[preset] = now
-                    return True, f"Extended lease for warm preset '{preset}' ({idle_timeout_s}s)."
+        ok, msg, _ = self.acquire_or_extend_with_generation(
+            preset,
+            models_max=models_max,
+            idle_timeout_s=idle_timeout_s,
+            loaded_models=loaded_models,
+            unload_fn=unload_fn,
+        )
+        return ok, msg
 
-                if len(loaded_models) < cap:
-                    self._leases[preset] = now + max(0, idle_timeout_s)
-                    self._loaded_order[preset] = now
-                    return True, f"Acquired slot for '{preset}' (lease={idle_timeout_s}s)."
-
-                idle_candidates = [
-                    (self._loaded_order.get(m, 0.0), m)
-                    for m in loaded_models
-                    if self._leases.get(m, 0.0) <= now
-                ]
-                if not idle_candidates:
-                    return (
-                        False,
-                        f"Cannot load '{preset}': all {len(loaded_models)}/{models_max} slots hold active unexpired leases.",
-                    )
-                idle_candidates.sort()
-                _, victim = idle_candidates[0]
-
-            if not unload_fn(victim):
-                return False, f"Failed to evict idle preset '{victim}' to free a slot."
-
-            with self._lock:
-                self._leases.pop(victim, None)
-                self._loaded_order.pop(victim, None)
-                loaded_models.discard(victim)
-
-    def release(self, preset: str) -> None:
-        """Cancel any active lease for preset."""
+    def release(self, preset: str, expected_generation: int | None = None) -> None:
+        """Cancel any active lease for preset if *expected_generation* matches (or is None)."""
         with self._lock:
+            if expected_generation is not None and self._generations.get(preset, 0) != expected_generation:
+                return
             self._leases.pop(preset, None)
 
 

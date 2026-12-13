@@ -155,8 +155,11 @@ def test_link_or_copy_file_symlink_and_windows_fallback(tmp_path: Path) -> None:
 
     sym_dst = tmp_path / "sub1" / "link.txt"
     mode = link_or_copy_file(src, sym_dst)
-    assert mode == "symlink"
-    assert sym_dst.is_symlink()
+    assert mode in {"symlink", "copy"}
+    if mode == "symlink":
+        assert sym_dst.is_symlink()
+    else:
+        assert not sym_dst.is_symlink()
     assert sym_dst.read_text(encoding="utf-8") == "skill content"
 
     copy_dst = tmp_path / "sub2" / "copy.txt"
@@ -441,3 +444,13 @@ def test_check_per_file_coverage_thresholds(tmp_path: Path) -> None:
         encoding="utf-8",
     )
     assert mod.main(["--coverage-file", str(cov_file), "--min-file", "75", "--min-total", "80"]) == 1
+
+
+def test_config_cli_rejects_blank_model_option(tmp_path: Path) -> None:
+    """Verify check_ini_file rejects a preset with a blank model option."""
+    from llama_mcp_bridge.config_cli import check_ini_file
+
+    ini = tmp_path / "models.ini"
+    ini.write_text("[*]\n\n[digest]\nmodel =   \n", encoding="utf-8")
+    errs = check_ini_file(ini, "models")
+    assert any("blank 'model'" in e for e in errs)

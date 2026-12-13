@@ -10,5 +10,6 @@ repos:
       - id: mypy
         additional_dependencies:
           - types-requests
+          - rich
         args: ["--ignore-missing-imports", "src"]
         pass_filenames: false

@@ -150,7 +150,7 @@ def _load_ini_config(config_path: Path) -> dict[str, str]:
     return config_dict
 
 
-_CONFIG_CACHE: dict[tuple[str, int | None, bytes | None, str, str, str, str], BridgeConfig] = {}
+_CONFIG_CACHE: dict[tuple[str, int | None, bytes | None, str, str, str, str, str], BridgeConfig] = {}
 
 
 def load_config(explicit_dir: Path | str | None = None) -> BridgeConfig:
@@ -171,7 +171,17 @@ def load_config(explicit_dir: Path | str | None = None) -> BridgeConfig:
     env_api_key = os.environ.get("LLAMA_MCP_API_KEY", "").strip()
     env_enterprise = os.environ.get("LLAMA_MCP_ENTERPRISE", "").strip()
     env_tenant = os.environ.get("LLAMA_MCP_TENANT", "").strip()
-    cache_key = (str(config_home), ini_mtime_ns, ini_bytes, sys.platform, env_api_key, env_enterprise, env_tenant)
+    env_min_integrity = os.environ.get("LLAMA_MCP_MIN_INTEGRITY_MODE", "").strip().lower()
+    cache_key = (
+        str(config_home),
+        ini_mtime_ns,
+        ini_bytes,
+        sys.platform,
+        env_api_key,
+        env_enterprise,
+        env_tenant,
+        env_min_integrity,
+    )
     if cache_key in _CONFIG_CACHE:
         return replace(_CONFIG_CACHE[cache_key])
 
@@ -211,6 +221,9 @@ def load_config(explicit_dir: Path | str | None = None) -> BridgeConfig:
         config.enterprise_mode = True
     if env_tenant:
         config.tenant = env_tenant
+    env_min_integrity = os.environ.get("LLAMA_MCP_MIN_INTEGRITY_MODE", "").strip()
+    if env_min_integrity:
+        config.min_integrity_mode = env_min_integrity
 
     if (config.audit_enabled or config.audit_log or config.shared_models_dir or config.tenant) and not config.enterprise_mode:
         raise ValueError(
@@ -320,7 +333,9 @@ def migrate_bridge_ini(bridge_ini: Path, dry_run: bool = False) -> tuple[bool, s
             "pdf_renderer": detected["pdf_renderer"],
             "svg_renderer": detected["svg_renderer"],
         }
-        cp["search"] = {"search_backend": detected_search}
+        if "search" not in cp:
+            cp["search"] = {}
+        cp["search"]["search_backend"] = detected_search
         with tempfile.NamedTemporaryFile(
             "w", dir=bridge_ini.parent, encoding="utf-8", delete=False, prefix=".bridge-", suffix=".tmp"
         ) as tf:

@@ -11,7 +11,6 @@ Starts the FastMCP server over stdio.
 | :--- | :--- |
 | `--enterprise` | Enable `[enterprise]` multi-tenant isolation, audit logging, and integrity checks |
 | `--min-integrity-mode {none\|static\|chained}` | External integrity floor (cannot be downgraded by `bridge.ini`) |
-| `--api-key <key>` | Require Bearer token authentication on HTTP/SSE endpoints |
 | `--log-format {text\|json}` | Select structured JSON or human-readable log output |
 | `--metrics` | Expose Prometheus `/metrics` and `/healthz` endpoints |
 
@@ -36,7 +35,7 @@ Model, device, and speculative draft-model manager.
 | `list \| add \| remove \| migrate-layout \| import` | Manage presets and canonical GGUF storage |
 | `--hf REPO[:QUANT]`, `--file PATH`, `--mmproj PATH` | Add Hugging Face or local GGUF models |
 | `--tune-mode {conservative\|approximate}` | Auto-size context/KV cache from GGUF headers |
-| `--import-ollama`, `--import-lmstudio <dir>`, `--prune-links` | Import external model stores or prune unused symlinks |
+| `--import-ollama`, `--import-lmstudio --lmstudio-dir <dir>`, `--prune-links` | Import external model stores or prune unused symlinks |
 | `--configure-devices [--no-prompt]` | Interactive or non-interactive multi-GPU routing wizard |
 | `--profile`, `--tune`, `--bench [--preset <name>]` | Profile runtime throughput, tune spillover, or run KV-cache recall benchmarks |
 | `--verify-draft <preset>`, `--with-draft`, `--draft-model <path>` | Pair and benchmark speculative draft models |
@@ -55,7 +54,7 @@ Stateful CLI and interactive terminal UI.
 | :--- | :--- |
 | `--session <id>`, `--list`, `--reset`, `--delete` | Manage persistent chat sessions |
 | `--preset <name>`, `--workspace <path>`, `--sandbox-root <path>` | Override target preset or workspace containment |
-| `--inspect {on\|off}`, `--file <path[:start-end]>` | Control read-only workspace inspection and attach file slices |
+| `--inspect`, `--file <path[:start-end]>` | Enable read-only workspace inspection (use `/inspect on\|off` in chat) and attach file slices |
 | `--tools`, `--tool <name>` | Enable scoped `tools.ini` tool-calling for the local model (disabled by default) |
 | `--ipc`, `--json` | Run headless JSON-lines IPC mode (for `llama-mcp-gui`) or emit JSON output |
 

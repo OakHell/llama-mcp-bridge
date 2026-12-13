@@ -250,8 +250,11 @@ def test_wf_search_files_bm25_and_glob_modes(tmp_path: Path, monkeypatch: pytest
     (tmp_path / "bridge.ini").write_text(f"[bridge]\nsandbox_root = {tmp_path}\n", encoding="utf-8")
     monkeypatch.setenv("LLAMA_MCP_HOME", str(tmp_path))
 
-    res = json.loads(search_files("hello_world", str(tmp_path)))
+    res = json.loads(search_files("hello_world", [str(tmp_path)], sandbox_root=str(tmp_path)))
     assert isinstance(res, dict)
+    assert res.get("ok") is True
+    assert res.get("mode") == "bm25"
+    assert res.get("results")
 
 
 def test_wf_custom_tools_and_audit_e2e(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:

@@ -150,9 +150,11 @@ class ChainedAuditLedger:
 
     def append(self, event: str, payload: dict[str, Any]) -> dict[str, Any]:
         """Append a signed block to the hash-chained ledger and update the signed head anchor."""
+        from llama_mcp_bridge.enterprise.tenant import advisory_file_lock
         from llama_mcp_bridge.signing import sign_bytes_hmac
 
-        blocks = self._read_blocks()
+        with advisory_file_lock(self.ledger_path.with_suffix(".lock")):
+            blocks = self._read_blocks()
         seq = len(blocks)
         prev_hash = blocks[-1]["block_hash"] if blocks else ("0" * 64)
         timestamp = datetime.now(UTC).isoformat()
@@ -196,6 +198,8 @@ class ChainedAuditLedger:
 
         expected_prev = "0" * 64
         for idx, blk in enumerate(blocks):
+            if not isinstance(blk, dict):
+                return False, f"Invalid ledger block at index {idx}: expected JSON object"
             if blk.get("seq") != idx:
                 return False, f"Sequence mismatch at index {idx}: got {blk.get('seq')}"
             if blk.get("prev_hash") != expected_prev:
@@ -223,6 +227,8 @@ class ChainedAuditLedger:
             head = json.loads(self.head_path.read_text(encoding="utf-8"))
         except (OSError, json.JSONDecodeError) as exc:
             return False, f"Corrupt head anchor: {exc}"
+        if not isinstance(head, dict):
+            return False, "Corrupt head anchor: expected JSON object"
         head_payload = json.dumps({"seq": head.get("seq"), "block_hash": head.get("block_hash")}, sort_keys=True)
         if not verify_bytes_hmac(head_payload.encode("utf-8"), str(head.get("signature", "")), self._key):
             return False, "Invalid head anchor signature."

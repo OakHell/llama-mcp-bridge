@@ -126,9 +126,14 @@ class ResilientHttpClient:
 
     def urlopen(self, url_or_req: str | urllib.request.Request, timeout: float = 10.0) -> Any:
         """Open a URL with retries on transient 429/5xx/network errors and circuit-breaker protection."""
-        self._check_circuit()
         last_exc: BaseException | None = None
         for attempt in range(self.max_retries + 1):
+            try:
+                self._check_circuit()
+            except CircuitBreakerOpenError:
+                if last_exc is not None:
+                    raise last_exc
+                raise
             try:
                 resp = urllib.request.urlopen(url_or_req, timeout=timeout)
                 self._record_success()

@@ -164,7 +164,7 @@ def test_binary_file_skipping(tmp_path: Path):
     prompt, err = _build_prompt_with_files("Check", [str(tmp_path)])
     assert err is None
     assert "code.py" in prompt
-    assert "data.bin" not in prompt
+    assert "image.png" not in prompt
     assert "print('hello')" in prompt
 
 def test_ask_coder_long_context_budget_footer(tmp_path: Path):
@@ -1154,3 +1154,61 @@ def test_discovery_render_tools_and_output_path_guards(
     assert any("mutool" in c[0] for c in cmds_seen)
     assert any("gs" in c[0] for c in cmds_seen)
     assert any("inkscape" in c[0] for c in cmds_seen)
+
+
+def test_ripgrep_option_injection_hardening(tmp_path: Path) -> None:
+    """Verify ripgrep passes pattern after -e and roots after -- to prevent option injection."""
+    from unittest.mock import MagicMock, patch
+
+    from llama_mcp_bridge.discovery import search_keyword_slices
+
+    dash_dir = tmp_path / "-weird-root"
+    dash_dir.mkdir()
+    sample = dash_dir / "file.py"
+    sample.write_text("--flag-match\n", encoding="utf-8")
+
+    captured: list[list[str]] = []
+
+    def _fake_run(cmd: list[str], **_kwargs: object) -> MagicMock:
+        captured.append(list(cmd))
+        return MagicMock(returncode=0, stdout=f"{sample}:1:--flag-match\n")
+
+    with (
+        patch("llama_mcp_bridge.discovery._safe_which", return_value="/usr/bin/rg"),
+        patch("llama_mcp_bridge.discovery.subprocess.run", side_effect=_fake_run),
+    ):
+        ctx, _accessed = search_keyword_slices("--pre=echo", [dash_dir], backend="rg")
+
+    assert captured, "Expected subprocess.run to be invoked for rg"
+    cmd = captured[0]
+    assert "--with-filename" in cmd
+    e_idx = cmd.index("-e")
+    sep_idx = cmd.index("--")
+    assert cmd[e_idx + 1] == "--pre=echo"
+    assert sep_idx > e_idx + 1
+    assert cmd[sep_idx + 1] == str(dash_dir)
+    assert "--flag-match" in ctx
+
+
+def test_search_keyword_slices_rejects_symlink_escaping_sandbox(tmp_path: Path) -> None:
+    """Verify search_keyword_slices skips symlinks that resolve outside sandbox_root."""
+    from llama_mcp_bridge.discovery import search_keyword_slices
+
+    outside = tmp_path / "outside.txt"
+    outside.write_text("ESCAPED_NEEDLE_123\n", encoding="utf-8")
+    sb = tmp_path / "sandbox"
+    sb.mkdir()
+    inside = sb / "inside.txt"
+    inside.write_text("SAFE_NEEDLE_456\n", encoding="utf-8")
+    link = sb / "escape.txt"
+    try:
+        link.symlink_to(outside)
+    except OSError:
+        pytest.skip("symlinks not permitted on this platform")
+
+    ctx, files = search_keyword_slices("ESCAPED_NEEDLE_123", [sb], backend="python", sandbox_root=sb)
+    assert ctx == ""
+    assert files == []
+    ctx_ok, files_ok = search_keyword_slices("SAFE_NEEDLE_456", [sb], backend="python", sandbox_root=sb)
+    assert "SAFE_NEEDLE_456" in ctx_ok
+    assert any("inside.txt" in f for f in files_ok)

@@ -175,7 +175,7 @@ def start_metrics_server(
             elif enterprise_mode and self.path.startswith("/readyz"):
                 from llama_mcp_bridge.enterprise.probes import check_readiness
 
-                fn = readiness_check or (lambda: (True, "ok"))
+                fn = readiness_check or (lambda: (False, "readiness check not configured"))
                 code, payload = check_readiness(fn)
                 body = json.dumps(payload).encode("utf-8")
                 self.send_response(code)

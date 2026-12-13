@@ -227,6 +227,7 @@ def link_or_copy_file(
 ) -> str:
     """Create a symlink at link_path pointing to source, falling back to shutil.copy2 on OSError."""
     src = Path(source)
+    src = Path(source).expanduser().resolve()
     dst = Path(link_path)
     dst.parent.mkdir(parents=True, exist_ok=True)
     if force and (dst.exists() or dst.is_symlink()):
@@ -245,11 +246,11 @@ def prune_dangling_model_links(models_dir: Path) -> list[Path]:
     if not models_dir.is_dir():
         return removed
     for sub in sorted(models_dir.iterdir()):
-        if not sub.is_dir():
+        if sub.is_symlink() or not sub.is_dir():
             continue
         if sub.name == "canonical":
             for slug_dir in sorted(sub.iterdir()):
-                if not slug_dir.is_dir():
+                if slug_dir.is_symlink() or not slug_dir.is_dir():
                     continue
                 for item in sorted(slug_dir.iterdir()):
                     if item.is_symlink() and not item.exists():

@@ -66,7 +66,9 @@ def check_ini_file(path: Path, kind: str = "auto") -> list[str]:
             for key in ("model", "mmproj"):
                 if cp.has_option(sec, key):
                     raw = cp.get(sec, key).strip()
-                    if raw and not Path(raw).expanduser().is_file():
+                    if key == "model" and not raw:
+                        errors.append(f"Preset [{sec}] has blank 'model' option.")
+                    elif raw and not Path(raw).expanduser().is_file():
                         errors.append(f"[{sec}] {key} file not found: {raw}")
 
     return errors
