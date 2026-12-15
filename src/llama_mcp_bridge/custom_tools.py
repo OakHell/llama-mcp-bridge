@@ -3,17 +3,22 @@
 from __future__ import annotations
 
 import json
+import logging
 import os
 import re
 import shlex
 import subprocess
-from collections.abc import Mapping
+from collections.abc import Callable, Mapping
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
 
 from llama_mcp_bridge.config import read_ini_safely
 from llama_mcp_bridge.hygiene import clean_mcp_output
+from llama_mcp_bridge.os_auth import verify_tools_registration
+
+_LOGGER = logging.getLogger("llama_mcp_bridge.custom_tools")
+VALID_PRESET_ACCESS_MODES = frozenset({"safe_by_default", "explicit_opt_in"})
 
 _HARD_MAX_TIMEOUT_SEC = 60.0
 _HARD_MAX_OUTPUT_BYTES = 131072
@@ -53,6 +58,7 @@ class CustomToolSpec:
     max_output_bytes: int = 32768
     enabled: bool = False
     allow_write: bool = False
+    allowed_presets: tuple[str, ...] = ()
 
 
 def resolve_sandbox_path(raw_path: str, workspace_root: Path) -> Path:
@@ -158,10 +164,66 @@ def validate_tool_arguments(
     return resolved_args
 
 
-def load_custom_tools(tools_ini: Path, *, integrity_mode: str | None = None) -> dict[str, CustomToolSpec]:
+def parse_tools_policy(tools_ini: Path, *, require_explicit: bool = True) -> str:
+    """Return the validated ``[policy] preset_access`` mode from *tools_ini*."""
+    if not tools_ini.is_file():
+        if require_explicit:
+            raise CustomToolError(f"tools.ini not found: {tools_ini}")
+        return "explicit_opt_in"
+    cp = read_ini_safely(tools_ini)
+    raw = cp.get("policy", "preset_access", fallback="").strip().lower()
+    if raw in VALID_PRESET_ACCESS_MODES:
+        return raw
+    if not raw and not require_explicit:
+        return "explicit_opt_in"
+    raise CustomToolError(
+        "Invalid or missing [policy] preset_access in tools.ini; "
+        "expected 'safe_by_default' or 'explicit_opt_in'."
+    )
+
+
+def _parse_allowed_presets(raw_value: str, tool_name: str) -> tuple[str, ...]:
+    """Parse a comma-separated ``allowed_presets`` list, rejecting wildcard ``*``."""
+    if not raw_value.strip():
+        return ()
+    presets: list[str] = []
+    seen: set[str] = set()
+    for part in raw_value.split(","):
+        token = part.strip()
+        if not token:
+            continue
+        if token == "*":
+            raise CustomToolError(
+                f"Wildcard '*' is forbidden in allowed_presets for tool '{tool_name}'."
+            )
+        if token not in seen:
+            seen.add(token)
+            presets.append(token)
+    return tuple(presets)
+
+
+def load_custom_tools(
+    tools_ini: Path,
+    *,
+    integrity_mode: str | None = None,
+    require_registration: bool = False,
+    state_dir: Path | None = None,
+    enterprise_mode: bool = False,
+    require_policy: bool = False,
+) -> dict[str, CustomToolSpec]:
     """Load ``[tool:<name>]`` definitions from *tools_ini*."""
     if not tools_ini.is_file():
         return {}
+    if require_registration:
+        reg_ok, reg_msg = verify_tools_registration(
+            tools_ini,
+            state_dir or tools_ini.parent,
+            enterprise_mode=enterprise_mode,
+        )
+        if not reg_ok:
+            raise CustomToolError(
+                f"Custom tools disabled: {reg_msg} Run 'llama-mcp-tools register' to authorise tools.ini."
+            )
     eff_mode = (
         integrity_mode
         if integrity_mode is not None
@@ -184,6 +246,13 @@ def load_custom_tools(tools_ini: Path, *, integrity_mode: str | None = None) -> 
         cp.read_string(verified_bytes.decode("utf-8"))
     else:
         cp = read_ini_safely(tools_ini)
+    if require_policy or cp.has_section("policy"):
+        raw_policy = cp.get("policy", "preset_access", fallback="").strip().lower()
+        if raw_policy not in VALID_PRESET_ACCESS_MODES:
+            raise CustomToolError(
+                "Invalid or missing [policy] preset_access in tools.ini; "
+                "expected 'safe_by_default' or 'explicit_opt_in'."
+            )
     tools: dict[str, CustomToolSpec] = {}
     for section in cp.sections():
         if not section.startswith("tool:"):
@@ -203,6 +272,7 @@ def load_custom_tools(tools_ini: Path, *, integrity_mode: str | None = None) -> 
             schema = {}
         timeout_sec = min(_HARD_MAX_TIMEOUT_SEC, max(1.0, cp.getfloat(section, "timeout_sec", fallback=15.0)))
         max_bytes = min(_HARD_MAX_OUTPUT_BYTES, max(256, cp.getint(section, "max_output_bytes", fallback=32768)))
+        allowed_presets = _parse_allowed_presets(cp.get(section, "allowed_presets", fallback=""), name)
         tools[name] = CustomToolSpec(
             name=name,
             command=raw_cmd,
@@ -213,8 +283,61 @@ def load_custom_tools(tools_ini: Path, *, integrity_mode: str | None = None) -> 
             max_output_bytes=max_bytes,
             enabled=cp.getboolean(section, "enabled", fallback=False),
             allow_write=cp.getboolean(section, "allow_write", fallback=False),
+            allowed_presets=allowed_presets,
         )
     return tools
+
+
+def resolve_tools_for_preset(
+    preset: str,
+    tools: Mapping[str, CustomToolSpec],
+    *,
+    preset_access: str = "explicit_opt_in",
+    models_ini: Path | None = None,
+    warn_fn: Callable[[str], Any] | None = None,
+) -> dict[str, CustomToolSpec]:
+    """Resolve enabled custom tools accessible to *preset* under *preset_access*.
+
+    ``tools.ini`` ``allowed_presets`` is the sole authority. If *models_ini* still
+    contains a legacy ``tools = ...`` key for *preset* that disagrees with the
+    resolved tool set, it is ignored and a clear warning is emitted.
+    """
+    mode = preset_access.strip().lower()
+    if mode not in VALID_PRESET_ACCESS_MODES:
+        raise CustomToolError(
+            f"Invalid preset_access mode '{preset_access}'; expected 'safe_by_default' or 'explicit_opt_in'."
+        )
+    resolved: dict[str, CustomToolSpec] = {}
+    for name, spec in tools.items():
+        if not spec.enabled:
+            continue
+        if mode == "explicit_opt_in":
+            if preset in spec.allowed_presets:
+                resolved[name] = spec
+        else:  # safe_by_default
+            if spec.allow_write:
+                if preset in spec.allowed_presets:
+                    resolved[name] = spec
+            else:
+                if not spec.allowed_presets or preset in spec.allowed_presets:
+                    resolved[name] = spec
+
+    if models_ini is not None and models_ini.is_file():
+        cp = read_ini_safely(models_ini)
+        if cp.has_section(preset) and cp.has_option(preset, "tools"):
+            legacy_raw = cp.get(preset, "tools", fallback="").strip()
+            legacy_set = {t.strip() for t in legacy_raw.split(",") if t.strip()}
+            if legacy_set != set(resolved.keys()):
+                msg = (
+                    f"Warning: models.ini [{preset}] defines legacy 'tools = {legacy_raw}' "
+                    f"which disagrees with authoritative tools.ini policy ({sorted(resolved.keys())}); "
+                    "ignoring models.ini. Run 'llama-mcp-tools register' to migrate."
+                )
+                if warn_fn is not None:
+                    warn_fn(msg)
+                else:
+                    _LOGGER.warning("%s", msg)
+    return resolved
 
 
 def _truncate_utf8(text: str, max_bytes: int) -> tuple[str, bool]:

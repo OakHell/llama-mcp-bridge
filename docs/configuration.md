@@ -60,3 +60,8 @@ All INI files are parsed with `ConfigParser(interpolation=None)`.
 `tools.ini` is **optional and uncurated—carrying no "no-damage" guarantee, only damage-minimising containment** via:
 1. **Three-gate `S13` opt-in:** `[custom_tools] enabled = true` → per-tool `enabled = true` → explicit runtime `enable_custom_tools=True`.
 2. **Process & path safety:** `shell=False` execution, stripped secret environment variables, and canonical `resolve_sandbox_path()` containment.
+
+
+## `tools.ini` Access Policy & Registration
+- Configure `[policy] preset_access = safe_by_default | explicit_opt_in` and per-tool `allowed_presets = preset_a, preset_b` (wildcard `*` is rejected) in `tools.ini`.
+- Run `llama-mcp-tools register` after editing `tools.ini` to verify human presence, migrate any legacy `models.ini` `tools = ...` keys, and write the HMAC-SHA256 registration digest. Unregistered `tools.ini` files are refused fail-closed at runtime.

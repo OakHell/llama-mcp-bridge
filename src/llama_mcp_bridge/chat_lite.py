@@ -1210,14 +1210,24 @@ def _load_scoped_tools(
     allowed_tools: list[str] | None = None,
 ) -> Any:
     """Load enabled tools from *tools_ini*, optionally scoped to *allowed_tools*."""
-    from llama_mcp_bridge.custom_tools import CustomToolRegistry, load_custom_tools
+    from llama_mcp_bridge.custom_tools import CustomToolError, CustomToolRegistry, load_custom_tools
 
     resolved_mode, quarantined = _resolve_tool_integrity_mode()
     if quarantined:
         return CustomToolRegistry({})
 
     ini_path = tools_ini if tools_ini is not None else (workspace / "tools.ini")
-    all_tools = load_custom_tools(ini_path, integrity_mode=resolved_mode)
+    cfg = load_config()
+    try:
+        all_tools = load_custom_tools(
+            ini_path,
+            integrity_mode=resolved_mode,
+            require_registration=True,
+            state_dir=ini_path.parent,
+            enterprise_mode=bool(getattr(cfg, "enterprise_mode", False)),
+        )
+    except CustomToolError:
+        return CustomToolRegistry({})
     allow_set = set(allowed_tools) if allowed_tools else None
     scoped = {
         name: spec
@@ -1646,7 +1656,20 @@ def run_interactive_tui(
 
                     tools_ini_path = (models_ini.parent if models_ini is not None else session.workspace) / "tools.ini"
                     resolved_mode, quarantined = _resolve_tool_integrity_mode()
-                    tools_map = {} if quarantined else load_custom_tools(tools_ini_path, integrity_mode=resolved_mode)
+                    if quarantined:
+                        tools_map = {}
+                    else:
+                        try:
+                            tools_map = load_custom_tools(
+                                tools_ini_path,
+                                integrity_mode=resolved_mode,
+                                require_registration=True,
+                                state_dir=tools_ini_path.parent,
+                                enterprise_mode=bool(getattr(load_config(), "enterprise_mode", False)),
+                            )
+                        except CustomToolError as exc:
+                            console.print(f"[yellow]{exc}[/yellow]")
+                            tools_map = {}
                     sub_parts = arg.strip().split(None, 1) if arg.strip() else []
                     sub_cmd = sub_parts[0].lower() if sub_parts else "list"
                     if cmd == "/tools" or sub_cmd == "list":

@@ -43,3 +43,8 @@ Thinking-capable presets use `reasoning-format = deepseek` and `reasoning-budget
 - **Lossless `[DICT]` Interning (`dict_interner.py`):** Interns repeated file paths (`⟦F1⟧`), slice spans (`⟦S1⟧`), and prompt stems (`⟦Q1⟧`) into an append-only `[DICT]` header (excluding fenced/inline code) with `RevisionSliceTracker` interval coalescing.
 - **`session.json` Scrubbing:** Any secrets registered via `/secrets` (or evicted from `/file`) are automatically scrubbed from `session.json` on disk via `SecretVault.redact(...)`.
 - **Headless `--ipc` & `/folder` (`v1.12.0`):** `llama-mcp-chat --ipc` runs a JSON-lines stdin/stdout loop with `on_token` SSE streaming for `llama-mcp-gui`; `/folder <path[:start-end]>` expands `.gitignore`-filtered directories, and `dict_interner.py` tracks `[STALE]`/`[BROKEN]` BLAKE2b slice mini-hashes. Note: `chat_lite.py` reuses `discovery.py`, `dict_interner.py`, `hygiene.py`, `secrets.py`, and `custom_tools.py` directly without importing `bridge.py`.
+
+
+## Custom Tools Policy (`tools.ini`)
+- **`[policy] preset_access`:** Required policy mode in `tools.ini` (`safe_by_default` or `explicit_opt_in`). Under `explicit_opt_in`, a preset only sees tools that explicitly list it in `allowed_presets`. Under `safe_by_default`, presets inherit safe/read-only tools unless restricted by `allowed_presets`, while write-capable tools (`allow_write = true`) still require explicit preset naming.
+- **`allowed_presets`:** Comma-separated preset names on each `[tool:<name>]` section (wildcard `*` is forbidden). `tools.ini` is the sole authority; run `llama-mcp-tools register` to migrate legacy `models.ini` `tools = ...` keys and authorise `tools.ini`.

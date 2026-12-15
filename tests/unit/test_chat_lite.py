@@ -813,6 +813,9 @@ def test_chat_scoped_tools_cli_and_model_tool_loop(
         "enabled = true\n",
         encoding="utf-8",
     )
+    from llama_mcp_bridge.os_auth import write_tools_registration
+
+    write_tools_registration(tmp_path / "tools.ini", tmp_path)
 
     captured_payloads: list[dict[str, object]] = []
     call_idx = {"n": 0}
@@ -903,6 +906,9 @@ def test_chat_tui_tool_slash_and_shell_commands(
         "enabled = true\n",
         encoding="utf-8",
     )
+    from llama_mcp_bridge.os_auth import write_tools_registration
+
+    write_tools_registration(tmp_path / "tools.ini", tmp_path)
 
     monkeypatch.setattr(
         "llama_mcp_bridge.chat_lite.load_config",

@@ -10,11 +10,104 @@ from pathlib import Path
 from typing import Any
 
 from llama_mcp_bridge.config import load_config, read_ini_safely, write_ini_atomic
+from llama_mcp_bridge.custom_tools import (
+    VALID_PRESET_ACCESS_MODES,
+    CustomToolError,
+    load_custom_tools,
+)
 from llama_mcp_bridge.os_auth import (
     verify_human_os_auth,
     verify_tools_registration,
     write_tools_registration,
 )
+
+
+def migrate_models_ini_tools(
+    models_ini: Path,
+    tools_ini: Path,
+    *,
+    keep_models_tools: bool = False,
+) -> tuple[list[str], bool]:
+    """Migrate legacy ``tools = ...`` keys from *models_ini* into *tools_ini* ``allowed_presets``.
+
+    Returns ``(migrated_presets, tools_ini_modified)``.
+    """
+    if not models_ini.is_file() or not tools_ini.is_file():
+        return [], False
+    m_cp = read_ini_safely(models_ini)
+    t_cp = read_ini_safely(tools_ini)
+    migrated_presets: list[str] = []
+    tools_modified = False
+    models_modified = False
+
+    for sec in m_cp.sections():
+        if sec == "*" or not m_cp.has_option(sec, "tools"):
+            continue
+        raw_tools = m_cp.get(sec, "tools", fallback="").strip()
+        tool_names = [t.strip() for t in raw_tools.split(",") if t.strip()]
+        for t_name in tool_names:
+            t_sec = f"tool:{t_name}"
+            if not t_cp.has_section(t_sec):
+                continue
+            existing_raw = t_cp.get(t_sec, "allowed_presets", fallback="").strip()
+            existing = [p.strip() for p in existing_raw.split(",") if p.strip()]
+            if sec not in existing:
+                existing.append(sec)
+                t_cp.set(t_sec, "allowed_presets", ", ".join(existing))
+                tools_modified = True
+        migrated_presets.append(sec)
+        if not keep_models_tools:
+            m_cp.remove_option(sec, "tools")
+            models_modified = True
+
+    if tools_modified:
+        write_ini_atomic(tools_ini, t_cp)
+    if models_modified:
+        write_ini_atomic(models_ini, m_cp)
+    return migrated_presets, tools_modified
+
+
+def _ensure_tools_policy(
+    tools_ini: Path,
+    *,
+    preset_access: str | None,
+    input_fn: Any = input,
+    output_fn: Any = print,
+) -> tuple[bool, str]:
+    """Ensure ``[policy] preset_access`` is present and valid in *tools_ini*."""
+    cp = read_ini_safely(tools_ini)
+    if preset_access is not None:
+        chosen = preset_access.strip().lower()
+        if chosen not in VALID_PRESET_ACCESS_MODES:
+            return False, f"Invalid --preset-access '{preset_access}'; expected safe_by_default or explicit_opt_in."
+        if not cp.has_section("policy"):
+            cp.add_section("policy")
+        cp.set("policy", "preset_access", chosen)
+        write_ini_atomic(tools_ini, cp)
+        return True, chosen
+
+    existing = cp.get("policy", "preset_access", fallback="").strip().lower()
+    if existing in VALID_PRESET_ACCESS_MODES:
+        return True, existing
+
+    if bool(getattr(sys.stdin, "isatty", lambda: False)()):
+        output_fn("Select [policy] preset_access mode (safe_by_default / explicit_opt_in):")
+        try:
+            entered = str(input_fn("preset_access [explicit_opt_in]: ")).strip().lower() or "explicit_opt_in"
+        except (EOFError, KeyboardInterrupt):
+            return False, "Cancelled [policy] preset_access selection."
+        if entered not in VALID_PRESET_ACCESS_MODES:
+            return False, f"Invalid preset_access '{entered}'; expected safe_by_default or explicit_opt_in."
+        if not cp.has_section("policy"):
+            cp.add_section("policy")
+        cp.set("policy", "preset_access", entered)
+        write_ini_atomic(tools_ini, cp)
+        return True, entered
+
+    return (
+        False,
+        "Missing or invalid [policy] preset_access in tools.ini; pass --preset-access safe_by_default|explicit_opt_in.",
+    )
 
 
 def _enable_custom_tools_in_bridge_ini(bridge_ini: Path) -> None:
@@ -66,6 +159,18 @@ def _build_tools_cli_parser() -> argparse.ArgumentParser:
                 action="store_true",
                 help="Prefer native GUI authentication prompts (pkexec / osascript / CredUI).",
             )
+            sp.add_argument(
+                "--preset-access",
+                choices=["safe_by_default", "explicit_opt_in"],
+                default=None,
+                help="Set [policy] preset_access in tools.ini (safe_by_default or explicit_opt_in).",
+            )
+            sp.add_argument(
+                "--keep-models-tools",
+                action="store_true",
+                help="Keep legacy tools = ... keys in models.ini after migrating them to tools.ini.",
+            )
+            sp.add_argument("--models-ini", type=str, default=None, help="Override path to models.ini.")
         sp.add_argument("--json", action="store_true", help="Emit machine-readable JSON output.")
         sp.add_argument("--tools-ini", type=str, default=None, help="Override path to tools.ini.")
         sp.add_argument("--bridge-ini", type=str, default=None, help="Override path to bridge.ini.")
@@ -89,6 +194,35 @@ def main(argv: list[str] | None = None) -> int:
         if not tools_ini.is_file():
             msg = f"tools.ini not found: {tools_ini}"
             _emit_tools_cli_output({"ok": False, "action": "register", "error": msg}, as_json=args.json, text=f"Error: {msg}")
+            return 1
+        ok_pol, pol_or_err = _ensure_tools_policy(
+            tools_ini, preset_access=getattr(args, "preset_access", None)
+        )
+        if not ok_pol:
+            _emit_tools_cli_output(
+                {"ok": False, "action": "register", "error": pol_or_err},
+                as_json=args.json,
+                text=f"Error: {pol_or_err}",
+            )
+            return 1
+        models_ini = (
+            Path(args.models_ini).expanduser()
+            if getattr(args, "models_ini", None)
+            else Path(cfg.models_ini)
+        )
+        migrated_presets, _ = migrate_models_ini_tools(
+            models_ini,
+            tools_ini,
+            keep_models_tools=bool(getattr(args, "keep_models_tools", False)),
+        )
+        try:
+            load_custom_tools(tools_ini, require_policy=True)
+        except CustomToolError as exc:
+            _emit_tools_cli_output(
+                {"ok": False, "action": "register", "error": str(exc)},
+                as_json=args.json,
+                text=f"Validation failed: {exc}",
+            )
             return 1
         ok_auth, auth_msg = verify_human_os_auth(
             gui_mode=bool(getattr(args, "gui_auth", False)),
@@ -116,12 +250,14 @@ def main(argv: list[str] | None = None) -> int:
                 "ok": True,
                 "action": "register",
                 "auth": auth_msg,
+                "preset_access": pol_or_err,
+                "migrated_presets": migrated_presets,
                 "tools_ini": str(tools_ini),
                 "registration": str(reg_path),
                 "bridge_ini": str(bridge_ini),
             },
             as_json=args.json,
-            text=f"Registered {tools_ini} ({auth_msg}). Updated {bridge_ini}.",
+            text=f"Registered {tools_ini} ({auth_msg}, preset_access={pol_or_err}). Updated {bridge_ini}.",
         )
         return 0
 

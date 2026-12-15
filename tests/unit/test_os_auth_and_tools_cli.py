@@ -243,14 +243,14 @@ def test_tools_cli_register_verify_and_status(
 
     # Register fails when OS auth fails
     with patch("llama_mcp_bridge.tools_cli.verify_human_os_auth", return_value=(False, "denied")):
-        rc = tools_cli_main(["register", "--json"])
+        rc = tools_cli_main(["register", "--preset-access", "safe_by_default", "--json"])
     assert rc == 1
     out = json.loads(capsys.readouterr().out)
     assert out["ok"] is False
 
     # Register succeeds when OS auth succeeds and updates bridge.ini
     with patch("llama_mcp_bridge.tools_cli.verify_human_os_auth", return_value=(True, "Authenticated via sudo.")):
-        rc = tools_cli_main(["register", "--gui-auth", "--json"])
+        rc = tools_cli_main(["register", "--gui-auth", "--preset-access", "safe_by_default", "--json"])
     assert rc == 0
     out_reg = json.loads(capsys.readouterr().out)
     assert out_reg["ok"] is True
@@ -295,7 +295,7 @@ def test_tools_cli_missing_files_and_registration_error_branches(
 
     # Create tools.ini, simulate write_tools_registration raising ValueError
     tools_ini = tmp_path / "tools.ini"
-    tools_ini.write_text("[custom_tools]\nenabled = true\n", encoding="utf-8")
+    tools_ini.write_text("[policy]\npreset_access = safe_by_default\n\n[custom_tools]\nenabled = true\n", encoding="utf-8")
     with (
         patch("llama_mcp_bridge.tools_cli.verify_human_os_auth", return_value=(True, "ok")),
         patch("llama_mcp_bridge.tools_cli.write_tools_registration", side_effect=ValueError("missing key")),
