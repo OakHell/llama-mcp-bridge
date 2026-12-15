@@ -4,7 +4,9 @@ from __future__ import annotations
 
 # --- Merged from test_gguf_header.py ---
 import configparser
+import platform
 import struct
+import sys
 from pathlib import Path
 from unittest.mock import patch
 
@@ -288,39 +290,59 @@ def test_golden_8gb_sm86_matches_reference_models_ini():
 def test_classify_vram_tier(vram_gb: float, expected_tier: str):
     assert classify_vram_tier(vram_gb) == expected_tier
 
-@pytest.mark.parametrize(
-    "sys_name,arch,probe_target,probe_return,expected_vendor,expected_tier",
-    [
-        ("Windows", "AMD64", "llama_mcp_bridge.hardware._probe_nvidia", ("RTX 3070", 8.0, "sm_86"), "nvidia", "8gb"),
-        ("Darwin", "arm64", "llama_mcp_bridge.hardware._probe_apple", ("Apple Silicon", 18.0), "apple", "16gb"),
-        ("Linux", "x86_64", "llama_mcp_bridge.hardware._probe_amd", ("AMD ROCm", 16.0), "amd", "16gb"),
-        ("FreeBSD", "amd64", None, None, "cpu", "minimal"),
-    ],
-)
-def test_detect_hardware_cross_platform(
-    sys_name: str,
-    arch: str,
-    probe_target: str | None,
-    probe_return,
-    expected_vendor: str,
-    expected_tier: str,
-):
+@pytest.mark.skipif(sys.platform != "win32", reason="Windows-only hardware detection")
+def test_detect_hardware_windows_nvidia() -> None:
     with (
-        patch("platform.system", return_value=sys_name),
-        patch("platform.machine", return_value=arch),
+        patch("llama_mcp_bridge.hardware._probe_nvidia", return_value=("RTX 3070", 8.0, "sm_86")),
+        patch("llama_mcp_bridge.hardware._probe_amd", return_value=None),
+        patch("llama_mcp_bridge.hardware._probe_apple", return_value=None),
+        patch("llama_mcp_bridge.hardware._probe_intel_or_vulkan", return_value=None),
+    ):
+        profile = detect_hardware()
+    assert profile.gpu_vendor == "nvidia"
+    assert profile.tier == "8gb"
+
+
+@pytest.mark.skipif(
+    sys.platform != "darwin" or platform.machine().lower() not in {"arm64", "aarch64"},
+    reason="Apple Silicon macOS-only hardware detection",
+)
+def test_detect_hardware_macos_apple() -> None:
+    with (
+        patch("llama_mcp_bridge.hardware._probe_nvidia", return_value=None),
+        patch("llama_mcp_bridge.hardware._probe_amd", return_value=None),
+        patch("llama_mcp_bridge.hardware._probe_apple", return_value=("Apple Silicon", 18.0)),
+        patch("llama_mcp_bridge.hardware._probe_intel_or_vulkan", return_value=None),
+    ):
+        profile = detect_hardware()
+    assert profile.gpu_vendor == "apple"
+    assert profile.tier == "16gb"
+
+
+@pytest.mark.skipif(not sys.platform.startswith("linux"), reason="Linux-only ROCm hardware detection")
+def test_detect_hardware_linux_amd() -> None:
+    with (
+        patch("llama_mcp_bridge.hardware._probe_nvidia", return_value=None),
+        patch("llama_mcp_bridge.hardware._probe_amd", return_value=("AMD ROCm", 16.0)),
+        patch("llama_mcp_bridge.hardware._probe_apple", return_value=None),
+        patch("llama_mcp_bridge.hardware._probe_intel_or_vulkan", return_value=None),
+    ):
+        profile = detect_hardware()
+    assert profile.gpu_vendor == "amd"
+    assert profile.tier == "16gb"
+
+
+@pytest.mark.skipif(not sys.platform.startswith("freebsd"), reason="FreeBSD-only CPU fallback detection")
+def test_detect_hardware_freebsd_cpu() -> None:
+    with (
         patch("llama_mcp_bridge.hardware._probe_nvidia", return_value=None),
         patch("llama_mcp_bridge.hardware._probe_amd", return_value=None),
         patch("llama_mcp_bridge.hardware._probe_apple", return_value=None),
         patch("llama_mcp_bridge.hardware._probe_intel_or_vulkan", return_value=None),
     ):
-        if probe_target:
-            with patch(probe_target, return_value=probe_return):
-                profile = detect_hardware()
-        else:
-            profile = detect_hardware()
-
-    assert profile.gpu_vendor == expected_vendor
-    assert profile.tier == expected_tier
+        profile = detect_hardware()
+    assert profile.gpu_vendor == "cpu"
+    assert profile.tier == "minimal"
 
 @pytest.mark.parametrize(
     "tier,residency,expected_idle,expected_max",
@@ -425,20 +447,10 @@ def test_gguf_header_edge_cases_and_hardware_platforms(tmp_path: Path, monkeypat
     with pytest.raises(ValueError):
         parse_gguf_header(bad_ver)
 
-    # Hardware detection on Darwin and Linux without GPU tools
-    with (
-        patch("llama_mcp_bridge.hardware.platform.system", return_value="Darwin"),
-        patch("shutil.which", return_value=None),
-    ):
+    # Hardware detection on host OS without GPU tools
+    with patch("shutil.which", return_value=None):
         prof = detect_hardware()
         assert prof.vram_gb >= 0
-
-    with (
-        patch("llama_mcp_bridge.hardware.platform.system", return_value="Linux"),
-        patch("shutil.which", return_value=None),
-    ):
-        prof2 = detect_hardware()
-        assert prof2.vram_gb >= 0
 
 
 def test_gguf_header_scalar_types_and_windows_hardware(tmp_path: Path) -> None:
@@ -483,7 +495,6 @@ def test_gguf_header_scalar_types_and_windows_hardware(tmp_path: Path) -> None:
 
     mock_res = MagicMock(returncode=0, stdout="NVIDIA GeForce RTX 4070, 8192\n")
     with (
-        patch("llama_mcp_bridge.hardware.platform.system", return_value="Windows"),
         patch("shutil.which", side_effect=lambda name: "nvidia-smi" if name == "nvidia-smi" else None),
         patch("llama_mcp_bridge.hardware.subprocess.run", return_value=mock_res),
     ):
@@ -531,14 +542,14 @@ def test_gguf_header_array_and_rocm_hardware(tmp_path: Path) -> None:
     assert meta.architecture == "llama"
 
     mock_rocm = MagicMock(returncode=0, stdout="GPU[0] : VRAM Total Memory (B): 8589934592\n")
-    with (
-        patch("llama_mcp_bridge.hardware.platform.system", return_value="Linux"),
-        patch("llama_mcp_bridge.hardware._probe_nvidia", return_value=None),
-        patch("shutil.which", side_effect=lambda name: "rocm-smi" if name == "rocm-smi" else None),
-        patch("llama_mcp_bridge.hardware.subprocess.run", return_value=mock_rocm),
-    ):
-        prof = detect_hardware()
-        assert prof.vram_gb >= 0
+    if sys.platform.startswith("linux"):
+        with (
+            patch("llama_mcp_bridge.hardware._probe_nvidia", return_value=None),
+            patch("shutil.which", side_effect=lambda name: "rocm-smi" if name == "rocm-smi" else None),
+            patch("llama_mcp_bridge.hardware.subprocess.run", return_value=mock_rocm),
+        ):
+            prof = detect_hardware()
+            assert prof.vram_gb >= 0
 
 
 def test_hardware_nvidia_smi_failure_fallback() -> None:
@@ -568,7 +579,6 @@ def test_hardware_nvidia_smi_failure_fallback() -> None:
 
     mock_fail = MagicMock(returncode=1, stdout="")
     with (
-        patch("llama_mcp_bridge.hardware.platform.system", return_value="Linux"),
         patch("shutil.which", side_effect=lambda name: "nvidia-smi" if name == "nvidia-smi" else None),
         patch("llama_mcp_bridge.hardware.subprocess.run", return_value=mock_fail),
     ):
@@ -576,7 +586,6 @@ def test_hardware_nvidia_smi_failure_fallback() -> None:
         assert prof.vram_gb >= 0
 
     with (
-        patch("llama_mcp_bridge.hardware.platform.system", return_value="Linux"),
         patch("shutil.which", side_effect=lambda name: "nvidia-smi" if name == "nvidia-smi" else None),
         patch("llama_mcp_bridge.hardware.subprocess.run", side_effect=subprocess.TimeoutExpired("nvidia-smi", 1)),
     ):
@@ -586,24 +595,29 @@ def test_hardware_nvidia_smi_failure_fallback() -> None:
 
 def test_hardware_cpu_tier_snapshot() -> None:
     """Exercise get_hardware_snapshot on a CPU-only SystemProfile."""
-    from unittest.mock import patch
+    from unittest.mock import MagicMock, patch
 
     from llama_mcp_bridge.hardware import SystemProfile, detect_hardware, get_hardware_snapshot
 
-    with (
-        patch("llama_mcp_bridge.hardware.platform.system", return_value="Windows"),
-        patch("llama_mcp_bridge.hardware._probe_nvidia", return_value=None),
-        patch("llama_mcp_bridge.hardware._probe_windows_wmi", return_value=("amd", "Radeon", 8.0)),
-    ):
-        assert detect_hardware().gpu_vendor == "amd"
-
-    with (
-        patch("llama_mcp_bridge.hardware.platform.system", return_value="Linux"),
-        patch("llama_mcp_bridge.hardware._probe_nvidia", return_value=None),
-        patch("llama_mcp_bridge.hardware._probe_amd", return_value=None),
-        patch("llama_mcp_bridge.hardware._probe_intel_or_vulkan", return_value=("Intel Arc", 8.0)),
-    ):
-        assert detect_hardware().gpu_vendor == "intel"
+    if sys.platform == "win32":
+        with (
+            patch("llama_mcp_bridge.hardware._probe_nvidia", return_value=None),
+            patch("llama_mcp_bridge.hardware._probe_windows_wmi", return_value=("amd", "Radeon", 8.0)),
+        ):
+            assert detect_hardware().gpu_vendor == "amd"
+    elif sys.platform.startswith("linux"):
+        with (
+            patch("llama_mcp_bridge.hardware._probe_nvidia", return_value=None),
+            patch("llama_mcp_bridge.hardware._probe_amd", return_value=None),
+            patch("llama_mcp_bridge.hardware._probe_intel_or_vulkan", return_value=("Intel Arc", 8.0)),
+        ):
+            assert detect_hardware().gpu_vendor == "intel"
+    elif sys.platform == "darwin" and platform.machine().lower() in {"arm64", "aarch64"}:
+        with patch(
+            "llama_mcp_bridge.hardware.subprocess.run",
+            return_value=MagicMock(returncode=0, stdout="17179869184\n"),
+        ):
+            assert detect_hardware().gpu_vendor == "apple"
 
     snap_cpu = get_hardware_snapshot(
         "moderate",
@@ -635,28 +649,13 @@ def test_hardware_cpu_tier_snapshot() -> None:
     )
     assert snap_mac.residency_models_max >= 1
 
-    from unittest.mock import MagicMock, patch
-
-    from llama_mcp_bridge.hardware import detect_hardware
-
-    with (
-        patch("llama_mcp_bridge.hardware.platform.system", return_value="Darwin"),
-        patch("llama_mcp_bridge.hardware.platform.machine", return_value="arm64"),
-        patch("llama_mcp_bridge.hardware.subprocess.run", return_value=MagicMock(returncode=0, stdout="17179869184\n")),
-    ):
-        assert detect_hardware().gpu_vendor == "apple"
-
-    from unittest.mock import MagicMock, patch
-
-    from llama_mcp_bridge.hardware import detect_hardware
-
-    mock_16 = MagicMock(returncode=0, stdout="NVIDIA GeForce RTX 4080, 16384\n")
-    with (
-        patch("llama_mcp_bridge.hardware.platform.system", return_value="Linux"),
-        patch("shutil.which", side_effect=lambda name: "nvidia-smi" if name == "nvidia-smi" else None),
-        patch("llama_mcp_bridge.hardware.subprocess.run", return_value=mock_16),
-    ):
-        assert detect_hardware().vram_gb >= 15.0
+    if sys.platform.startswith("linux"):
+        mock_16 = MagicMock(returncode=0, stdout="NVIDIA GeForce RTX 4080, 16384\n")
+        with (
+            patch("shutil.which", side_effect=lambda name: "nvidia-smi" if name == "nvidia-smi" else None),
+            patch("llama_mcp_bridge.hardware.subprocess.run", return_value=mock_16),
+        ):
+            assert detect_hardware().vram_gb >= 15.0
 
 
 def test_hardware_nvidia_smi_unparseable_vram() -> None:
@@ -667,7 +666,6 @@ def test_hardware_nvidia_smi_unparseable_vram() -> None:
 
     mock_bad = MagicMock(returncode=0, stdout="NVIDIA GeForce RTX 4070, N/A\n")
     with (
-        patch("llama_mcp_bridge.hardware.platform.system", return_value="Linux"),
         patch("shutil.which", side_effect=lambda name: "nvidia-smi" if name == "nvidia-smi" else None),
         patch("llama_mcp_bridge.hardware.subprocess.run", return_value=mock_bad),
     ):
@@ -677,79 +675,9 @@ def test_hardware_nvidia_smi_unparseable_vram() -> None:
 
 def test_hardware_unknown_residency_snapshot() -> None:
     """Exercise get_hardware_snapshot with default/unknown residency."""
-    from unittest.mock import patch
-
     import pytest
 
-    from llama_mcp_bridge.hardware import SystemProfile, detect_hardware, get_hardware_snapshot
-
-    with (
-        patch("llama_mcp_bridge.hardware.platform.system", return_value="Windows"),
-        patch("llama_mcp_bridge.hardware._probe_nvidia", return_value=None),
-        patch("llama_mcp_bridge.hardware._probe_windows_wmi", return_value=("amd", "Radeon", 8.0)),
-    ):
-        assert detect_hardware().gpu_vendor == "amd"
-
-    with (
-        patch("llama_mcp_bridge.hardware.platform.system", return_value="Linux"),
-        patch("llama_mcp_bridge.hardware._probe_nvidia", return_value=None),
-        patch("llama_mcp_bridge.hardware._probe_amd", return_value=None),
-        patch("llama_mcp_bridge.hardware._probe_intel_or_vulkan", return_value=("Intel Arc", 8.0)),
-    ):
-        assert detect_hardware().gpu_vendor == "intel"
-
-    snap_cpu = get_hardware_snapshot(
-        "moderate",
-        profile=SystemProfile(
-            os_name="Linux",
-            arch="x86_64",
-            gpu_name="none",
-            vram_gb=0.0,
-            gpu_vendor="cpu",
-            compute_cap="",
-            distro_family="debian",
-            tier="cpu",
-        ),
-    )
-    assert snap_cpu.residency_models_max >= 1
-
-    snap_mac = get_hardware_snapshot(
-        "snappy",
-        profile=SystemProfile(
-            os_name="Darwin",
-            arch="arm64",
-            gpu_name="Apple M2",
-            vram_gb=16.0,
-            gpu_vendor="apple",
-            compute_cap="metal",
-            distro_family="macos",
-            tier="16gb",
-        ),
-    )
-    assert snap_mac.residency_models_max >= 1
-
-    from unittest.mock import MagicMock, patch
-
-    from llama_mcp_bridge.hardware import detect_hardware
-
-    with (
-        patch("llama_mcp_bridge.hardware.platform.system", return_value="Darwin"),
-        patch("llama_mcp_bridge.hardware.platform.machine", return_value="arm64"),
-        patch("llama_mcp_bridge.hardware.subprocess.run", return_value=MagicMock(returncode=0, stdout="17179869184\n")),
-    ):
-        assert detect_hardware().gpu_vendor == "apple"
-
-    from unittest.mock import MagicMock, patch
-
-    from llama_mcp_bridge.hardware import detect_hardware
-
-    mock_16 = MagicMock(returncode=0, stdout="NVIDIA GeForce RTX 4080, 16384\n")
-    with (
-        patch("llama_mcp_bridge.hardware.platform.system", return_value="Linux"),
-        patch("shutil.which", side_effect=lambda name: "nvidia-smi" if name == "nvidia-smi" else None),
-        patch("llama_mcp_bridge.hardware.subprocess.run", return_value=mock_16),
-    ):
-        assert detect_hardware().vram_gb >= 15.0
+    from llama_mcp_bridge.hardware import get_hardware_snapshot
 
     with pytest.raises(ValueError, match="Invalid residency"):
         get_hardware_snapshot("unknown_residency")
@@ -766,18 +694,16 @@ def test_hardware_distro_fallback_and_gpu_probes(monkeypatch) -> None:
         _probe_intel_or_vulkan,
     )
 
-    with (
-        patch("llama_mcp_bridge.hardware.platform.system", return_value="Linux"),
-        patch("llama_mcp_bridge.hardware.platform.freedesktop_os_release", side_effect=OSError("missing")),
-    ):
-        for content, expected in [
-            ("ID=debian\n", "debian"),
-            ("ID=fedora\n", "rhel"),
-            ("ID=arch\n", "arch"),
-            ("ID=alpine\n", "linux"),
-        ]:
-            with patch("builtins.open", return_value=io.StringIO(content)):
-                assert _detect_distro_family() == expected
+    if sys.platform.startswith("linux"):
+        with patch("llama_mcp_bridge.hardware.platform.freedesktop_os_release", side_effect=OSError("missing")):
+            for content, expected in [
+                ("ID=debian\n", "debian"),
+                ("ID=fedora\n", "rhel"),
+                ("ID=arch\n", "arch"),
+                ("ID=alpine\n", "linux"),
+            ]:
+                with patch("builtins.open", return_value=io.StringIO(content)):
+                    assert _detect_distro_family() == expected
 
     with patch(
         "llama_mcp_bridge.hardware.subprocess.run",
@@ -922,25 +848,12 @@ def test_gguf_tokenizer_and_block_count_bounds(tmp_path: Path) -> None:
         parse_gguf_header(too_many)
 
 
-def test_spark_unified_memory_and_egpu_selection(monkeypatch: pytest.MonkeyPatch) -> None:
-    """_probe_nvidia handles DGX Spark GB10 / RTX Spark unified memory and prefers highest-VRAM eGPU."""
+def test_egpu_highest_vram_selection(monkeypatch: pytest.MonkeyPatch) -> None:
+    """_probe_nvidia prefers highest-VRAM discrete/eGPU over smaller GPU."""
     from types import SimpleNamespace
 
     from llama_mcp_bridge import hardware
 
-    monkeypatch.setattr(hardware, "_probe_system_ram_gb", lambda: 128.0)
-    monkeypatch.setattr("platform.system", lambda: "Linux")
-    monkeypatch.setattr("platform.machine", lambda: "aarch64")
-    monkeypatch.setattr(
-        "subprocess.run",
-        lambda *_a, **_k: SimpleNamespace(returncode=0, stdout="NVIDIA GB10, [N/A], 12.1\n"),
-    )
-    dgx = hardware._probe_nvidia()
-    assert dgx is not None
-    assert dgx[0] == "NVIDIA GB10"
-    assert dgx[1] == pytest.approx(102.4, rel=0.01)
-
-    # Prefer highest-VRAM discrete/eGPU over smaller GPU
     monkeypatch.setattr(
         "subprocess.run",
         lambda *_a, **_k: SimpleNamespace(
@@ -952,10 +865,39 @@ def test_spark_unified_memory_and_egpu_selection(monkeypatch: pytest.MonkeyPatch
     assert egpu is not None
     assert egpu[0] == "RTX 4090 eGPU"
     assert egpu[1] == pytest.approx(24.0, rel=0.01)
+    assert hardware._probe_system_ram_gb() >= 0.0
 
-    # Windows ARM64 RTX Spark (65% ratio) + real _probe_system_ram_gb()
-    monkeypatch.setattr("platform.system", lambda: "Windows")
-    monkeypatch.setattr("platform.machine", lambda: "ARM64")
+
+@pytest.mark.skipif(
+    not sys.platform.startswith("linux") or platform.machine().lower() not in {"arm64", "aarch64"},
+    reason="Linux aarch64 DGX Spark unified memory test",
+)
+def test_dgx_spark_unified_memory_linux_arm64(monkeypatch: pytest.MonkeyPatch) -> None:
+    from types import SimpleNamespace
+
+    from llama_mcp_bridge import hardware
+
+    monkeypatch.setattr(hardware, "_probe_system_ram_gb", lambda: 128.0)
+    monkeypatch.setattr(
+        "subprocess.run",
+        lambda *_a, **_k: SimpleNamespace(returncode=0, stdout="NVIDIA GB10, [N/A], 12.1\n"),
+    )
+    dgx = hardware._probe_nvidia()
+    assert dgx is not None
+    assert dgx[0] == "NVIDIA GB10"
+    assert dgx[1] == pytest.approx(102.4, rel=0.01)
+
+
+@pytest.mark.skipif(
+    sys.platform != "win32" or platform.machine().lower() not in {"arm64", "aarch64"},
+    reason="Windows ARM64 RTX Spark unified memory test",
+)
+def test_rtx_spark_unified_memory_windows_arm64(monkeypatch: pytest.MonkeyPatch) -> None:
+    from types import SimpleNamespace
+
+    from llama_mcp_bridge import hardware
+
+    monkeypatch.setattr(hardware, "_probe_system_ram_gb", lambda: 128.0)
     monkeypatch.setattr(
         "subprocess.run",
         lambda *_a, **_k: SimpleNamespace(returncode=0, stdout="NVIDIA RTX Spark, Not Supported, 12.1\n"),
@@ -963,7 +905,6 @@ def test_spark_unified_memory_and_egpu_selection(monkeypatch: pytest.MonkeyPatch
     rtx_spark = hardware._probe_nvidia()
     assert rtx_spark is not None
     assert rtx_spark[1] == pytest.approx(83.2, rel=0.01)
-    assert hardware._probe_system_ram_gb() >= 0.0
 
 
 def test_gguf_array_nesting_depth_limit() -> None:

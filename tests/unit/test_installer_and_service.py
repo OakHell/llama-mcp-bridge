@@ -4,6 +4,8 @@ from __future__ import annotations
 
 # --- Merged from test_installer.py ---
 import json
+import platform
+import sys
 from pathlib import Path
 from unittest.mock import patch
 
@@ -89,10 +91,10 @@ def test_macos_release_asset_mapping():
     assert _macos_release_asset("arm64") == "macos-arm64"
     assert _macos_release_asset("x86_64") == "macos-x64"
 
+@pytest.mark.skipif(sys.platform != "darwin", reason="macOS-only launchd plist generation")
 def test_macos_launchd_plist_valid_xml(tmp_path: Path, monkeypatch):
     monkeypatch.setenv("LLAMA_MCP_HOME", str(tmp_path))
-    with patch("llama_mcp_bridge.installer.sys.platform", "darwin"):
-        _generate_service_file(dry_run=False)
+    _generate_service_file(dry_run=False)
 
     plist_path = tmp_path / "com.llama-server.plist"
     assert plist_path.exists()
@@ -102,18 +104,21 @@ def test_macos_launchd_plist_valid_xml(tmp_path: Path, monkeypatch):
     assert "--models-preset" in data["ProgramArguments"]
     assert data["RunAtLoad"] is True
 
+
+@pytest.mark.skipif(
+    sys.platform != "darwin" or platform.machine().lower() not in {"arm64", "aarch64"},
+    reason="Apple Silicon macOS-only sysctl detection",
+)
 def test_macos_apple_silicon_sysctl():
-    with (
-        patch("platform.system", return_value="Darwin"),
-        patch("platform.machine", return_value="arm64"),
-        patch("subprocess.run", return_value=MagicMock(returncode=0, stdout="34359738368\n")),
-    ):
+    with patch("subprocess.run", return_value=MagicMock(returncode=0, stdout="34359738368\n")):
         profile = detect_hardware()
     assert profile.os_name == "darwin"
     assert profile.gpu_vendor == "apple"
     assert profile.vram_gb == 24.0
     assert profile.tier == "24gb+"
 
+
+@pytest.mark.skipif(sys.platform != "win32", reason="Windows-only supervisor Popen flags")
 def test_supervisor_windows_popen_and_stop(tmp_path: Path):
     import subprocess
 
@@ -125,7 +130,6 @@ def test_supervisor_windows_popen_and_stop(tmp_path: Path):
     mock_proc.poll.return_value = None
 
     with (
-        patch("llama_mcp_bridge.supervisor.sys.platform", "win32"),
         patch("shutil.which", return_value="C:\\bin\\llama-server.exe"),
         patch("llama_mcp_bridge.supervisor.subprocess.Popen", return_value=mock_proc) as mock_popen,
         patch.object(subprocess, "CREATE_NEW_PROCESS_GROUP", 0x00000200, create=True),
@@ -143,6 +147,8 @@ def test_supervisor_windows_popen_and_stop(tmp_path: Path):
         assert sup.stop() is True
         mock_proc.terminate.assert_called_once()
 
+
+@pytest.mark.skipif(sys.platform == "win32", reason="POSIX-only supervisor Popen flags")
 def test_supervisor_posix_popen(tmp_path: Path):
     import subprocess
 
@@ -154,7 +160,6 @@ def test_supervisor_posix_popen(tmp_path: Path):
     mock_proc.poll.return_value = None
 
     with (
-        patch("llama_mcp_bridge.supervisor.sys.platform", "linux"),
         patch("shutil.which", return_value="/usr/bin/llama-server"),
         patch("llama_mcp_bridge.supervisor.subprocess.Popen", return_value=mock_proc) as mock_popen,
     ):
@@ -166,6 +171,8 @@ def test_supervisor_posix_popen(tmp_path: Path):
         assert kwargs["stdin"] == subprocess.DEVNULL
         assert (tmp_path / "llama-server.log").exists()
 
+
+@pytest.mark.skipif(sys.platform == "win32", reason="POSIX-only default config home")
 def test_config_home_posix_default_never_mnt_ai(monkeypatch, tmp_path: Path):
     from llama_mcp_bridge.config import get_config_home
 
@@ -175,19 +182,20 @@ def test_config_home_posix_default_never_mnt_ai(monkeypatch, tmp_path: Path):
     monkeypatch.setenv("HOME", str(tmp_path))
     monkeypatch.setenv("USERPROFILE", str(tmp_path))
     monkeypatch.setenv("XDG_CONFIG_HOME", str(tmp_path / ".config"))
-    with patch("llama_mcp_bridge.config.sys.platform", "linux"):
-        home = get_config_home()
+    home = get_config_home()
     assert home == tmp_path / ".llama-mcp-bridge"
     assert "/mnt/ai" not in str(home)
 
+
+@pytest.mark.skipif(sys.platform != "win32", reason="Windows-only LOCALAPPDATA config home")
 def test_config_home_windows_localappdata(monkeypatch, tmp_path: Path):
     from llama_mcp_bridge.config import get_config_home
 
     monkeypatch.delenv("LLAMA_MCP_HOME", raising=False)
     monkeypatch.setenv("LOCALAPPDATA", str(tmp_path / "LocalAppData"))
-    with patch("llama_mcp_bridge.config.sys.platform", "win32"):
-        home = get_config_home()
+    home = get_config_home()
     assert home == tmp_path / "LocalAppData" / "llama-mcp-bridge"
+
 
 def test_load_config_custom_workspace_and_relative_paths(monkeypatch, tmp_path: Path):
     from llama_mcp_bridge.config import load_config
@@ -201,13 +209,13 @@ def test_load_config_custom_workspace_and_relative_paths(monkeypatch, tmp_path: 
     )
     monkeypatch.setenv("LLAMA_MCP_HOME", str(cfg_home))
 
-    with patch("llama_mcp_bridge.config.sys.platform", "win32"):
-        cfg = load_config()
+    cfg = load_config()
 
     assert cfg.workspace == str(ws)
     assert cfg.models_dir == str(ws / "custom_models")
     assert cfg.models_ini == str(ws / "models.ini")
-    assert cfg.llama_server_bin == str(ws / "bin" / "llama-server.exe")
+    expected_bin = ws / "bin" / ("llama-server.exe" if sys.platform == "win32" else "llama-server")
+    assert cfg.llama_server_bin == str(expected_bin)
 
 def test_bridge_example_ini_parity(monkeypatch, tmp_path: Path):
     import shutil
@@ -229,15 +237,12 @@ def test_bridge_example_ini_parity(monkeypatch, tmp_path: Path):
     assert cfg.health_timeout_s == 30
     assert cfg.request_timeout_s == 90
 
+@pytest.mark.skipif(sys.platform != "win32", reason="Windows-only schtasks service generation")
 def test_windows_service_bat_and_schtasks(monkeypatch, tmp_path: Path):
     from llama_mcp_bridge.installer import _generate_service_file
 
     monkeypatch.setenv("LLAMA_MCP_HOME", str(tmp_path))
-    with (
-        patch("llama_mcp_bridge.installer.sys.platform", "win32"),
-        patch("llama_mcp_bridge.config.sys.platform", "win32"),
-        patch("llama_mcp_bridge.installer.subprocess.run") as mock_run,
-    ):
+    with patch("llama_mcp_bridge.installer.subprocess.run") as mock_run:
         _generate_service_file(dry_run=False)
 
     bat_path = tmp_path / "start-llama-server.bat"
@@ -247,6 +252,11 @@ def test_windows_service_bat_and_schtasks(monkeypatch, tmp_path: Path):
     assert mock_run.call_args_list[0].args[0][:2] == ["schtasks", "/Create"]
     assert mock_run.call_args_list[1].args[0][:2] == ["schtasks", "/Run"]
 
+
+@pytest.mark.skipif(
+    not (sys.platform.startswith("linux") or sys.platform.startswith("freebsd")),
+    reason="Linux/FreeBSD-only crontab dedup test",
+)
 def test_non_systemd_linux_and_bsd_crontab_dedup(monkeypatch, tmp_path: Path):
     from llama_mcp_bridge.installer import _generate_service_file
 
@@ -257,21 +267,19 @@ def test_non_systemd_linux_and_bsd_crontab_dedup(monkeypatch, tmp_path: Path):
     (tmp_path / "bridge.ini").write_text(f"[bridge]\nllama_server_bin = {srv_bin}\n", encoding="utf-8")
     existing_cron = "0 * * * * /usr/bin/backup\n@reboot old # llama-mcp-bridge\n"
 
-    for plat in ("linux", "freebsd14"):
-        with (
-            patch("llama_mcp_bridge.installer.sys.platform", plat),
-            patch("llama_mcp_bridge.installer.shutil.which", return_value=None),
-            patch("llama_mcp_bridge.installer.subprocess.run") as mock_run,
-        ):
-            mock_run.side_effect = [
-                MagicMock(returncode=0, stdout=existing_cron),
-                MagicMock(returncode=0),
-            ]
-            _generate_service_file(dry_run=False)
+    with (
+        patch("llama_mcp_bridge.installer.shutil.which", return_value=None),
+        patch("llama_mcp_bridge.installer.subprocess.run") as mock_run,
+    ):
+        mock_run.side_effect = [
+            MagicMock(returncode=0, stdout=existing_cron),
+            MagicMock(returncode=0),
+        ]
+        _generate_service_file(dry_run=False)
 
-        written_cron = mock_run.call_args_list[1].kwargs["input"]
-        assert written_cron.count("# llama-mcp-bridge") == 1
-        assert "/usr/bin/backup" in written_cron
+    written_cron = mock_run.call_args_list[1].kwargs["input"]
+    assert written_cron.count("# llama-mcp-bridge") == 1
+    assert "/usr/bin/backup" in written_cron
 
 def test_hardware_prerequisite_warning_when_missing(capsys):
     from llama_mcp_bridge.hardware import SystemProfile
@@ -769,6 +777,7 @@ def test_auto_install_prebuilt_falls_back_to_recent_releases(tmp_path: Path):
 
     assert (tmp_path / "bin" / "llama-server").read_bytes() == b"binary"
 
+@pytest.mark.skipif(not sys.platform.startswith("linux"), reason="Linux-only crontab uninstall test")
 def test_uninstall_yes_removes_bins_and_service_preserves_models_and_ini(monkeypatch, tmp_path: Path):
     from llama_mcp_bridge.installer import _uninstall_bridge
 
@@ -784,7 +793,6 @@ def test_uninstall_yes_removes_bins_and_service_preserves_models_and_ini(monkeyp
 
     existing_cron = "0 * * * * /usr/bin/keep\n@reboot nohup llama-server & # llama-mcp-bridge\n"
     with (
-        patch("llama_mcp_bridge.installer.sys.platform", "linux"),
         patch("llama_mcp_bridge.installer.shutil.which", return_value=None),
         patch("llama_mcp_bridge.installer.LlamaSupervisor.stop"),
         patch("llama_mcp_bridge.installer.subprocess.run") as mock_run,
@@ -1035,6 +1043,7 @@ def test_select_presets_interactive_inline_live_cursor_and_size(capsys):
     assert "  [x]" in out
     assert "  [ ]" in out
 
+@pytest.mark.skipif(not sys.platform.startswith("linux"), reason="Linux-only systemd service activation")
 def test_linux_systemd_service_auto_activates(monkeypatch, tmp_path: Path):
     from llama_mcp_bridge.installer import _generate_service_file
 
@@ -1048,7 +1057,6 @@ def test_linux_systemd_service_auto_activates(monkeypatch, tmp_path: Path):
         return orig_exists(self)
 
     with (
-        patch("llama_mcp_bridge.installer.sys.platform", "linux"),
         patch("llama_mcp_bridge.installer.shutil.which", return_value="/usr/bin/systemctl"),
         patch.object(Path, "exists", fake_exists),
         patch("llama_mcp_bridge.installer.subprocess.run") as mock_run,
@@ -1093,6 +1101,7 @@ def test_models_list_includes_mmproj_size_and_filename_and_distinct_6gb_coder(ca
     assert "1.1 GB" in out
     assert "2.0 GB" in out
 
+@pytest.mark.skipif(not sys.platform.startswith("linux"), reason="Linux-only systemctl uninstall")
 def test_uninstall_silences_systemctl_stderr(monkeypatch, tmp_path: Path):
     import subprocess
 
@@ -1107,7 +1116,6 @@ def test_uninstall_silences_systemctl_stderr(monkeypatch, tmp_path: Path):
         return orig_exists(self)
 
     with (
-        patch("llama_mcp_bridge.installer.sys.platform", "linux"),
         patch("llama_mcp_bridge.installer.shutil.which", return_value="/usr/bin/systemctl"),
         patch.object(Path, "exists", fake_exists),
         patch("llama_mcp_bridge.installer.subprocess.run") as mock_run,
@@ -1230,16 +1238,13 @@ def test_auto_install_macos_preserves_dylib_metallib_and_codesigns(tmp_path: Pat
     codesign_calls = [c.args[0] for c in mock_run.call_args_list if c.args[0][0] == "codesign"]
     assert any(c[:5] == ["codesign", "--force", "--deep", "-s", "-"] for c in codesign_calls)
 
+@pytest.mark.skipif(sys.platform != "win32", reason="Windows-only schtasks quoting and headless flags")
 def test_windows_schtasks_force_quoted_spaces_and_headless(monkeypatch, tmp_path: Path):
     from llama_mcp_bridge.installer import _generate_service_file
 
     spaced_ws = tmp_path / "First Last" / "llama-mcp-bridge"
     monkeypatch.setenv("LLAMA_MCP_HOME", str(spaced_ws))
-    with (
-        patch("llama_mcp_bridge.installer.sys.platform", "win32"),
-        patch("llama_mcp_bridge.config.sys.platform", "win32"),
-        patch("llama_mcp_bridge.installer.subprocess.run") as mock_run,
-    ):
+    with patch("llama_mcp_bridge.installer.subprocess.run") as mock_run:
         _generate_service_file(dry_run=False)
 
     create_cmd = mock_run.call_args_list[0].args[0]
@@ -1248,14 +1253,13 @@ def test_windows_schtasks_force_quoted_spaces_and_headless(monkeypatch, tmp_path
     assert "conhost.exe --headless" in tr_val
     assert f'"{spaced_ws / "start-llama-server.bat"}"' in tr_val
 
+
+@pytest.mark.skipif(sys.platform != "darwin", reason="macOS-only launchd bootstrap/bootout")
 def test_macos_launchd_plist_env_and_bootstrap_bootout(monkeypatch, tmp_path: Path):
     from llama_mcp_bridge.installer import _generate_service_file, _uninstall_bridge
 
     monkeypatch.setenv("LLAMA_MCP_HOME", str(tmp_path))
-    with (
-        patch("llama_mcp_bridge.installer.sys.platform", "darwin"),
-        patch("llama_mcp_bridge.installer.subprocess.run") as mock_run,
-    ):
+    with patch("llama_mcp_bridge.installer.subprocess.run") as mock_run:
         _generate_service_file(dry_run=False)
 
     plist_path = tmp_path / "com.llama-server.plist"
@@ -1270,16 +1274,15 @@ def test_macos_launchd_plist_env_and_bootstrap_bootout(monkeypatch, tmp_path: Pa
     assert cmds[1][2].startswith("gui/")
 
     mock_run.reset_mock()
-    with (
-        patch("llama_mcp_bridge.installer.sys.platform", "darwin"),
-        patch("llama_mcp_bridge.installer.subprocess.run") as mock_un_run,
-    ):
+    with patch("llama_mcp_bridge.installer.subprocess.run") as mock_un_run:
         _uninstall_bridge(dry_run=False, yes=True)
 
     un_cmds = [c.args[0] for c in mock_un_run.call_args_list]
     assert any(c[:2] == ["launchctl", "bootout"] for c in un_cmds)
     assert not plist_path.exists()
 
+
+@pytest.mark.skipif(sys.platform != "win32", reason="Windows-only msvcrt arrow key handling")
 def test_windows_msvcrt_two_byte_arrow_keys():
     import types
 
@@ -1291,7 +1294,6 @@ def test_windows_msvcrt_two_byte_arrow_keys():
     )
     profile = SystemProfile("windows", "AMD64", "cpu", "CPU", 0.0, "", "windows", "6gb")
     with (
-        patch("llama_mcp_bridge.models_cli.sys.platform", "win32"),
         patch.dict("sys.modules", {"msvcrt": fake_msvcrt}),
         patch("llama_mcp_bridge.models_cli.sys.stdin.isatty", return_value=True),
     ):
@@ -1299,37 +1301,36 @@ def test_windows_msvcrt_two_byte_arrow_keys():
 
     assert chosen == ["digest", "coder-fast"]
 
-def test_resolve_bridge_command_and_mcp_snippet(capsys, monkeypatch, tmp_path: Path):
-    import sys as _sys  # noqa: F401
 
+def test_resolve_bridge_command_and_mcp_snippet(capsys, monkeypatch, tmp_path: Path):
     from llama_mcp_bridge.installer import _configure_client, _resolve_bridge_command
 
     monkeypatch.setenv("LLAMA_MCP_HOME", str(tmp_path))
     monkeypatch.setenv("PATH", "/usr/bin")
 
-    fake_bin = tmp_path / "venv" / "bin" / "llama-mcp-bridge"
-    fake_bin.parent.mkdir(parents=True)
-    fake_bin.write_text("#!/bin/sh\n", encoding="utf-8")
+    if sys.platform != "win32":
+        fake_bin = tmp_path / "venv" / "bin" / "llama-mcp-bridge"
+        fake_bin.parent.mkdir(parents=True)
+        fake_bin.write_text("#!/bin/sh\n", encoding="utf-8")
 
-    with (
-        patch("llama_mcp_bridge.installer.sys.platform", "linux"),
-        patch("llama_mcp_bridge.installer.sys.executable", str(fake_bin.parent / "python")),
-    ):
-        assert _resolve_bridge_command() == str(fake_bin)
-
-    win_exe = r"C:\Users\First Last\.local\bin\llama-mcp-bridge.exe"
-    with (
-        patch("llama_mcp_bridge.installer.sys.platform", "win32"),
-        patch("llama_mcp_bridge.installer.sys.executable", str(tmp_path / "no_venv" / "python.exe")),
-        patch("llama_mcp_bridge.installer.Path.home", return_value=tmp_path / "no_home"),
-        patch("llama_mcp_bridge.installer.shutil.which", return_value=win_exe),
-    ):
-        assert _resolve_bridge_command() == win_exe
+        with patch("llama_mcp_bridge.installer.sys.executable", str(fake_bin.parent / "python")):
+            assert _resolve_bridge_command() == str(fake_bin)
         _configure_client("antigravity")
-
-    out = capsys.readouterr().out
-    assert "llama-mcp-bridge.exe" in out
-    assert "~/.gemini/config/mcp_config.json" in out
+        out = capsys.readouterr().out
+        assert "llama-mcp-bridge" in out
+        assert "~/.gemini/config/mcp_config.json" in out
+    else:
+        win_exe = r"C:\Users\First Last\.local\bin\llama-mcp-bridge.exe"
+        with (
+            patch("llama_mcp_bridge.installer.sys.executable", str(tmp_path / "no_venv" / "python.exe")),
+            patch("llama_mcp_bridge.installer.Path.home", return_value=tmp_path / "no_home"),
+            patch("llama_mcp_bridge.installer.shutil.which", return_value=win_exe),
+        ):
+            assert _resolve_bridge_command() == win_exe
+            _configure_client("antigravity")
+        out = capsys.readouterr().out
+        assert "llama-mcp-bridge.exe" in out
+        assert "~/.gemini/config/mcp_config.json" in out
 
 def test_auto_install_source_hermetic_scrubs_env_and_static_flags(monkeypatch, tmp_path: Path):
     from llama_mcp_bridge.hardware import SystemProfile
@@ -1404,29 +1405,29 @@ def test_workspace_resolution_precedence_and_registration(monkeypatch, tmp_path:
     )
 
     monkeypatch.setenv("XDG_CONFIG_HOME", str(tmp_path / "xdg"))
+    monkeypatch.setenv("APPDATA", str(tmp_path / "appdata"))
+    monkeypatch.setenv("LOCALAPPDATA", str(tmp_path / "localappdata"))
     monkeypatch.delenv("LLAMA_MCP_HOME", raising=False)
 
     reg_ws = tmp_path / "registered_ws"
     env_ws = tmp_path / "env_ws"
     cli_ws = tmp_path / "cli_ws"
 
-    with patch("llama_mcp_bridge.paths.sys.platform", "linux"):
-        ptr = register_global_workspace(reg_ws)
-        assert ptr.is_file()
-        assert resolve_workspace() == reg_ws.resolve()
+    ptr = register_global_workspace(reg_ws)
+    assert ptr.is_file()
+    assert resolve_workspace() == reg_ws.resolve()
 
-        monkeypatch.setenv("LLAMA_MCP_HOME", str(env_ws))
-        assert resolve_workspace() == env_ws
-        assert resolve_workspace(explicit_dir=cli_ws) == cli_ws
+    monkeypatch.setenv("LLAMA_MCP_HOME", str(env_ws))
+    assert resolve_workspace() == env_ws
+    assert resolve_workspace(explicit_dir=cli_ws) == cli_ws
 
-        monkeypatch.delenv("LLAMA_MCP_HOME", raising=False)
-        with patch("llama_mcp_bridge.installer.sys.platform", "linux"):
-            snippet = json.loads(_build_mcp_snippet(reg_ws))
-        assert "env" not in snippet["mcpServers"]["local-ai"]
+    monkeypatch.delenv("LLAMA_MCP_HOME", raising=False)
+    snippet = json.loads(_build_mcp_snippet(reg_ws))
+    assert "env" not in snippet["mcpServers"]["local-ai"]
 
-        assert unregister_global_workspace(only_if_matches=cli_ws) is False
-        assert unregister_global_workspace(only_if_matches=reg_ws) is True
-        assert not ptr.exists()
+    assert unregister_global_workspace(only_if_matches=cli_ws) is False
+    assert unregister_global_workspace(only_if_matches=reg_ws) is True
+    assert not ptr.exists()
 
 def test_resolve_hf_gguf_repo_and_custom_add(capsys, monkeypatch, tmp_path: Path):
     import configparser
@@ -1803,9 +1804,8 @@ def test_t19_clean_mcp_output_chaos(raw: str, must_contain: str, must_not_contai
     if must_not_contain:
         assert must_not_contain not in out
 
-@pytest.mark.parametrize("plat", ["darwin", "win32", "linux", "freebsd14"])
-def test_t21_uninstall_bridge_cross_platform(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, plat: str
+def test_t21_uninstall_bridge_host_platform(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     ws = tmp_path / "ws"
     (ws / "bin").mkdir(parents=True)
@@ -1815,18 +1815,20 @@ def test_t21_uninstall_bridge_cross_platform(
     (ws / "models.ini").write_text("[digest]\nmodel = m.gguf\n", encoding="utf-8")
     monkeypatch.setenv("LLAMA_MCP_HOME", str(ws))
 
-    if plat == "darwin":
+    if sys.platform == "darwin":
         plist = ws / "com.llama-server.plist"
         plist.write_text("<plist/>", encoding="utf-8")
 
     with (
-        patch("llama_mcp_bridge.service_install.sys.platform", plat),
         patch("llama_mcp_bridge.service_install.Path.home", return_value=tmp_path),
         patch("llama_mcp_bridge.service_install.LlamaSupervisor.stop"),
-        patch("llama_mcp_bridge.service_install.shutil.which", return_value="/usr/bin/systemctl" if plat == "linux" else None),
+        patch(
+            "llama_mcp_bridge.service_install.shutil.which",
+            return_value="/usr/bin/systemctl" if sys.platform.startswith("linux") else None,
+        ),
         patch("llama_mcp_bridge.service_install.subprocess.run") as mock_run,
     ):
-        if plat == "linux":
+        if sys.platform.startswith("linux"):
             with patch.object(Path, "exists", return_value=True):
                 _uninstall_bridge(dry_run=False, yes=True)
         else:
@@ -1864,26 +1866,26 @@ def test_t22_configure_client_apply_and_mcp_tools_list(
     tool_names = {t.name for t in tools}
     assert tool_names == {"get_bridge_status", "ask_preset", "search_files", "warmup_model", "unload_model"}
 
+@pytest.mark.skipif(not sys.platform.startswith("linux"), reason="Linux-only XDG harness config paths")
 def test_m1_m2_m8_cleanup_all_harnesses_and_cline_variants(tmp_path: Path) -> None:
-    with patch("llama_mcp_bridge.client_config.sys.platform", "linux"):
-        (tmp_path / ".config" / "Code - Insiders").mkdir(parents=True)
-        (tmp_path / ".config" / "VSCodium").mkdir(parents=True)
-        cline_paths = _resolve_harness_config_paths("cline", home_dir=tmp_path)
-        assert len(cline_paths) == 3
+    (tmp_path / ".config" / "Code - Insiders").mkdir(parents=True)
+    (tmp_path / ".config" / "VSCodium").mkdir(parents=True)
+    cline_paths = _resolve_harness_config_paths("cline", home_dir=tmp_path)
+    assert len(cline_paths) == 3
 
-        windsurf_cfg = tmp_path / ".codeium" / "windsurf" / "mcp_config.json"
-        windsurf_cfg.parent.mkdir(parents=True)
-        windsurf_cfg.write_text(json.dumps({"mcpServers": {"local-ai": {"command": "x"}}}), encoding="utf-8")
+    windsurf_cfg = tmp_path / ".codeium" / "windsurf" / "mcp_config.json"
+    windsurf_cfg.parent.mkdir(parents=True)
+    windsurf_cfg.write_text(json.dumps({"mcpServers": {"local-ai": {"command": "x"}}}), encoding="utf-8")
 
-        zed_cfg = tmp_path / ".config" / "zed" / "settings.json"
-        zed_cfg.parent.mkdir(parents=True)
-        zed_cfg.write_text(
-            json.dumps({"mcpServers": {"local-ai": {"command": "x"}, "other": {"command": "y"}}}),
-            encoding="utf-8",
-        )
+    zed_cfg = tmp_path / ".config" / "zed" / "settings.json"
+    zed_cfg.parent.mkdir(parents=True)
+    zed_cfg.write_text(
+        json.dumps({"mcpServers": {"local-ai": {"command": "x"}, "other": {"command": "y"}}}),
+        encoding="utf-8",
+    )
 
-        with patch("llama_mcp_bridge.client_config.Path.home", return_value=tmp_path):
-            updated = _cleanup_harness_mcp_configs(dry_run=False)
+    with patch("llama_mcp_bridge.client_config.Path.home", return_value=tmp_path):
+        updated = _cleanup_harness_mcp_configs(dry_run=False)
 
     assert windsurf_cfg in updated
     assert zed_cfg in updated
@@ -2590,20 +2592,20 @@ def test_models_cli_interactive_add_remove_and_no_changes(tmp_path: Path, monkey
     from llama_mcp_bridge.models_cli import _read_key, run_multi_gpu_wizard
     from llama_mcp_bridge.models_cli import main as models_main
 
-    monkeypatch.setattr(sys, "platform", "linux")
-    monkeypatch.setattr("sys.stdin.isatty", lambda: True)
-    monkeypatch.setitem(
-        sys.modules,
-        "termios",
-        types.SimpleNamespace(tcgetattr=lambda fd: [], tcsetattr=lambda fd, when, old: None, TCSADRAIN=1),
-    )
-    monkeypatch.setitem(sys.modules, "tty", types.SimpleNamespace(setraw=lambda fd: None))
-    with (
-        patch("sys.stdin.fileno", return_value=0),
-        patch("sys.stdin.read", side_effect=["\x1b", "[A", "q"]),
-    ):
-        assert _read_key() == "UP"
-        assert _read_key() == "q"
+    if sys.platform != "win32":
+        monkeypatch.setattr("sys.stdin.isatty", lambda: True)
+        monkeypatch.setitem(
+            sys.modules,
+            "termios",
+            types.SimpleNamespace(tcgetattr=lambda fd: [], tcsetattr=lambda fd, when, old: None, TCSADRAIN=1),
+        )
+        monkeypatch.setitem(sys.modules, "tty", types.SimpleNamespace(setraw=lambda fd: None))
+        with (
+            patch("sys.stdin.fileno", return_value=0),
+            patch("sys.stdin.read", side_effect=["\x1b", "[A", "q"]),
+        ):
+            assert _read_key() == "UP"
+            assert _read_key() == "q"
 
     assert run_multi_gpu_wizard([], no_prompt=True) == {}
 
@@ -2833,9 +2835,6 @@ def test_diagnostics_and_installer_cli_branches(tmp_path: Path, monkeypatch) -> 
     monkeypatch.setattr("sys.argv", ["llama-mcp-install", "--dir", str(ws), "--regenerate-config", "--dry-run"])
     install_main()
 
-    import sys
-
-    monkeypatch.setattr(sys, "platform", "linux")
     monkeypatch.setattr("sys.stdin.isatty", lambda: True)
     with patch("llama_mcp_bridge.installer._ps_render") as mock_ps:
         ps_main(json_output=True)
@@ -2870,46 +2869,39 @@ def test_wait_with_idle_countdown_windows_and_posix(tmp_path: Path, monkeypatch,
     monkeypatch.setattr("sys.stdin.isatty", lambda: True)
     monkeypatch.setattr("sys.stdin.fileno", lambda: 0, raising=False)
 
-    # Windows (os.name == "nt") branch with stub msvcrt
-    msvcrt_stub = types.SimpleNamespace(kbhit=MagicMock(side_effect=[True]), getch=MagicMock(return_value=b"a"))
-    monkeypatch.setitem(sys.modules, "msvcrt", msvcrt_stub)
-    with (
-        patch("os.name", "nt"),
-        patch("llama_mcp_bridge.diagnostics.time.monotonic", side_effect=[0.0, 0.05]),
-    ):
-        assert _wait_with_idle_countdown(1.0) is True
-    msvcrt_stub.getch.assert_called_once()
+    if sys.platform == "win32":
+        # Windows (os.name == "nt") branch with stub msvcrt
+        msvcrt_stub = types.SimpleNamespace(kbhit=MagicMock(side_effect=[True]), getch=MagicMock(return_value=b"a"))
+        monkeypatch.setitem(sys.modules, "msvcrt", msvcrt_stub)
+        with patch("llama_mcp_bridge.diagnostics.time.monotonic", side_effect=[0.0, 0.05]):
+            assert _wait_with_idle_countdown(1.0) is True
+        msvcrt_stub.getch.assert_called_once()
 
-    msvcrt_timeout = types.SimpleNamespace(kbhit=MagicMock(return_value=False), getch=MagicMock())
-    monkeypatch.setitem(sys.modules, "msvcrt", msvcrt_timeout)
-    with (
-        patch("os.name", "nt"),
-        patch("llama_mcp_bridge.diagnostics.time.monotonic", side_effect=[0.0, 0.05, 2.0]),
-        patch("llama_mcp_bridge.diagnostics.time.sleep"),
-    ):
-        assert _wait_with_idle_countdown(1.0) is False
-
-    # POSIX (os.name == "posix") branch with stub termios/tty/select
-    termios_stub = types.SimpleNamespace(
-        TCSADRAIN=1,
-        tcgetattr=MagicMock(return_value=[0]),
-        tcsetattr=MagicMock(),
-    )
-    tty_stub = types.SimpleNamespace(setcbreak=MagicMock())
-    monkeypatch.setitem(sys.modules, "termios", termios_stub)
-    monkeypatch.setitem(sys.modules, "tty", tty_stub)
-    with (
-        patch("os.name", "posix"),
-        patch("select.select", return_value=([0], [], [])),
-        patch("os.read", return_value=b"x") as mock_read,
-    ):
-        assert _wait_with_idle_countdown(0.5) is True
-        mock_read.assert_called_once_with(0, 32)
-    with (
-        patch("os.name", "posix"),
-        patch("select.select", return_value=([], [], [])),
-    ):
-        assert _wait_with_idle_countdown(0.5) is False
+        msvcrt_timeout = types.SimpleNamespace(kbhit=MagicMock(return_value=False), getch=MagicMock())
+        monkeypatch.setitem(sys.modules, "msvcrt", msvcrt_timeout)
+        with (
+            patch("llama_mcp_bridge.diagnostics.time.monotonic", side_effect=[0.0, 0.05, 2.0]),
+            patch("llama_mcp_bridge.diagnostics.time.sleep"),
+        ):
+            assert _wait_with_idle_countdown(1.0) is False
+    else:
+        # POSIX (os.name == "posix") branch with stub termios/tty/select
+        termios_stub = types.SimpleNamespace(
+            TCSADRAIN=1,
+            tcgetattr=MagicMock(return_value=[0]),
+            tcsetattr=MagicMock(),
+        )
+        tty_stub = types.SimpleNamespace(setcbreak=MagicMock())
+        monkeypatch.setitem(sys.modules, "termios", termios_stub)
+        monkeypatch.setitem(sys.modules, "tty", tty_stub)
+        with (
+            patch("select.select", return_value=([0], [], [])),
+            patch("os.read", return_value=b"x") as mock_read,
+        ):
+            assert _wait_with_idle_countdown(0.5) is True
+            mock_read.assert_called_once_with(0, 32)
+        with patch("select.select", return_value=([], [], [])):
+            assert _wait_with_idle_countdown(0.5) is False
 
     # run_profile_benchmark missing models.ini & empty filtered presets
     ws = tmp_path / "prof_ws"
@@ -2974,15 +2966,13 @@ def test_wait_with_idle_countdown_windows_and_posix(tmp_path: Path, monkeypatch,
     _uninstall_bridge(dry_run=False, yes=False)
     assert "aborting uninstall" in capsys.readouterr().out.lower()
 
-    for plat in ("win32", "darwin", "freebsd14"):
-        monkeypatch.setattr("sys.platform", plat)
-        with (
-            patch("llama_mcp_bridge.service_install.LlamaSupervisor"),
-            patch("llama_mcp_bridge.service_install.subprocess.run", return_value=MagicMock(returncode=0, stdout="0 * * * * /bin/x # llama-mcp-bridge\n")) as mock_sub,
-        ):
-            _uninstall_bridge(dry_run=False, yes=True)
-            if plat == "freebsd14":
-                assert mock_sub.called
+    with (
+        patch("llama_mcp_bridge.service_install.LlamaSupervisor"),
+        patch("llama_mcp_bridge.service_install.subprocess.run", return_value=MagicMock(returncode=0, stdout="0 * * * * /bin/x # llama-mcp-bridge\n")) as mock_sub,
+    ):
+        _uninstall_bridge(dry_run=False, yes=True)
+        if sys.platform.startswith("freebsd"):
+            assert mock_sub.called
 
     (ws / "models.ini").write_text("[*]\n\n[embed]\nmodel = missing_embed.gguf\nmodalities_out = embedding\n", encoding="utf-8")
     monkeypatch.setattr("sys.argv", ["llama-mcp-install", "--dir", str(ws), "--doctor", "--json"])
@@ -3471,11 +3461,11 @@ def test_installer_verify_all_json_dry_run_service_and_bridge_ini_merge(
     assert "enterprise_mode = true" in b_text
 
 
+@pytest.mark.skipif(not sys.platform.startswith("linux"), reason="Linux-only systemd unit generation")
 def test_generate_service_file_redacts_api_key_on_dry_run_and_escapes_dollar_on_write(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
 ) -> None:
     """Verify _generate_service_file redacts API key in dry-run stdout and escapes $ as $$ in systemd unit."""
-    import sys
     from types import SimpleNamespace
 
     from llama_mcp_bridge import service_install
@@ -3502,7 +3492,6 @@ def test_generate_service_file_redacts_api_key_on_dry_run_and_escapes_dollar_on_
             return True
         return orig_exists(self)
 
-    monkeypatch.setattr(sys, "platform", "linux")
     monkeypatch.setattr(Path, "home", staticmethod(lambda: fake_home))
     monkeypatch.setattr(Path, "exists", _fake_exists)
     monkeypatch.setattr("llama_mcp_bridge.service_install.load_config", lambda: cfg)

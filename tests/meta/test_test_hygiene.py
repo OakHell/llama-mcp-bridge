@@ -62,6 +62,44 @@ def _has_global_os_name_mutation(fn: ast.FunctionDef | ast.AsyncFunctionDef) -> 
     return False
 
 
+_FORBIDDEN_OS_TARGETS = ("sys.platform", "os.name", "platform.system")
+
+
+def _has_foreign_os_override(fn: ast.FunctionDef | ast.AsyncFunctionDef) -> bool:
+    for node in ast.walk(fn):
+        if not isinstance(node, ast.Call) or not node.args:
+            continue
+        func = node.func
+        is_patch = (isinstance(func, ast.Name) and func.id == "patch") or (
+            isinstance(func, ast.Attribute) and func.attr in {"patch", "setattr"}
+        )
+        is_patch_object = isinstance(func, ast.Attribute) and func.attr == "object"
+        first = node.args[0]
+        if is_patch:
+            if isinstance(first, ast.Constant) and isinstance(first.value, str):
+                target = first.value
+                if any(target == t or target.endswith("." + t) for t in _FORBIDDEN_OS_TARGETS):
+                    return True
+            if (
+                len(node.args) >= 2
+                and isinstance(first, ast.Name)
+                and isinstance(node.args[1], ast.Constant)
+                and isinstance(node.args[1].value, str)
+                and f"{first.id}.{node.args[1].value}" in _FORBIDDEN_OS_TARGETS
+            ):
+                return True
+        if (
+            is_patch_object
+            and len(node.args) >= 2
+            and isinstance(first, ast.Name)
+            and isinstance(node.args[1], ast.Constant)
+            and isinstance(node.args[1].value, str)
+            and f"{first.id}.{node.args[1].value}" in _FORBIDDEN_OS_TARGETS
+        ):
+            return True
+    return False
+
+
 def _has_unguarded_killpg_patch(fn: ast.FunctionDef | ast.AsyncFunctionDef) -> bool:
     for node in ast.walk(fn):
         if isinstance(node, ast.Call):
@@ -122,6 +160,11 @@ def test_suite_passes_ast_hygiene_rules() -> None:
             if _has_global_os_name_mutation(node):
                 violations.append(
                     f"{rel}:{node.lineno} {node.name}: global monkeypatch.setattr on os.name; use scoped patch('os.name', ...)"
+                )
+
+            if _has_foreign_os_override(node):
+                violations.append(
+                    f"{rel}:{node.lineno} {node.name}: synthetic foreign-OS override on sys.platform/os.name/platform.system; use @pytest.mark.skipif"
                 )
 
             if _has_unguarded_killpg_patch(node):

@@ -78,24 +78,24 @@ def test_builtin_grepper_flag_injection_truncation_and_timeout(tmp_path: Path) -
 
 
 def test_builtin_renderer_discovery_windows_convert_guard_and_dsafer(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    tmp_path: Path,
 ) -> None:
     """Verify Ghostscript -dSAFER, Windows gswin64c/gswin32c preference, and System32\\convert.exe guard."""
-    monkeypatch.setattr(sys, "platform", "win32")
-    with patch(
-        "llama_mcp_bridge.builtin_tools._which_safe",
-        side_effect=lambda b: r"C:\Windows\System32\convert.exe" if b == "convert" else None,
-    ):
-        assert resolve_imagemagick_binary() is None
+    if sys.platform == "win32":
+        with patch(
+            "llama_mcp_bridge.builtin_tools._which_safe",
+            side_effect=lambda b: r"C:\Windows\System32\convert.exe" if b == "convert" else None,
+        ):
+            assert resolve_imagemagick_binary() is None
 
-    with patch(
-        "llama_mcp_bridge.builtin_tools._which_safe",
-        side_effect=lambda b: r"C:\Program Files\gs\gswin64c.exe" if b == "gswin64c" else None,
-    ):
-        gs = resolve_ghostscript_binary()
-        assert gs is not None and gs[0] == "gswin64c"
-        detected = detect_builtin_renderers()
-        assert detected["pdf_renderer"] == "gswin64c"
+        with patch(
+            "llama_mcp_bridge.builtin_tools._which_safe",
+            side_effect=lambda b: r"C:\Program Files\gs\gswin64c.exe" if b == "gswin64c" else None,
+        ):
+            gs = resolve_ghostscript_binary()
+            assert gs is not None and gs[0] == "gswin64c"
+            detected = detect_builtin_renderers()
+            assert detected["pdf_renderer"] == "gswin64c"
 
     cmd = build_pdf_render_cmd("gs", "/usr/bin/gs", tmp_path / "a.pdf", tmp_path, 0, max_pages=999, dpi=999)
     assert "-dSAFER" in cmd
