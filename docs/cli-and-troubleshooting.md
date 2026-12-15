@@ -1,6 +1,6 @@
 # CLI Reference & Troubleshooting
 
-This guide covers all 7 console scripts defined in `pyproject.toml` and common troubleshooting steps.
+This guide covers all 8 console scripts defined in `pyproject.toml` and common troubleshooting steps.
 
 ## Console Scripts
 

@@ -1,5 +1,15 @@
 # Changelog
 
+## [Unreleased]
+- **OS-Level Human Auth & `llama-mcp-tools` (`os_auth.py`, `tools_cli.py`):**
+  - Added standalone `os_auth.py` supporting macOS Touch ID (`swift` `LAContext`) + `osascript`/`sudo -k -v`, Linux/FreeBSD `pkexec`/`sudo -k -v`/`doas`, Windows CredUI + `CredUnPackAuthenticationBufferW` + `LogonUserW` validation, fail-closed non-TTY headless guards, trusted binary resolution, single-writer HMAC key creation, and Windows `icacls` ACL restriction.
+  - Added `llama-mcp-tools` (`register`, `verify`, `status`) with `--preset-access`, `--keep-models-tools`, `--models-ini`, `--accept-unsafe`, `--gui-auth`, staged in-memory migration, detached `.sig` refresh, and atomic rollback on partial failure.
+- **Built-In Grepper/Renderer Consolidation & Capability Hardening (`builtin_tools.py`, `custom_tools.py`, `discovery.py`, `chat_lite.py`):**
+  - Consolidated `rg`/`findstr`/`grep`/Python search (with bounded Popen capture, `-e`/`--` option termination, and pre-quota ignore filtering) and PDF/SVG renderers (`gswin64c`/`gs`, `-dSAFER`, `magick` vs `System32\convert.exe` guard) into `builtin_tools.py`.
+  - Enforced `[policy] preset_access` (`safe_by_default` / `explicit_opt_in`), `allowed_presets` (rejecting `*` and separator-only values), built-in shadow blocking, executable path/case/extension normalisation, transparent launcher (`env`/`busybox`/`nohup`/`nice`/`ionice`/`timeout`/`stdbuf`/`xargs`) and multi-flag Windows `wsl.exe` recursive unwrapping, strict read-only Git subcommand allowlisting, in-memory `CustomToolSpec` + `tools.ini` SHA-256 invalidation, and session-cached runtime consent across `chat_lite.py` and `custom_tools.py`.
+- **Enterprise Governance & Audit Logging (`enterprise/admin_cli.py`, `enterprise/policy.py`, `enterprise/audit.py`):**
+  - Integrated `--os-auth` / `--gui-auth` into `llama-mcp-admin`, required enterprise-signed `tools.ini` digests (`LLAMA_MCP_SIGNING_KEY`) in `enterprise_mode`, added `[enterprise] tool_policy` / `allowed_tool_binaries` / `blocked_tool_binaries` (enforced across `chat_lite.py` and `custom_tools.py`), held `advisory_file_lock` through `.head.json` updates, and logged `tools_registered`, `tools_policy_denied`, `custom_tool_consent`, and redacted `custom_tool_executed` events.
+
 ## [1.14.0] - 2026-12-13
 - **Security & Enterprise Hardening:**
   - Enforced verified-bytes policy loading, fail-closed startup quarantine gate, transactional integrity-ratchet locking, and explicit signing-key requirements for `llama-mcp-admin`.

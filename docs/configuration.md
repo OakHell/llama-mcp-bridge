@@ -40,8 +40,8 @@ All INI files are parsed with `ConfigParser(interpolation=None)`.
 | `max_file_bytes` | `524288` | Pre-decode file size cap |
 | Per-call `use_gitignore`, `include`, `ignore`, `gitignore_paths` | `true` / — | Per-request `ask_preset` / `search_files` ignore and `.gitignore` controls |
 
-### `[custom_tools]` — Custom Tool Master Gate
-- `enabled = false` (Gate 1 of the `S13` three-gate opt-in model).
+### `[tools]` & `[custom_tools]` — Custom Tool Master Gate
+- `[tools] custom_tools_enabled = false` (set to `true` by `llama-mcp-tools register` after OS-level human authentication; enforced across both MCP and `llama-mcp-chat` paths) alongside legacy `[custom_tools] enabled = false`.
 
 ---
 
@@ -58,8 +58,8 @@ All INI files are parsed with `ConfigParser(interpolation=None)`.
 ## 3. Optional `tools.ini` (`examples/tools.example.ini`)
 
 `tools.ini` is **optional and uncurated—carrying no "no-damage" guarantee, only damage-minimising containment** via:
-1. **Three-gate `S13` opt-in:** `[custom_tools] enabled = true` → per-tool `enabled = true` → explicit runtime `enable_custom_tools=True`.
-2. **Process & path safety:** `shell=False` execution, stripped secret environment variables, and canonical `resolve_sandbox_path()` containment.
+1. **Human OS Authentication & Registration (`llama-mcp-tools register`):** Sets `[tools] custom_tools_enabled = true`, writes an HMAC-SHA256 registration digest (ACL-restricted via `icacls` on Windows, rolled back atomically on partial failure), and requires per-tool `enabled = true` + `allowed_presets` policy resolution (`tools.ini` is the sole authority).
+2. **Process & path safety:** `shell=False` execution, stripped secret environment variables, built-in curated tool/renderer shadow blocking, recursive shell/launcher/WSL capability classification (`allow_write = true` + runtime consent), and canonical `resolve_sandbox_path()` containment.
 
 
 ## `tools.ini` Access Policy & Registration

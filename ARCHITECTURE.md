@@ -11,6 +11,7 @@ flowchart TD
         MODELS["models_cli.py<br/>(llama-mcp-models)"]
         CHAT["chat_lite.py<br/>(llama-mcp-chat TUI/CLI)"]
         CFGCLI["config_cli.py<br/>(llama-mcp-config)"]
+        TOOLSCLI["tools_cli.py<br/>(llama-mcp-tools)"]
         BRIDGE["bridge.py<br/>(llama-mcp-bridge)"]
     end
 
@@ -21,9 +22,10 @@ flowchart TD
         SKILL["skill_install.py<br/>(SKILL.md installation)"]
         OLLAMA["ollama_import.py<br/>(manifest parser & blob symlinker)"]
         DIAG["diagnostics.py<br/>(--profile, --selftest, --export/--diff-config)"]
-        SIGN["signing.py<br/>(cosign/gpg release verification)"]
+        SIGN["signing.py<br/>(cosign/gpg & HMAC signing)"]
+        OSAUTH["os_auth.py<br/>(OS human auth & tools HMAC)"]
         HTTP["http_resilience.py<br/>(backoff, circuit breaker, ENOSPC/EMFILE)"]
-        ENT["enterprise/<br/>(audit.py, probes.py, tenant.py)"]
+        ENT["enterprise/<br/>(admin_cli.py, audit.py, policy.py, quotas.py, probes.py, tenant.py)"]
         LOG["logging_utils.py<br/>(text & JSON log formatter)"]
     end
 
@@ -34,6 +36,9 @@ flowchart TD
         PRESETS["presets.py<br/>(models.ini generation & HF resolution)"]
         GGUF["gguf_header.py<br/>(GGUF v2/v3 parser & KV math)"]
         DISC["discovery.py<br/>(.gitignore & budget prompt builder)"]
+        BUILT["builtin_tools.py<br/>(rg/grep search & PDF/SVG renderers)"]
+        SECRETS["secrets.py<br/>(SecretVault & ⟦SEC:n⟧ redaction)"]
+        CTOOLS["custom_tools.py<br/>(tools.ini policy, shell/WSL linter)"]
         SUP["supervisor.py<br/>(LlamaSupervisor & stderr classifier)"]
         HYG["hygiene.py<br/>(clean_mcp_output)"]
         MET["metrics.py<br/>(Prometheus /metrics & /healthz sidecar)"]
@@ -82,4 +87,4 @@ flowchart TD
 - **Shared Atomic I/O (`paths.py`):** `atomic_write_bytes()`, `atomic_write_text()`, and `link_or_copy_file()` provide cross-platform temp-file + `os.replace()` writes and symlink/copy fallbacks.
 - **Shared HTTP & Auth (`http_resilience.py`):** `build_auth_headers()` and `post_json_with_error_classification()` centralise Bearer auth and OOM/timeout classification.
 - **Hardware Snapshot (`hardware.py`):** `HardwareSnapshot` and `get_hardware_snapshot()` combine hardware tier detection with residency limits.
-- **Static Invariants:** Enforced via `tests/test_v160_hardware_cleanup.py` (strict acyclic module-level import DAG) and `tests/test_v160_duplicate_functions.py` (AST duplicate-function detection).
+- **Static Invariants:** Enforced via `tests/meta/test_import_dag_and_isolation.py` (strict acyclic module-level import DAG) and `tests/meta/test_ast_code_quality.py` (AST duplicate-function detection).

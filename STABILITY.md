@@ -15,7 +15,7 @@
 ## Stability Guarantees
 
 1. **CLI Entrypoints & Exit Codes:**
-   - `llama-mcp-bridge`, `llama-mcp-install`, `llama-mcp-ps`, `llama-mcp-models`, `llama-mcp-config`.
+   - `llama-mcp-bridge`, `llama-mcp-install`, `llama-mcp-ps`, `llama-mcp-models`, `llama-mcp-config`, `llama-mcp-chat`, `llama-mcp-admin`, `llama-mcp-tools`.
    - Exit `0` indicates success (or `Standby` in `--doctor`); non-zero (`1`) indicates a check, validation, or runtime failure.
 2. **`--json` Output Schemas:**
    - Existing top-level keys in `--doctor --json`, `--ps --json`, `--selftest --json`, `--profile --json`, `--check-update --json`, and `--model-info --json` are preserved within a major version; new keys may be added additively.
