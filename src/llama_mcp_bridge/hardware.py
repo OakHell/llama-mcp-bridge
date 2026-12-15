@@ -132,21 +132,24 @@ def _detect_distro_family() -> str:
 def _probe_system_ram_gb() -> float:
     """Return total host RAM in GiB (0.0 if unavailable) for unified-memory GPUs (DGX/RTX Spark, UMA/GTT)."""
     import os
+    import sys
 
-    try:
-        sysconf_names = getattr(os, "sysconf_names", ())
-        if hasattr(os, "sysconf") and "SC_PAGE_SIZE" in sysconf_names and "SC_PHYS_PAGES" in sysconf_names:
-            return (os.sysconf("SC_PAGE_SIZE") * os.sysconf("SC_PHYS_PAGES")) / (1024**3)
-    except (OSError, ValueError):
-        pass
-    try:
-        with open("/proc/meminfo", encoding="utf-8") as fh:
-            for ln in fh:
-                if ln.startswith("MemTotal:"):
-                    kb = float(ln.split()[1])
-                    return kb / (1024**2)
-    except (OSError, ValueError):
-        pass
+    if os.name == "posix":
+        try:
+            sysconf_names = getattr(os, "sysconf_names", ())
+            if hasattr(os, "sysconf") and "SC_PAGE_SIZE" in sysconf_names and "SC_PHYS_PAGES" in sysconf_names:
+                return (os.sysconf("SC_PAGE_SIZE") * os.sysconf("SC_PHYS_PAGES")) / (1024**3)
+        except (OSError, ValueError):
+            pass
+    if sys.platform.startswith("linux"):
+        try:
+            with open("/proc/meminfo", encoding="utf-8") as fh:
+                for ln in fh:
+                    if ln.startswith("MemTotal:"):
+                        kb = float(ln.split()[1])
+                        return kb / (1024**2)
+        except (OSError, ValueError):
+            pass
     return 0.0
 
 

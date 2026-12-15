@@ -1,4 +1,15 @@
-"""Enforce minimum total and grouped per-file OS-aware branch coverage from coverage.json."""
+"""Enforce minimum total and grouped per-file OS-aware branch coverage from coverage.json.
+
+NOTE (Transitional Single-Runner Workaround):
+    AST-based exclusion of inactive OS lines/branches allows each single-OS CI runner
+    (Linux, macOS, Windows, FreeBSD) to enforce per-file and group coverage floors
+    independently without synthetic foreign-OS mocks. However, implicit OS defaults
+    (code paths that silently assume Linux without an explicit platform guard) can
+    still mask coverage gaps. A proper cross-OS coverage aggregation pipeline (e.g.
+    uploading ``.coverage`` artifacts from all 4 CI runners and running
+    ``coverage combine`` before enforcing per-file/group thresholds) should replace
+    this single-runner AST filter in the future.
+"""
 
 from __future__ import annotations
 
@@ -137,12 +148,15 @@ def _eval_platform_guard(
         and isinstance(node.func, ast.Attribute)
         and node.func.attr == "startswith"
         and len(node.args) == 1
-        and isinstance(node.args[0], ast.Constant)
-        and isinstance(node.args[0].value, str)
     ):
+        arg = node.args[0]
         target_val = _eval_os_string_expr(node.func.value, host_platform, host_os_name, host_system, aliases)
         if target_val is not None:
-            return target_val.startswith(node.args[0].value)
+            if isinstance(arg, ast.Constant) and isinstance(arg.value, str):
+                return target_val.startswith(arg.value)
+            if isinstance(arg, ast.Tuple) and all(isinstance(e, ast.Constant) and isinstance(e.value, str) for e in arg.elts):
+                prefixes = tuple(e.value for e in arg.elts if isinstance(e, ast.Constant) and isinstance(e.value, str))
+                return target_val.startswith(prefixes)
     return None
 
 

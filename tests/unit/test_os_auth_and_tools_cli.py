@@ -181,7 +181,6 @@ def test_verify_human_os_auth_windows_admin_and_credui(monkeypatch: pytest.Monke
     assert "1223" in msg
 
 
-@pytest.mark.skipif(sys.platform in {"darwin", "win32"}, reason="Linux/BSD POSIX TTY challenge fallback")
 def test_verify_human_os_auth_interactive_tty_challenge_fallback(monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setattr(sys, "stdin", _fake_tty(True))
     monkeypatch.delenv("CI", raising=False)
@@ -197,6 +196,7 @@ def test_verify_human_os_auth_interactive_tty_challenge_fallback(monkeypatch: py
     with (
         patch("llama_mcp_bridge.os_auth.os.geteuid", return_value=1000, create=True),
         patch("llama_mcp_bridge.os_auth.shutil.which", return_value=None),
+        patch("llama_mcp_bridge.os_auth.ctypes.windll", None, create=True),
     ):
         ok, msg = verify_human_os_auth(gui_mode=False, input_fn=_echo_code, output_fn=_capture)
     assert ok is True
@@ -206,10 +206,33 @@ def test_verify_human_os_auth_interactive_tty_challenge_fallback(monkeypatch: py
     with (
         patch("llama_mcp_bridge.os_auth.os.geteuid", return_value=1000, create=True),
         patch("llama_mcp_bridge.os_auth.shutil.which", return_value=None),
+        patch("llama_mcp_bridge.os_auth.ctypes.windll", None, create=True),
     ):
         ok_bad, msg_bad = verify_human_os_auth(gui_mode=False, input_fn=lambda _p: "WRONG0", output_fn=_capture)
     assert ok_bad is False
     assert "mismatch" in msg_bad.lower()
+
+    # EOFError cancels cleanly
+    with (
+        patch("llama_mcp_bridge.os_auth.os.geteuid", return_value=1000, create=True),
+        patch("llama_mcp_bridge.os_auth.shutil.which", return_value=None),
+        patch("llama_mcp_bridge.os_auth.ctypes.windll", None, create=True),
+    ):
+        ok_eof, msg_eof = verify_human_os_auth(
+            gui_mode=False,
+            input_fn=lambda _p: (_ for _ in ()).throw(EOFError()),
+            output_fn=lambda _m: None,
+        )
+    assert ok_eof is False
+    assert "cancelled" in msg_eof.lower()
+
+
+@pytest.mark.skipif(sys.platform == "win32", reason="POSIX trusted auth binary check (Linux/macOS/FreeBSD)")
+def test_resolve_trusted_auth_binary_rejects_untrusted_posix_path() -> None:
+    from llama_mcp_bridge.os_auth import _resolve_trusted_auth_binary
+
+    with patch("llama_mcp_bridge.os_auth.shutil.which", return_value="/tmp/evil/sudo"):
+        assert _resolve_trusted_auth_binary("sudo") is None
 
 
 def test_tools_registration_digest_roundtrip_tamper_and_enterprise_key(
