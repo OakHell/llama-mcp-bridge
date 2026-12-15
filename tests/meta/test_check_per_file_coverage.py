@@ -183,3 +183,43 @@ def test_check_coverage_enforces_group_100_on_active_lines_only(tmp_path: Path) 
         host_system="Linux",
     )
     assert any("strict_mod.py" in f and "< 100.00%" in f for f in failures_missing)
+
+
+@pytest.mark.parametrize(
+    ("plat", "os_name", "system", "active_line", "inactive_lines"),
+    [
+        ("linux", "posix", "Linux", 9, {5, 7, 11}),
+        ("darwin", "posix", "Darwin", 7, {5, 9, 11}),
+        ("win32", "nt", "Windows", 5, {7, 9, 11}),
+        ("freebsd14", "posix", "FreeBSD", 11, {5, 7, 9}),
+    ],
+)
+def test_platform_override_or_sys_platform_di_alias(
+    tmp_path: Path,
+    plat: str,
+    os_name: str,
+    system: str,
+    active_line: int,
+    inactive_lines: set[int],
+) -> None:
+    checker = _load_checker()
+    src = tmp_path / "di_platform.py"
+    src.write_text(
+        "import sys\n"
+        "def uninstall(platform_override: str | None = None) -> str:\n"
+        "    platform_name = platform_override or sys.platform\n"
+        "    if platform_name == 'win32':\n"
+        "        return 'win'\n"
+        "    elif platform_name == 'darwin':\n"
+        "        return 'mac'\n"
+        "    elif platform_name.startswith('linux'):\n"
+        "        return 'linux'\n"
+        "    elif platform_name.startswith(('freebsd', 'openbsd', 'netbsd')):\n"
+        "        return 'bsd'\n"
+        "    return 'other'\n",
+        encoding="utf-8",
+    )
+
+    mask = checker._analyze_os_coverage_mask(src, plat, os_name, system)
+    assert active_line not in mask.inactive_lines
+    assert inactive_lines.issubset(mask.inactive_lines)

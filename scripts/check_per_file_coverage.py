@@ -79,6 +79,10 @@ def _eval_os_string_expr(
     if isinstance(node, ast.Name) and aliases and isinstance(aliases.get(node.id), str):
         val = aliases[node.id]
         return val if isinstance(val, str) else None
+    if isinstance(node, ast.BoolOp) and isinstance(node.op, ast.Or) and len(node.values) == 2:
+        fallback = _eval_os_string_expr(node.values[1], host_platform, host_os_name, host_system, aliases)
+        if fallback is not None:
+            return fallback
     if _is_attr_chain(node, "sys", "platform"):
         return host_platform
     if _is_attr_chain(node, "os", "name"):

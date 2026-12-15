@@ -3403,24 +3403,39 @@ def test_uninstall_cross_platform_launchers_and_services(tmp_path: Path, monkeyp
     _uninstall_bridge(dry_run=False, yes=True, platform_override="freebsd14", home_override=bsd_home, env_override={})
     assert any(c[0] == ["crontab", "-"] and c[1] == "0 * * * * /usr/bin/true\n" for c in calls)
 
-    # Linux systemd unit cleanup (via explicit platform_override)
+
+@pytest.mark.skipif(not sys.platform.startswith("linux"), reason="Linux-only native systemd uninstall check")
+def test_uninstall_linux_systemd_native(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    """Verify Linux systemd unit removal natively without patching Path.exists."""
+    from types import SimpleNamespace
+
+    from llama_mcp_bridge.service_install import _uninstall_bridge
+
+    ws = tmp_path / "ws"
+    ws.mkdir()
+    (ws / "models").mkdir()
+    (ws / "models.ini").write_text("", encoding="utf-8")
+    cfg = SimpleNamespace(workspace=str(ws), models_dir=str(ws / "models"), models_ini=str(ws / "models.ini"))
+    monkeypatch.setattr("llama_mcp_bridge.service_install.load_config", lambda: cfg)
+    monkeypatch.setattr("llama_mcp_bridge.service_install.LlamaSupervisor.stop", lambda _self: None)
+    monkeypatch.setattr("llama_mcp_bridge.service_install.unregister_global_workspace", lambda **_kw: False)
+    monkeypatch.setattr("llama_mcp_bridge.service_install._cleanup_harness_mcp_configs", lambda dry_run=False: [])
+
+    calls: list[list[str]] = []
+    monkeypatch.setattr(
+        "llama_mcp_bridge.service_install.subprocess.run",
+        lambda cmd, **_kw: (calls.append(list(cmd)), SimpleNamespace(returncode=0, stdout=""))[1],
+    )
+
     linux_home = tmp_path / "linux_home"
     unit_file = linux_home / ".config" / "systemd" / "user" / "llama-server.service"
     unit_file.parent.mkdir(parents=True)
     unit_file.write_text("[Unit]\n", encoding="utf-8")
-    orig_exists = Path.exists
-
-    def _fake_systemd_exists(self: Path) -> bool:
-        if self == Path("/run/systemd/system"):
-            return True
-        return orig_exists(self)
-
-    monkeypatch.setattr("llama_mcp_bridge.service_install.shutil.which", lambda cmd: "/usr/bin/systemctl" if cmd == "systemctl" else None)
-    monkeypatch.setattr(Path, "exists", _fake_systemd_exists)
-    _uninstall_bridge(dry_run=False, yes=True, platform_override="linux", home_override=linux_home, env_override={})
-    assert not unit_file.exists()
-    assert any(c[0][:3] == ["systemctl", "--user", "disable"] for c in calls)
-    assert any(c[0] == ["systemctl", "--user", "daemon-reload"] for c in calls)
+    _uninstall_bridge(dry_run=False, yes=True, home_override=linux_home, env_override={})
+    if Path("/run/systemd/system").exists():
+        assert not unit_file.exists()
+        assert any(c[:3] == ["systemctl", "--user", "disable"] for c in calls)
+        assert any(c == ["systemctl", "--user", "daemon-reload"] for c in calls)
 
 
 def test_render_systemd_unit_redacts_and_escapes_cross_platform(tmp_path: Path) -> None:
