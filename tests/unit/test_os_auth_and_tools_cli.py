@@ -324,72 +324,75 @@ def test_os_auth_error_and_fallback_edge_branches(
         assert _run_auth_cmd(["true"]) is False
 
     # macOS with no swift, no osascript, no sudo -> falls through to TTY challenge
-    monkeypatch.setattr(sys, "platform", "darwin")
-    monkeypatch.setattr(sys, "stdin", _fake_tty(True))
-    monkeypatch.setenv("CI", "1")
-    with patch("llama_mcp_bridge.os_auth.shutil.which", return_value=None):
-        ok, _ = verify_human_os_auth(gui_mode=False)
-    assert ok is False
+    with monkeypatch.context() as mp:
+        mp.setattr(sys, "platform", "darwin")
+        mp.setattr(sys, "stdin", _fake_tty(True))
+        mp.setenv("CI", "1")
+        with patch("llama_mcp_bridge.os_auth.shutil.which", return_value=None):
+            ok, _ = verify_human_os_auth(gui_mode=False)
+        assert ok is False
 
-    # POSIX: pkexec, sudo, doas all present but return non-zero
-    monkeypatch.setattr(sys, "platform", "linux")
-    monkeypatch.setattr("llama_mcp_bridge.os_auth.os.name", "posix")
-    monkeypatch.setenv("DISPLAY", ":0")
-    with (
-        patch("llama_mcp_bridge.os_auth.os.geteuid", return_value=1000, create=True),
-        patch("llama_mcp_bridge.os_auth.shutil.which", side_effect=lambda c: f"/usr/bin/{c}"),
-        patch("llama_mcp_bridge.os_auth.subprocess.run", return_value=SimpleNamespace(returncode=1)),
-    ):
-        ok_p, _ = verify_human_os_auth(gui_mode=True)
-    assert ok_p is False
+    # POSIX: pkexec, sudo, doas all present but return non-zero, plus TTY challenge EOFError
+    with monkeypatch.context() as mp:
+        mp.setattr(sys, "platform", "linux")
+        mp.setattr("llama_mcp_bridge.os_auth.os.name", "posix")
+        mp.setattr(sys, "stdin", _fake_tty(True))
+        mp.setenv("CI", "1")
+        mp.setenv("DISPLAY", ":0")
+        with (
+            patch("llama_mcp_bridge.os_auth.os.geteuid", return_value=1000, create=True),
+            patch("llama_mcp_bridge.os_auth.shutil.which", side_effect=lambda c: f"/usr/bin/{c}"),
+            patch("llama_mcp_bridge.os_auth.subprocess.run", return_value=SimpleNamespace(returncode=1)),
+        ):
+            ok_p, _ = verify_human_os_auth(gui_mode=True)
+        assert ok_p is False
 
-    # TTY challenge EOFError
-    monkeypatch.delenv("CI", raising=False)
-    with (
-        patch("llama_mcp_bridge.os_auth.os.geteuid", return_value=1000, create=True),
-        patch("llama_mcp_bridge.os_auth.shutil.which", return_value=None),
-    ):
-        ok_eof, msg_eof = verify_human_os_auth(
-            gui_mode=False,
-            input_fn=lambda _p: (_ for _ in ()).throw(EOFError()),
-            output_fn=lambda _m: None,
-        )
-    assert ok_eof is False
-    assert "cancelled" in msg_eof.lower()
+        # TTY challenge EOFError
+        mp.delenv("CI", raising=False)
+        with (
+            patch("llama_mcp_bridge.os_auth.os.geteuid", return_value=1000, create=True),
+            patch("llama_mcp_bridge.os_auth.shutil.which", return_value=None),
+        ):
+            ok_eof, msg_eof = verify_human_os_auth(
+                gui_mode=False,
+                input_fn=lambda _p: (_ for _ in ()).throw(EOFError()),
+                output_fn=lambda _m: None,
+            )
+        assert ok_eof is False
+        assert "cancelled" in msg_eof.lower()
 
-    # Windows: windll is None
-    monkeypatch.setattr(sys, "platform", "win32")
-    monkeypatch.setattr("llama_mcp_bridge.os_auth.os.name", "nt")
-    monkeypatch.setenv("CI", "1")
-    with patch("llama_mcp_bridge.os_auth.ctypes.windll", None, create=True):
-        ok_w0, _ = verify_human_os_auth(gui_mode=True)
-    assert ok_w0 is False
+    # Windows: windll is None, IsUserAnAdmin OSError + CredUI cleanup, and CredUI OSError
+    with monkeypatch.context() as mp:
+        mp.setattr(sys, "platform", "win32")
+        mp.setattr("llama_mcp_bridge.os_auth.os.name", "nt")
+        mp.setattr(sys, "stdin", _fake_tty(True))
+        mp.setenv("CI", "1")
+        with patch("llama_mcp_bridge.os_auth.ctypes.windll", None, create=True):
+            ok_w0, _ = verify_human_os_auth(gui_mode=True)
+        assert ok_w0 is False
 
-    # Windows: IsUserAnAdmin raises OSError, CredUI sets out_buf and CoTaskMemFree raises OSError
-    fake_windll = MagicMock()
-    fake_windll.shell32.IsUserAnAdmin.side_effect = OSError("admin check failed")
+        # Windows: IsUserAnAdmin raises OSError, CredUI sets out_buf and CoTaskMemFree raises OSError
+        fake_windll = MagicMock()
+        fake_windll.shell32.IsUserAnAdmin.side_effect = OSError("admin check failed")
 
-    def _credui_with_buf(_info, _err, _pkg, _in_b, _in_s, out_buf_ptr, _out_s, _save, _flags):
-        out_buf_ptr._obj.value = 12345
-        return 0
+        def _credui_with_buf(_info, _err, _pkg, _in_b, _in_s, out_buf_ptr, _out_s, _save, _flags):
+            out_buf_ptr._obj.value = 12345
+            return 0
 
-    fake_windll.credui.CredUIPromptForWindowsCredentialsW.side_effect = _credui_with_buf
-    fake_windll.ole32.CoTaskMemFree.side_effect = OSError("free failed")
-    with patch("llama_mcp_bridge.os_auth.ctypes.windll", fake_windll, create=True):
-        ok_w1, _ = verify_human_os_auth(gui_mode=True)
-    assert ok_w1 is True
+        fake_windll.credui.CredUIPromptForWindowsCredentialsW.side_effect = _credui_with_buf
+        fake_windll.ole32.CoTaskMemFree.side_effect = OSError("free failed")
+        with patch("llama_mcp_bridge.os_auth.ctypes.windll", fake_windll, create=True):
+            ok_w1, _ = verify_human_os_auth(gui_mode=True)
+        assert ok_w1 is True
 
-    # Windows: CredUI raises OSError
-    fake_windll2 = MagicMock()
-    fake_windll2.shell32.IsUserAnAdmin.return_value = 0
-    fake_windll2.credui.CredUIPromptForWindowsCredentialsW.side_effect = OSError("credui unavailable")
-    with patch("llama_mcp_bridge.os_auth.ctypes.windll", fake_windll2, create=True):
-        ok_w2, msg_w2 = verify_human_os_auth(gui_mode=True)
-    assert ok_w2 is False
-    assert "unavailable" in msg_w2.lower()
-
-    # Restore POSIX os.name before Path operations on Linux
-    monkeypatch.setattr("llama_mcp_bridge.os_auth.os.name", "posix")
+        # Windows: CredUI raises OSError
+        fake_windll2 = MagicMock()
+        fake_windll2.shell32.IsUserAnAdmin.return_value = 0
+        fake_windll2.credui.CredUIPromptForWindowsCredentialsW.side_effect = OSError("credui unavailable")
+        with patch("llama_mcp_bridge.os_auth.ctypes.windll", fake_windll2, create=True):
+            ok_w2, msg_w2 = verify_human_os_auth(gui_mode=True)
+        assert ok_w2 is False
+        assert "unavailable" in msg_w2.lower()
 
     # _write_private_bytes ignores chmod OSError
     priv_file = tmp_path / "priv.bin"
