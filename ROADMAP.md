@@ -4,9 +4,12 @@ For shipped milestones (`v0.1.0`–`v1.2.1`), see [SHIPPED.md](SHIPPED.md) and [
 
 ## Current Release
 
-### `v1.14.0` — Enterprise Security Hardening, Lifecycle Atomicity, Tool Governance & Hardware Expansion
-Hardened verified-bytes policy loading, fail-closed startup quarantine, transactional integrity-ratchet locking, HTTPS credential enforcement, `SecretVault` long-secret/size-limit defences, atomic `ModelLeaseTracker` generation tracking, and NVIDIA Spark / ARM64 / eGPU hardware detection.
+### `v1.15.0` — Custom Tool Governance, OS Human Auth & Native 4-OS Test Architecture
 - **Custom Tool Governance & OS Human Authentication (`os_auth.py`, `builtin_tools.py`, `tools_cli.py`):** Standalone OS-level human authentication (`sudo -k -v` / `doas` / `pkexec` / Touch ID / Windows CredUI + `LogonUserW`), `llama-mcp-tools` (`register`, `status`, `verify`) with fail-closed HMAC-SHA256 `tools.ini` registration, unified `[policy] preset_access` (`safe_by_default` / `explicit_opt_in`), `allowed_presets` & `allow_write` enforcement, consolidated built-in grepper/renderer module (`builtin_tools.py`) with shadow blocking, shell/WSL wrapper unwrapping, and model-initiated runtime consent.
 - **Enterprise Tool & Admin Governance:** `LLAMA_MCP_SIGNING_KEY`-signed `tools.ini` verification, org-wide `[enterprise] tool_policy` (`inherit` / `explicit_only` / `disabled`), `allowed_tool_binaries` / `blocked_tool_binaries` allow/blocklists, audit-ledger event logging, and `llama-mcp-admin --os-auth` / `--gui-auth`.
+- **Native 4-OS Test Suite & Cross-OS Hardware Probing:** Migrated synthetic foreign-OS mocks to native `@pytest.mark.skipif` tests with AST hygiene enforcement, added native Windows (`GlobalMemoryStatusEx`) and BSD (`sysctl -n hw.physmem`) RAM probing, and upgraded OS-aware coverage gating.
 - Active `1.x` stability contract ([STABILITY.md](STABILITY.md)) across CLI entrypoints, `--json` schemas, `bridge.ini` `schema_version = 3`, and the 5 static MCP tools (`--enterprise` / `enterprise_mode = true` remains **Pre-1.0 Provisional**).
+
+### `v1.14.0` — Enterprise Security Hardening, Lifecycle Atomicity & Hardware Expansion
+Hardened verified-bytes policy loading, fail-closed startup quarantine, transactional integrity-ratchet locking, HTTPS credential enforcement, `SecretVault` long-secret/size-limit defences, atomic `ModelLeaseTracker` generation tracking, and NVIDIA Spark / ARM64 / eGPU hardware detection.
 

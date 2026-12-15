@@ -93,12 +93,12 @@ Always run black-box CLI diagnostics before inspecting source code or logs:
    - *Multi-GPU routing*: `llama-mcp-install` automatically runs the multi-GPU routing wizard when `>= 2` GPUs are detected (re-run anytime with `llama-mcp-models --configure-devices`).
    - *Chronic `CPU_Mapped` spillover*: Run `llama-mcp-models --profile` and `llama-mcp-models --tune` after `>= 3` completions for concrete `ngl` / `ctx-size` tuning adjustments.
 
-### Audio, TTS & Ephemeral Rendering (`v1.3.0`)
+### Audio, TTS & Ephemeral Rendering
 - Use `audio_paths` on `ask_preset` when a preset declares `modalities_in = text,audio` and `mmproj`.
 - Use `output_path` (workspace-bounded) to save text or TTS audio (`modalities_out = audio` via `/v1/audio/speech` -> `/tts`).
 - Use `render_paths` on `ask_preset` to render `.pdf` or `.svg` files ephemerally to PNGs for `vision` / `vision-deep` via optional cross-OS system tools (`pdftoppm`/`mutool`/`gs`/`gswin64c`/`magick` for PDF; `rsvg-convert`/`inkscape`/`resvg`/`magick` for SVG). Pass `.mmd`/`.mermaid` files via `file_paths` as plain text.
 
-### Targeted Slices, Hybrid Search & `/tokenize` Budgeting (`v1.4.0`)
+### Targeted Slices, Hybrid Search & `/tokenize` Budgeting
 - Pass inline slices in `file_paths` (`["path/to/file.py:42", "path/to/file.py:10-55"]`) to `ask_preset` to prepend line-numbered `<file_slice>` blocks.
 - Use `search_files` for standalone sandboxed hybrid BM25 + `/v1/embeddings` search without invoking a generative LLM.
 - Pass `prompt=[...]` (with optional `parallel=N`) to `ask_preset` for slot-bounded parallel execution, and `inspect_mode=True` (`max_inspect_steps=1..6`) for bounded read-only workspace inspection (`read_slice`, `list_dir`, `search_code`) when the target files are not known upfront.
@@ -108,7 +108,7 @@ Always run black-box CLI diagnostics before inspecting source code or logs:
 - Pass `use_embeddings = True` on `ask_preset` to fuse `/v1/embeddings` cosine ranks with BM25 via RRF, packed by the 3-tier `/tokenize` budgeter (Tier 1 `file_slices`, Tier 2 `search_query`, Tier 3 hybrid-ranked `file_paths`).
 - Run `llama-mcp-install --enable-embeddings` (or `--enable-embeddings=lite`) to add `[embed]` / `[embed-lite]` and set `[search] embeddings_preset` in `bridge.ini`; embedding-only presets are internal to `use_embeddings=True` and cannot be called directly via `ask_preset`.
 
-### Custom Tools & Secret Redaction (`v1.10.0`–`v1.14.0`)
+### Custom Tools & Secret Redaction
 - Optional uncurated [`examples/tools.example.ini`](https://github.com/ak47-dev/llama-mcp-bridge/blob/main/examples/tools.example.ini) (`tools.ini`) supports `shell=False`, stripped secret env vars, canonical workspace containment, and built-in curated tool/renderer shadow blocking (`builtin_tools.py`).
 - **Strict Human Intervention Required for Custom Tools (`tools.ini`):**
   - Custom tools **cannot** be enabled or self-authorised by a headless agent. Whenever `tools.ini` exists on disk without a valid registration digest, `llama-mcp-bridge` and `llama-mcp-chat` **fail closed** and refuse to load custom tools.

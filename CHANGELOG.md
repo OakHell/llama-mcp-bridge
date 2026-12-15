@@ -1,6 +1,8 @@
 # Changelog
 
 ## [Unreleased]
+
+## [1.15.0] - 2026-12-15
 - **OS-Level Human Auth & `llama-mcp-tools` (`os_auth.py`, `tools_cli.py`):**
   - Added standalone `os_auth.py` supporting macOS Touch ID (`swift` `LAContext`) + `osascript`/`sudo -k -v`, Linux/FreeBSD `pkexec`/`sudo -k -v`/`doas`, Windows CredUI + `CredUnPackAuthenticationBufferW` + `LogonUserW` validation, fail-closed non-TTY headless guards, trusted binary resolution, single-writer HMAC key creation, and Windows `icacls` ACL restriction.
   - Added `llama-mcp-tools` (`register`, `verify`, `status`) with `--preset-access`, `--keep-models-tools`, `--models-ini`, `--accept-unsafe`, `--gui-auth`, staged in-memory migration, detached `.sig` refresh, and atomic rollback on partial failure.
@@ -9,6 +11,9 @@
   - Enforced `[policy] preset_access` (`safe_by_default` / `explicit_opt_in`), `allowed_presets` (rejecting `*` and separator-only values), built-in shadow blocking, executable path/case/extension normalisation, transparent launcher (`env`/`busybox`/`nohup`/`nice`/`ionice`/`timeout`/`stdbuf`/`xargs`) and multi-flag Windows `wsl.exe` recursive unwrapping, strict read-only Git subcommand allowlisting, in-memory `CustomToolSpec` + `tools.ini` SHA-256 invalidation, and session-cached runtime consent across `chat_lite.py` and `custom_tools.py`.
 - **Enterprise Governance & Audit Logging (`enterprise/admin_cli.py`, `enterprise/policy.py`, `enterprise/audit.py`):**
   - Integrated `--os-auth` / `--gui-auth` into `llama-mcp-admin`, required enterprise-signed `tools.ini` digests (`LLAMA_MCP_SIGNING_KEY`) in `enterprise_mode`, added `[enterprise] tool_policy` / `allowed_tool_binaries` / `blocked_tool_binaries` (enforced across `chat_lite.py` and `custom_tools.py`), held `advisory_file_lock` through `.head.json` updates, and logged `tools_registered`, `tools_policy_denied`, `custom_tool_consent`, and redacted `custom_tool_executed` events.
+- **Native 4-OS Test Suite, Cross-OS RAM Probing & Coverage Gating (`hardware.py`, `service_install.py`, `scripts/check_per_file_coverage.py`):**
+  - Migrated all synthetic foreign-OS `sys.platform`/`os.name`/`platform.system` test mocks to native `@pytest.mark.skipif` tests across Linux, macOS, Windows, and FreeBSD, enforced by an AST hygiene guard in `tests/meta/test_test_hygiene.py`.
+  - Added native Windows (`GlobalMemoryStatusEx`) and BSD (`sysctl -n hw.physmem`) host RAM detection in `hardware._probe_system_ram_gb()`, extracted pure `_render_systemd_unit()` in `service_install.py`, and upgraded `scripts/check_per_file_coverage.py` with OS-guard, ternary, alias, DI-fallback, early-return, and private OS-helper filtering.
 
 ## [1.14.0] - 2026-12-13
 - **Security & Enterprise Hardening:**
