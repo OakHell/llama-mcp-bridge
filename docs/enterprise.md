@@ -24,3 +24,11 @@
 
 ## 4. Fleet Prometheus Witness (`/metrics/prometheus`)
 - `/metrics/prometheus` exposes standard Prometheus text format including `llama_mcp_chain_head_info{seq="...",block_hash="..."} 1` (external witness against local tail truncation), `llama_mcp_integrity_mode`, and per-tenant quota gauges.
+
+## 5. Org-Wide Custom Tool Governance & Audit Logging
+- Configure `[enterprise]` tool governance keys:
+  - `tool_policy = inherit | explicit_only | disabled` (`disabled` blocks all custom tools org-wide; `explicit_only` overrides `safe_by_default` to require explicit `allowed_presets`; `inherit` respects `tools.ini`).
+  - `allowed_tool_binaries` and `blocked_tool_binaries`: comma-separated executable lists normalised across POSIX/Windows paths, case, and `.exe`/`.cmd`/`.bat` suffixes.
+- When `enterprise_mode = true`, `tools.ini` registration digests must be signed with `LLAMA_MCP_SIGNING_KEY` (local-only digests are rejected).
+- `llama-mcp-admin` accepts `--os-auth` and `--gui-auth` to require OS-level human authentication (`os_auth.py`) before privileged operations.
+- Tool registration (`tools_registered`), policy denials (`tools_policy_denied`), runtime consent (`custom_tool_consent`), and redacted executions (`custom_tool_executed`) are appended to the signed hash-chained `audit_chain.jsonl`.

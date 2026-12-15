@@ -307,6 +307,8 @@ def verify_tools_registration(
     expected_digest = str(record.get("digest", "")).strip()
     if not expected_digest:
         return False, "Tools registration record is missing its digest."
+    if enterprise_mode and not bool(record.get("enterprise_mode", False)):
+        return False, "Enterprise mode requires an enterprise-signed tools.ini registration record."
     try:
         key = _resolve_registration_key(state_root, enterprise_mode=enterprise_mode, create=False)
     except (FileNotFoundError, ValueError) as exc:

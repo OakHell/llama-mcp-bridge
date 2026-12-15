@@ -53,6 +53,8 @@ def main(argv: list[str] | None = None) -> int:
         help="Reset a locked/corrupted integrity ratchet anchor (requires TTY confirmation or --recovery-token).",
     )
     parser.add_argument("--recovery-token", type=str, default=None, help="Non-interactive break-glass recovery token.")
+    parser.add_argument("--os-auth", action="store_true", help="Require OS-level human authentication before privileged operations.")
+    parser.add_argument("--gui-auth", action="store_true", help="Prefer native GUI OS authentication dialog (implies --os-auth).")
 
     sub = parser.add_subparsers(dest="command")
     sub.add_parser("init-chain", help="Initialise a signed genesis audit_chain.jsonl and head anchor.")
@@ -62,9 +64,20 @@ def main(argv: list[str] | None = None) -> int:
     set_p.add_argument("mode", choices=list(INTEGRITY_MODES), help="Target integrity mode.")
 
     args = parser.parse_args(argv)
+    is_privileged = args.command in ("init-chain", "set-integrity-mode") or args.break_glass_reset_integrity
+    if is_privileged and (args.os_auth or args.gui_auth):
+        from llama_mcp_bridge.os_auth import verify_human_os_auth
+
+        ok_os, os_msg = verify_human_os_auth(
+            gui_mode=bool(args.gui_auth),
+            reason=f"Authorize llama-mcp-admin {args.command or 'break-glass'}",
+        )
+        if not ok_os:
+            print(f"Error: OS authentication failed: {os_msg}", file=sys.stderr)
+            return 1
     require_explicit = (
         os.environ.get("LLAMA_MCP_REQUIRE_EXPLICIT_KEY") == "1"
-        and (args.command in ("init-chain", "set-integrity-mode") or args.break_glass_reset_integrity)
+        and is_privileged
     )
     try:
         key = _resolve_key(args.signing_key, require_explicit=require_explicit)

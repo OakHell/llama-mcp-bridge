@@ -7,6 +7,7 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import TYPE_CHECKING
 
+from llama_mcp_bridge.builtin_tools import normalise_executable_name
 from llama_mcp_bridge.signing import sign_bytes_hmac, verify_bytes_hmac
 
 if TYPE_CHECKING:
@@ -14,15 +15,74 @@ if TYPE_CHECKING:
 
 __all__ = [
     "INTEGRITY_MODES",
+    "TOOL_POLICY_MODES",
+    "EnterpriseToolPolicy",
     "IntegrityPolicyError",
     "PolicyEvaluationResult",
+    "evaluate_enterprise_tool_policy",
     "evaluate_integrity_policy",
     "normalise_integrity_mode",
+    "parse_enterprise_tool_policy",
     "resolve_effective_integrity_mode",
 ]
 
 INTEGRITY_MODES: tuple[str, ...] = ("none", "static", "chained")
+TOOL_POLICY_MODES: tuple[str, ...] = ("inherit", "explicit_only", "disabled")
 _MODE_RANK: dict[str, int] = {"none": 0, "static": 1, "chained": 2}
+
+
+@dataclass(frozen=True)
+class EnterpriseToolPolicy:
+    """Org-wide custom-tool governance policy from ``[enterprise]``."""
+
+    tool_policy: str = "inherit"
+    allowed_tool_binaries: frozenset[str] = frozenset()
+    blocked_tool_binaries: frozenset[str] = frozenset()
+
+
+def parse_enterprise_tool_policy(
+    tool_policy: str = "inherit",
+    *,
+    allowed_tool_binaries: str = "",
+    blocked_tool_binaries: str = "",
+) -> EnterpriseToolPolicy:
+    """Parse and normalise org-wide ``[enterprise]`` tool governance settings."""
+    mode = (tool_policy or "inherit").strip().lower()
+    if mode not in TOOL_POLICY_MODES:
+        raise ValueError(f"Invalid tool_policy '{tool_policy}'; expected one of {TOOL_POLICY_MODES}.")
+    allowed = frozenset(
+        norm
+        for part in allowed_tool_binaries.split(",")
+        if (norm := normalise_executable_name(part))
+    )
+    blocked = frozenset(
+        norm
+        for part in blocked_tool_binaries.split(",")
+        if (norm := normalise_executable_name(part))
+    )
+    return EnterpriseToolPolicy(
+        tool_policy=mode,
+        allowed_tool_binaries=allowed,
+        blocked_tool_binaries=blocked,
+    )
+
+
+def evaluate_enterprise_tool_policy(
+    policy: EnterpriseToolPolicy,
+    command: str,
+    *,
+    requested_preset_access: str = "explicit_opt_in",
+) -> tuple[bool, str, str]:
+    """Evaluate *command* against *policy*, returning ``(allowed, effective_preset_access, reason)``."""
+    if policy.tool_policy == "disabled":
+        return False, "explicit_opt_in", "Custom tools are disabled org-wide by enterprise tool_policy=disabled."
+    cmd_base = normalise_executable_name(command)
+    if cmd_base in policy.blocked_tool_binaries:
+        return False, "explicit_opt_in", f"Executable '{cmd_base}' is blocked by enterprise blocked_tool_binaries."
+    if policy.allowed_tool_binaries and cmd_base not in policy.allowed_tool_binaries:
+        return False, "explicit_opt_in", f"Executable '{cmd_base}' is not in enterprise allowed_tool_binaries."
+    eff_access = "explicit_opt_in" if policy.tool_policy == "explicit_only" else requested_preset_access
+    return True, eff_access, ""
 
 
 class IntegrityPolicyError(RuntimeError):

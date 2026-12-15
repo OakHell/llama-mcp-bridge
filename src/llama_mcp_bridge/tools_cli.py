@@ -288,6 +288,23 @@ def main(argv: list[str] | None = None) -> int:
             )
             return 1
         _enable_custom_tools_in_bridge_ini(bridge_ini)
+        if enterprise:
+            import os
+
+            raw_key = os.environ.get("LLAMA_MCP_SIGNING_KEY", "").strip()
+            if raw_key:
+                from llama_mcp_bridge.enterprise.audit import ChainedAuditLedger
+
+                ledger = ChainedAuditLedger(state_dir / "audit_chain.jsonl", raw_key.encode("utf-8"))
+                ledger.append(
+                    "tools_registered",
+                    {
+                        "tools_ini": str(tools_ini),
+                        "preset_access": pol_or_err,
+                        "tools": sorted(loaded_specs.keys()),
+                        "unsafe_tools": [n for n, _ in unsafe_flagged],
+                    },
+                )
         _emit_tools_cli_output(
             {
                 "ok": True,

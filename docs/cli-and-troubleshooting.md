@@ -69,6 +69,7 @@ Enterprise integrity ledger and anti-downgrade ratchet administration.
 | `set-integrity-mode <none\|static\|chained>` | Verify chain and update `integrity_mode` + ratchet anchor |
 | `--signing-key <key>` | HMAC signing key (or `LLAMA_MCP_SIGNING_KEY`) |
 | `--break-glass-reset-integrity` | Emergency ratchet reset (interactive TTY or `--recovery-token <token>`) |
+| `--os-auth` / `--gui-auth` | Require OS-level human authentication (`sudo`/`doas`/`pkexec`/Touch ID/CredUI) before privileged operations |
 | `--json` | Emit machine-readable JSON output |
 
 ### `llama-mcp-tools`
@@ -76,7 +77,7 @@ Human-authenticated registration and HMAC-SHA256 verification for custom `tools.
 
 | Subcommand / Flag | Description |
 | :--- | :--- |
-| `register [--gui-auth] [--json]` | Verify human presence via native OS auth, write registration digest, and enable `[tools] custom_tools_enabled = true` |
+| `register [--preset-access <mode>] [--keep-models-tools] [--models-ini <path>] [--accept-unsafe] [--gui-auth] [--json]` | Verify human presence via native OS auth, migrate legacy `models.ini` `tools = ...`, write registration digest, and enable `[tools] custom_tools_enabled = true` |
 | `verify [--json]` | Verify `tools.ini` against its stored opaque HMAC-SHA256 registration digest |
 | `status [--json]` | Show `tools.ini` registration and `bridge.ini` `[tools]` status |
 

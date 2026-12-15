@@ -389,6 +389,12 @@ def classify_tool_capability(command: str, args_template: Sequence[str] = ()) ->
     return bool(reasons), reasons
 
 
+def _emit_audit_event(audit_ledger: Any | None, event: str, payload: dict[str, Any]) -> None:
+    """Append *event* to *audit_ledger* when configured."""
+    if audit_ledger is not None:
+        audit_ledger.append(event, payload)
+
+
 def load_custom_tools(
     tools_ini: Path,
     *,
@@ -398,10 +404,16 @@ def load_custom_tools(
     enterprise_mode: bool = False,
     require_policy: bool = False,
     enforce_capability: bool = False,
+    enterprise_tool_policy: Any | None = None,
+    audit_ledger: Any | None = None,
 ) -> dict[str, CustomToolSpec]:
     """Load ``[tool:<name>]`` definitions from *tools_ini*."""
     if not tools_ini.is_file():
         return {}
+    if enterprise_tool_policy is not None and getattr(enterprise_tool_policy, "tool_policy", "inherit") == "disabled":
+        reason = "Custom tools are disabled org-wide by enterprise tool_policy=disabled."
+        _emit_audit_event(audit_ledger, "tools_policy_denied", {"reason": reason, "tools_ini": str(tools_ini)})
+        raise CustomToolError(reason)
     if require_registration:
         reg_ok, reg_msg = verify_tools_registration(
             tools_ini,
@@ -409,9 +421,9 @@ def load_custom_tools(
             enterprise_mode=enterprise_mode,
         )
         if not reg_ok:
-            raise CustomToolError(
-                f"Custom tools disabled: {reg_msg} Run 'llama-mcp-tools register' to authorise tools.ini."
-            )
+            reason = f"Custom tools disabled: {reg_msg} Run 'llama-mcp-tools register' to authorise tools.ini."
+            _emit_audit_event(audit_ledger, "tools_policy_denied", {"reason": reason, "tools_ini": str(tools_ini)})
+            raise CustomToolError(reason)
     eff_mode = (
         integrity_mode
         if integrity_mode is not None
@@ -459,13 +471,22 @@ def load_custom_tools(
             continue
         blocked, block_reason = is_shadow_blocked(name, raw_cmd)
         if blocked:
+            _emit_audit_event(audit_ledger, "tools_policy_denied", {"tool": name, "reason": block_reason})
             raise CustomToolError(block_reason)
         raw_args = cp.get(section, "args_template", fallback="").strip()
         args_tpl = tuple(shlex.split(raw_args)) if raw_args else ()
         unwrapped_cmd, _ = _unwrap_launcher(raw_cmd, args_tpl)
         blocked_u, block_reason_u = is_shadow_blocked(name, unwrapped_cmd)
         if blocked_u:
+            _emit_audit_event(audit_ledger, "tools_policy_denied", {"tool": name, "reason": block_reason_u})
             raise CustomToolError(block_reason_u)
+        if enterprise_tool_policy is not None:
+            from llama_mcp_bridge.enterprise.policy import evaluate_enterprise_tool_policy
+
+            ep_ok, _, ep_reason = evaluate_enterprise_tool_policy(enterprise_tool_policy, unwrapped_cmd)
+            if not ep_ok:
+                _emit_audit_event(audit_ledger, "tools_policy_denied", {"tool": name, "reason": ep_reason})
+                raise CustomToolError(ep_reason)
         _validate_placeholders(args_tpl, name)
         raw_schema = cp.get(section, "schema", fallback="{}").strip()
         try:
@@ -505,6 +526,8 @@ def resolve_tools_for_preset(
     preset_access: str = "explicit_opt_in",
     models_ini: Path | None = None,
     warn_fn: Callable[[str], Any] | None = None,
+    enterprise_tool_policy: Any | None = None,
+    audit_ledger: Any | None = None,
 ) -> dict[str, CustomToolSpec]:
     """Resolve enabled custom tools accessible to *preset* under *preset_access*.
 
@@ -517,6 +540,17 @@ def resolve_tools_for_preset(
         raise CustomToolError(
             f"Invalid preset_access mode '{preset_access}'; expected 'safe_by_default' or 'explicit_opt_in'."
         )
+    if enterprise_tool_policy is not None:
+        ent_mode = getattr(enterprise_tool_policy, "tool_policy", "inherit")
+        if ent_mode == "disabled":
+            _emit_audit_event(
+                audit_ledger,
+                "tools_policy_denied",
+                {"preset": preset, "reason": "enterprise tool_policy=disabled"},
+            )
+            return {}
+        if ent_mode == "explicit_only":
+            mode = "explicit_opt_in"
     resolved: dict[str, CustomToolSpec] = {}
     for name, spec in tools.items():
         if not spec.enabled:
@@ -584,6 +618,7 @@ class CustomToolRegistry:
         tools_ini: Path | None = None,
         state_dir: Path | None = None,
         enterprise_mode: bool = False,
+        audit_ledger: Any | None = None,
     ) -> None:
         self.tools: dict[str, CustomToolSpec] = dict(tools or {})
         self._spec_fingerprints: dict[str, str] = {
@@ -592,6 +627,7 @@ class CustomToolRegistry:
         self._tools_ini = tools_ini
         self._state_dir = state_dir
         self._enterprise_mode = enterprise_mode
+        self._audit_ledger = audit_ledger
         self._approved_unsafe_tools: set[str] = set()
 
     def execute(
@@ -642,7 +678,13 @@ class CustomToolRegistry:
                 "and lacks 'allow_write = true'."
             )
         if model_initiated and (spec.allow_write or is_unsafe) and name not in self._approved_unsafe_tools:
-            if consent_fn is None or not consent_fn(name, unsafe_reasons):
+            approved = bool(consent_fn is not None and consent_fn(name, unsafe_reasons))
+            _emit_audit_event(
+                self._audit_ledger,
+                "custom_tool_consent",
+                {"tool": name, "approved": approved, "reasons": list(unsafe_reasons)},
+            )
+            if not approved:
                 raise CustomToolError(
                     f"Model-initiated execution of unsafe/write-capable tool '{name}' "
                     "requires explicit runtime consent."
@@ -672,6 +714,19 @@ class CustomToolRegistry:
             combined = f"{combined}\n{proc.stderr}" if combined else proc.stderr
         cleaned = clean_mcp_output(combined, include_audit_notice=False)
         output, truncated = _truncate_utf8(cleaned, spec.max_output_bytes)
+        if self._audit_ledger is not None:
+            from llama_mcp_bridge.secrets import SecretVault
+
+            vault = SecretVault()
+            redacted_args: dict[str, str] = {}
+            for ak, av in safe_args.items():
+                vault.register_text(f"{ak}={av}")
+                redacted_args[ak] = vault.redact(av)
+            _emit_audit_event(
+                self._audit_ledger,
+                "custom_tool_executed",
+                {"tool": name, "exit_code": proc.returncode, "arguments": redacted_args},
+            )
         return {
             "tool": name,
             "exit_code": proc.returncode,
