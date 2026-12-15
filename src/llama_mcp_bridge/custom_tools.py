@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import hashlib
 import json
 import logging
 import os
@@ -13,7 +14,7 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
 
-from llama_mcp_bridge.builtin_tools import is_shadow_blocked
+from llama_mcp_bridge.builtin_tools import is_shadow_blocked, normalise_executable_name
 from llama_mcp_bridge.config import read_ini_safely
 from llama_mcp_bridge.hygiene import clean_mcp_output
 from llama_mcp_bridge.os_auth import verify_tools_registration
@@ -49,15 +50,19 @@ _UNSAFE_BINARIES = frozenset(
 )
 _UNSAFE_GIT_SUBCOMMANDS = frozenset({"push", "reset", "clean"})
 _INLINE_RUNNER_FLAGS: dict[str, frozenset[str]] = {
-    "python": frozenset({"-c"}),
-    "python3": frozenset({"-c"}),
-    "node": frozenset({"-e", "--eval"}),
+    "python": frozenset({"-c", "-m"}),
+    "python3": frozenset({"-c", "-m"}),
+    "node": frozenset({"-e", "--eval", "-p", "--print"}),
     "ruby": frozenset({"-e"}),
     "perl": frozenset({"-e"}),
-    "pwsh": frozenset({"-c", "-command"}),
-    "powershell": frozenset({"-c", "-command"}),
-    "cmd": frozenset({"/c"}),
+    "pwsh": frozenset({"-c", "-command", "-enc", "-encodedcommand", "-e"}),
+    "powershell": frozenset({"-c", "-command", "-enc", "-encodedcommand", "-e"}),
+    "cmd": frozenset({"/c", "/k"}),
 }
+_SHELL_META_TOKENS = frozenset({";", "&&", "||", "|", "<", ">", ">>"})
+_WSL_VALUE_FLAGS = frozenset({"-d", "--distribution", "-u", "--user", "--cd", "--shell-type"})
+_ENV_VALUE_FLAGS = frozenset({"-u", "--unset", "-C", "--chdir"})
+_XARGS_VALUE_FLAGS = frozenset({"-I", "-n", "-P", "-L", "-s", "-d", "-E"})
 _PLACEHOLDER_RE = re.compile(r"\{([^{}]*)\}")
 _VALID_IDENT_RE = re.compile(r"^[A-Za-z_][A-Za-z0-9_]*$")
 
@@ -185,6 +190,8 @@ def validate_tool_arguments(
                 raise CustomToolError(f"Argument '{key}' must be a string.")
 
         sval = str(val)
+        if "\x00" in sval:
+            raise CustomToolError(f"Argument '{key}' contains NUL byte.")
         allowed_enum = prop.get("enum")
         if allowed_enum is not None and val not in allowed_enum:
             raise CustomToolError(f"Argument '{key}' must be one of {allowed_enum}.")
@@ -255,37 +262,96 @@ def _validate_placeholders(args_template: Sequence[str], tool_name: str) -> None
                 raise CustomToolError(f"Invalid placeholder '{{{ident}}}' in tool '{tool_name}'.")
 
 
+def _unwrap_launcher(command: str, args_template: Sequence[str]) -> tuple[str, list[str]]:
+    """Unwrap transparent command launchers (env, busybox, nohup, nice, ionice, timeout, stdbuf, xargs)."""
+    cmd_base = normalise_executable_name(command)
+    args = list(args_template)
+
+    if cmd_base == "env":
+        idx = 0
+        while idx < len(args):
+            tok = args[idx]
+            if tok in _ENV_VALUE_FLAGS:
+                idx += 2
+            elif tok.startswith("-") or "=" in tok:
+                idx += 1
+            else:
+                break
+        if idx < len(args):
+            return _unwrap_launcher(args[idx], args[idx + 1 :])
+        return command, args
+
+    if cmd_base == "busybox" and args:
+        return _unwrap_launcher(args[0], args[1:])
+
+    if cmd_base == "nohup" and args:
+        return _unwrap_launcher(args[0], args[1:])
+
+    if cmd_base in ("nice", "ionice", "stdbuf"):
+        idx = 0
+        while idx < len(args) and args[idx].startswith("-"):
+            if args[idx] in ("-n", "-c", "-i", "-o", "-e") and idx + 1 < len(args):
+                idx += 2
+            else:
+                idx += 1
+        if idx < len(args):
+            return _unwrap_launcher(args[idx], args[idx + 1 :])
+        return command, args
+
+    if cmd_base == "timeout":
+        idx = 0
+        while idx < len(args) and args[idx].startswith("-"):
+            if args[idx] in ("-k", "-s", "--signal", "--kill-after") and idx + 1 < len(args):
+                idx += 2
+            else:
+                idx += 1
+        # Skip duration token
+        if idx + 1 < len(args):
+            return _unwrap_launcher(args[idx + 1], args[idx + 2 :])
+        return command, args
+
+    if cmd_base == "xargs":
+        idx = 0
+        while idx < len(args) and args[idx].startswith("-"):
+            if args[idx] in _XARGS_VALUE_FLAGS and idx + 1 < len(args):
+                idx += 2
+            else:
+                idx += 1
+        if idx < len(args):
+            return _unwrap_launcher(args[idx], args[idx + 1 :])
+        return command, args
+
+    return command, args
+
+
 def classify_tool_capability(command: str, args_template: Sequence[str] = ()) -> tuple[bool, list[str]]:
     """Classify whether ``command`` + ``args_template`` is unsafe/write-capable.
 
-    Unwraps ``env``, ``busybox``, and Windows ``wsl`` / ``wsl.exe`` (blocking bare
-    interactive ``wsl`` without ``-e``/``--exec``/``--`` and recursively inspecting
-    the inner command).
+    Normalises POSIX/Windows paths and ``.exe``/``.cmd``/``.bat`` suffixes, unwraps
+    transparent launchers (``env``, ``busybox``, ``nohup``, ``nice``, ``ionice``,
+    ``timeout``, ``stdbuf``, ``xargs``), and parses Windows ``wsl`` / ``wsl.exe``
+    global flags before recursively inspecting the inner command.
     """
+    unwrapped_cmd, args = _unwrap_launcher(command, args_template)
+    cmd_base = normalise_executable_name(unwrapped_cmd)
     reasons: list[str] = []
-    cmd_base = Path(command.strip()).name.lower().removesuffix(".exe")
-    args = list(args_template)
 
-    # Unwrap `env [KEY=VAL ...] <real_cmd> ...`
     if cmd_base == "env":
-        idx = 0
-        while idx < len(args) and (args[idx].startswith("-") or "=" in args[idx]):
-            idx += 1
-        if idx < len(args):
-            return classify_tool_capability(args[idx], args[idx + 1 :])
         return True, ["Bare 'env' invocation without target command."]
 
-    # Unwrap `busybox <applet> ...`
-    if cmd_base == "busybox" and args:
-        return classify_tool_capability(args[0], args[1:])
-
-    # Unwrap Windows `wsl` / `wsl.exe`
+    # Unwrap Windows `wsl` / `wsl.exe` with accurate global option parsing
     if cmd_base == "wsl":
+        idx = 0
         exec_idx: int | None = None
-        for i, tok in enumerate(args):
+        while idx < len(args):
+            tok = args[idx]
             if tok in ("-e", "--exec", "--"):
-                exec_idx = i
+                exec_idx = idx
                 break
+            if tok in _WSL_VALUE_FLAGS:
+                idx += 2
+            else:
+                idx += 1
         if exec_idx is None or exec_idx + 1 >= len(args):
             raise CustomToolError(
                 "Bare/interactive 'wsl' invocation is blocked; specify an explicit execution flag "
@@ -315,8 +381,10 @@ def classify_tool_capability(command: str, args_template: Sequence[str] = ()) ->
                     reasons.append(f"Invokes mutating git subcommand 'git {tok.lower()}'")
                 break
 
-    if any(tok in (">", ">>") or tok.startswith((">", ">>")) for tok in args):
-        reasons.append("Contains shell redirection operator ('>' / '>>')")
+    for tok in args:
+        if tok in _SHELL_META_TOKENS or tok.startswith((">", ">>", "<")) or "$(" in tok or "`" in tok:
+            reasons.append(f"Contains shell metacharacter/chaining token ({tok!r})")
+            break
 
     return bool(reasons), reasons
 
@@ -394,6 +462,10 @@ def load_custom_tools(
             raise CustomToolError(block_reason)
         raw_args = cp.get(section, "args_template", fallback="").strip()
         args_tpl = tuple(shlex.split(raw_args)) if raw_args else ()
+        unwrapped_cmd, _ = _unwrap_launcher(raw_cmd, args_tpl)
+        blocked_u, block_reason_u = is_shadow_blocked(name, unwrapped_cmd)
+        if blocked_u:
+            raise CustomToolError(block_reason_u)
         _validate_placeholders(args_tpl, name)
         raw_schema = cp.get(section, "schema", fallback="{}").strip()
         try:
@@ -486,6 +558,22 @@ def _truncate_utf8(text: str, max_bytes: int) -> tuple[str, bool]:
     return truncated, True
 
 
+def _spec_fingerprint(spec: CustomToolSpec) -> str:
+    """Compute an in-memory integrity fingerprint for *spec*."""
+    payload = json.dumps(
+        {
+            "name": spec.name,
+            "command": spec.command,
+            "args_template": list(spec.args_template),
+            "enabled": spec.enabled,
+            "allow_write": spec.allow_write,
+            "allowed_presets": list(spec.allowed_presets),
+        },
+        sort_keys=True,
+    ).encode("utf-8")
+    return hashlib.sha256(payload).hexdigest()
+
+
 class CustomToolRegistry:
     """Three-gate default-deny registry and sandboxed executor for custom tools."""
 
@@ -498,6 +586,9 @@ class CustomToolRegistry:
         enterprise_mode: bool = False,
     ) -> None:
         self.tools: dict[str, CustomToolSpec] = dict(tools or {})
+        self._spec_fingerprints: dict[str, str] = {
+            k: _spec_fingerprint(v) for k, v in self.tools.items()
+        }
         self._tools_ini = tools_ini
         self._state_dir = state_dir
         self._enterprise_mode = enterprise_mode
@@ -518,6 +609,12 @@ class CustomToolRegistry:
         if name not in self.tools:
             raise CustomToolError(f"Unknown custom tool: '{name}'.")
         spec = self.tools[name]
+
+        # In-memory spec integrity check (detects post-registration mutation of loaded CustomToolSpec)
+        if self._spec_fingerprints.get(name) != _spec_fingerprint(spec):
+            raise CustomToolError(
+                f"In-memory CustomToolSpec tampering detected for '{name}'; execution blocked."
+            )
 
         # Gate 1: Three-gate default-deny
         if not global_enabled or not spec.enabled or not runtime_opt_in:

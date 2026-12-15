@@ -54,14 +54,27 @@ def _which_safe(binary: str) -> str | None:
         return None
 
 
+def normalise_executable_name(command: str) -> str:
+    """Normalise a POSIX or Windows executable path to its lowercase stem without .exe/.cmd/.bat."""
+    raw = command.strip()
+    if not raw:
+        return ""
+    base = raw.replace("\\", "/").rsplit("/", 1)[-1].lower()
+    for suffix in (".exe", ".cmd", ".bat"):
+        if base.endswith(suffix):
+            base = base[: -len(suffix)]
+            break
+    return base
+
+
 def is_shadow_blocked(tool_name: str, command: str = "") -> tuple[bool, str]:
     """Return ``(True, reason)`` if *tool_name* or *command* shadows a built-in curated tool/renderer."""
-    norm_name = tool_name.strip().lower()
+    norm_name = normalise_executable_name(tool_name)
     if norm_name in SHADOW_BLOCKED_TOOL_NAMES:
         return True, f"Custom tool '{tool_name}' cannot shadow built-in MCP tool '{norm_name}'."
     if norm_name in SHADOW_BLOCKED_BINARIES:
         return True, f"Custom tool '{tool_name}' cannot shadow built-in curated binary '{norm_name}'."
-    cmd_base = Path(command.strip()).name.lower().removesuffix(".exe") if command.strip() else ""
+    cmd_base = normalise_executable_name(command) if command.strip() else ""
     if cmd_base in SHADOW_BLOCKED_BINARIES:
         return (
             True,
@@ -173,6 +186,14 @@ def detect_builtin_renderers() -> dict[str, str]:
     return {"pdf_renderer": pdf, "svg_renderer": svg}
 
 
+def _safe_render_src(src: Path) -> str:
+    """Resolve *src* to a safe absolute path (preventing leading-dash flag injection and NUL bytes)."""
+    raw = str(src)
+    if "\x00" in raw:
+        raise ValueError("Render source path contains NUL byte.")
+    return str(Path(src).expanduser().resolve())
+
+
 def build_pdf_render_cmd(
     tool: str,
     exe: str,
@@ -186,9 +207,10 @@ def build_pdf_render_cmd(
     """Build a hardened, bounded PDF-to-PNG renderer command (enforcing ``-dSAFER`` for Ghostscript)."""
     clamped_pages = max(1, min(_MAX_RENDER_PAGES, int(max_pages)))
     clamped_dpi = max(72, min(_MAX_RENDER_DPI, int(dpi)))
+    safe_src = _safe_render_src(src)
     prefix = tmp_root / f"page_{idx}"
     if tool == "pdftoppm":
-        return [exe, "-png", "-r", str(clamped_dpi), "-f", "1", "-l", str(clamped_pages), str(src), str(prefix)]
+        return [exe, "-png", "-r", str(clamped_dpi), "-f", "1", "-l", str(clamped_pages), "--", safe_src, str(prefix)]
     if tool == "mutool":
         return [
             exe,
@@ -197,7 +219,7 @@ def build_pdf_render_cmd(
             str(clamped_dpi),
             "-o",
             str(tmp_root / f"page_{idx}-%d.png"),
-            str(src),
+            safe_src,
             f"1-{clamped_pages}",
         ]
     if tool in {"gs", "gswin64c", "gswin32c"}:
@@ -211,18 +233,20 @@ def build_pdf_render_cmd(
             "-dFirstPage=1",
             f"-dLastPage={clamped_pages}",
             f"-sOutputFile={tmp_root / f'page_{idx}-%d.png'}",
-            str(src),
+            "--",
+            safe_src,
         ]
-    return [exe, "-density", str(clamped_dpi), f"{src}[0-{clamped_pages - 1}]", str(tmp_root / f"page_{idx}-%d.png")]
+    return [exe, "-density", str(clamped_dpi), f"{safe_src}[0-{clamped_pages - 1}]", str(tmp_root / f"page_{idx}-%d.png")]
 
 
 def build_svg_render_cmd(tool: str, exe: str, src: Path, out_png: Path) -> list[str]:
     """Build a hardened SVG-to-PNG renderer command."""
+    safe_src = _safe_render_src(src)
     if tool == "rsvg-convert":
-        return [exe, "-f", "png", "-o", str(out_png), str(src)]
+        return [exe, "-f", "png", "-o", str(out_png), "--", safe_src]
     if tool == "inkscape":
-        return [exe, str(src), "--export-type=png", f"--export-filename={out_png}"]
-    return [exe, str(src), str(out_png)]
+        return [exe, safe_src, "--export-type=png", f"--export-filename={out_png}"]
+    return [exe, safe_src, str(out_png)]
 
 
 def run_renderer_cmd(cmd: list[str], *, timeout_s: float = _DEFAULT_RENDER_TIMEOUT_S) -> None:
