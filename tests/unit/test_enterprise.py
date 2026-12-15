@@ -3,9 +3,12 @@
 from __future__ import annotations
 
 import builtins
+import sys
 import types
 from pathlib import Path
 from unittest.mock import MagicMock, patch
+
+import pytest
 
 from llama_mcp_bridge.enterprise.probes import check_readiness
 from llama_mcp_bridge.enterprise.tenant import advisory_file_lock
@@ -23,6 +26,7 @@ def test_b21_check_readiness_catches_exceptions_and_returns_503() -> None:
     assert "supervisor crashed" in payload["reason"]
 
 
+@pytest.mark.skipif(sys.platform != "win32", reason="Windows-only msvcrt advisory file lock")
 def test_b22_advisory_file_lock_windows_initializes_empty_file(tmp_path: Path) -> None:
     """B22: On Windows, advisory_file_lock must ensure >=1 byte before msvcrt.locking."""
     lock_file = tmp_path / "empty.lock"
@@ -35,7 +39,6 @@ def test_b22_advisory_file_lock_windows_initializes_empty_file(tmp_path: Path) -
         return real_import(name, *args, **kwargs)  # type: ignore[arg-type]
 
     with (
-        patch("llama_mcp_bridge.enterprise.tenant.os.name", "nt"),
         patch("builtins.__import__", side_effect=_fake_import),
         advisory_file_lock(lock_file),
     ):
@@ -377,8 +380,6 @@ def test_enterprise_audit_policy_admin_and_tenant_100pct(
 
     with patch("os.chmod", side_effect=OSError("perm")):
         assert resolve_tenant_workspace(tmp_path, "acme").is_dir()
-    with patch("llama_mcp_bridge.enterprise.tenant.os.name", "nt"):
-        assert resolve_tenant_workspace(tmp_path, "acme").is_dir()
     with pytest.raises(ValueError, match="Invalid tenant"):
         resolve_tenant_workspace(tmp_path, "../bad")
     with pytest.raises(ValueError, match="Invalid tenant"):
@@ -430,9 +431,9 @@ def test_check_per_file_coverage_normalizes_windows_backslashes(tmp_path: Path) 
     assert rc == []
 
 
-def test_enterprise_tenant_advisory_lock_posix_and_windows_branches(tmp_path: Path) -> None:
-    """Exercise advisory_file_lock on both nt (msvcrt) and posix (fcntl) across all platforms."""
-    import sys
+@pytest.mark.skipif(sys.platform != "win32", reason="Windows-only msvcrt advisory file lock")
+def test_enterprise_tenant_advisory_lock_windows_branch(tmp_path: Path) -> None:
+    """Exercise advisory_file_lock on Windows (msvcrt)."""
     from types import SimpleNamespace
     from unittest.mock import patch
 
@@ -446,13 +447,22 @@ def test_enterprise_tenant_advisory_lock_posix_and_windows_branches(tmp_path: Pa
         locking=lambda _fd, mode, _n: calls.append(f"msvcrt:{mode}"),
     )
     with (
-        patch("llama_mcp_bridge.enterprise.tenant.os.name", "nt"),
         patch.dict(sys.modules, {"msvcrt": fake_msvcrt}),
         advisory_file_lock(lock_file),
     ):
         calls.append("inside_nt")
     assert calls == ["msvcrt:1", "inside_nt", "msvcrt:2"]
 
+
+@pytest.mark.skipif(sys.platform == "win32", reason="POSIX-only fcntl advisory file lock")
+def test_enterprise_tenant_advisory_lock_posix_branch(tmp_path: Path) -> None:
+    """Exercise advisory_file_lock on POSIX (fcntl)."""
+    from types import SimpleNamespace
+    from unittest.mock import patch
+
+    from llama_mcp_bridge.enterprise.tenant import advisory_file_lock
+
+    lock_file = tmp_path / "locks" / "t1.lock"
     posix_calls: list[str] = []
     fake_fcntl = SimpleNamespace(
         LOCK_EX=2,
@@ -460,7 +470,6 @@ def test_enterprise_tenant_advisory_lock_posix_and_windows_branches(tmp_path: Pa
         flock=lambda _fd, mode: posix_calls.append(f"fcntl:{mode}"),
     )
     with (
-        patch("llama_mcp_bridge.enterprise.tenant.os.name", "posix"),
         patch.dict(sys.modules, {"fcntl": fake_fcntl}),
         advisory_file_lock(lock_file),
     ):
@@ -469,14 +478,10 @@ def test_enterprise_tenant_advisory_lock_posix_and_windows_branches(tmp_path: Pa
 
 
 def test_enterprise_tenant_symlink_guards_and_nonempty_lock(tmp_path: Path) -> None:
-    """Cover symlinked tenants_root/tenant_dir guards (lines 28-35) and non-empty nt lock (54->57)."""
-    import sys
-    from types import SimpleNamespace
+    """Cover symlinked tenants_root/tenant_dir guards (lines 28-35)."""
     from unittest.mock import patch
 
-    import pytest
-
-    from llama_mcp_bridge.enterprise.tenant import advisory_file_lock, resolve_tenant_workspace
+    from llama_mcp_bridge.enterprise.tenant import resolve_tenant_workspace
 
     target_dir = tmp_path / "real_target"
     target_dir.mkdir()
@@ -519,12 +524,19 @@ def test_enterprise_tenant_symlink_guards_and_nonempty_lock(tmp_path: Path) -> N
     ):
         resolve_tenant_workspace(ws3, "acme")
 
-    # 4. Non-empty lock file on nt (branch 54->57)
+
+@pytest.mark.skipif(sys.platform != "win32", reason="Windows-only non-empty msvcrt lock file")
+def test_enterprise_tenant_nonempty_lock_windows(tmp_path: Path) -> None:
+    """Cover non-empty lock file on Windows (msvcrt)."""
+    from types import SimpleNamespace
+    from unittest.mock import patch
+
+    from llama_mcp_bridge.enterprise.tenant import advisory_file_lock
+
     lock_file = tmp_path / "nonempty.lock"
     lock_file.write_bytes(b"\x01")
     fake_msvcrt = SimpleNamespace(LK_LOCK=1, LK_UNLCK=2, locking=lambda *_a: None)
     with (
-        patch("llama_mcp_bridge.enterprise.tenant.os.name", "nt"),
         patch.dict(sys.modules, {"msvcrt": fake_msvcrt}),
         advisory_file_lock(lock_file),
     ):

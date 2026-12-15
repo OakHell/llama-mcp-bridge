@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 # --- Merged from test_discovery.py ---
+import sys
 from pathlib import Path
 
 from llama_mcp_bridge.discovery import _expand_target_files
@@ -207,26 +208,30 @@ from llama_mcp_bridge.discovery import (
 from llama_mcp_bridge.installer import _run_doctor
 
 
-def test_detect_search_backend_cross_os(monkeypatch: pytest.MonkeyPatch) -> None:
+def test_detect_search_backend_rg_and_python_fallback(monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setattr("llama_mcp_bridge.discovery._safe_which", lambda name: f"/bin/{name}" if name == "rg" else None)
     assert detect_search_backend() == "rg"
 
-    monkeypatch.setattr("llama_mcp_bridge.discovery.sys.platform", "win32")
+    monkeypatch.setattr("llama_mcp_bridge.discovery._safe_which", lambda name: None)
+    assert detect_search_backend() == "python"
+
+
+@pytest.mark.skipif(sys.platform != "win32", reason="Windows-only findstr backend detection")
+def test_detect_search_backend_windows_findstr(monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setattr(
         "llama_mcp_bridge.discovery._safe_which",
         lambda name: f"C:\\Windows\\{name}.exe" if name == "findstr" else None,
     )
     assert detect_search_backend() == "findstr"
 
-    monkeypatch.setattr("llama_mcp_bridge.discovery.sys.platform", "linux")
+
+@pytest.mark.skipif(sys.platform == "win32", reason="POSIX-only grep backend detection")
+def test_detect_search_backend_posix_grep(monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setattr(
         "llama_mcp_bridge.discovery._safe_which",
         lambda name: f"/usr/bin/{name}" if name == "grep" else None,
     )
     assert detect_search_backend() == "grep"
-
-    monkeypatch.setattr("llama_mcp_bridge.discovery._safe_which", lambda name: None)
-    assert detect_search_backend() == "python"
 
 def test_schema_v3_migration_and_doctor_warning(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]

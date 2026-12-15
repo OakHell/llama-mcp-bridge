@@ -369,7 +369,6 @@ def test_wf_gguf_header_corrupt_and_hardware_fallbacks(tmp_path: Path, monkeypat
     with pytest.raises((ValueError, EOFError, OSError)):
         parse_gguf_header(truncated)
 
-    monkeypatch.setattr("llama_mcp_bridge.hardware.platform.system", lambda: "Linux")
     monkeypatch.setattr("llama_mcp_bridge.hardware.subprocess.run", lambda *a, **kw: (_ for _ in ()).throw(FileNotFoundError()))
     prof = detect_hardware()
     assert prof.tier in {"minimal", "4gb", "6gb", "8gb", "12gb", "16gb", "24gb+"}

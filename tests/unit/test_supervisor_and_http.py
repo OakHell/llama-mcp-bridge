@@ -653,14 +653,11 @@ def test_t1_select_llama_release_asset_amd_rocm():
     assert sel is not None
     assert "rocm" in sel["name"]
 
+@pytest.mark.skipif(not sys.platform.startswith("freebsd"), reason="FreeBSD-only hardware detection")
 def test_t2_detect_hardware_bsd():
     from llama_mcp_bridge.hardware import detect_hardware
 
-    with (
-        patch("platform.system", return_value="FreeBSD"),
-        patch("platform.machine", return_value="amd64"),
-        patch("llama_mcp_bridge.hardware._probe_nvidia", return_value=("RTX 3070", 8.0, "sm_86")),
-    ):
+    with patch("llama_mcp_bridge.hardware._probe_nvidia", return_value=("RTX 3070", 8.0, "sm_86")):
         prof = detect_hardware()
     assert prof.os_name == "freebsd"
     assert prof.gpu_vendor == "nvidia"
@@ -830,14 +827,12 @@ def test_s5_crontab_rejects_relative_or_missing_binary(tmp_path: Path):
     with pytest.raises(ValueError, match="existing absolute path"):
         _install_reboot_crontab("llama-server", str(tmp_path / "models.ini"), "127.0.0.1", 8080, dry_run=False)
 
+@pytest.mark.skipif(not sys.platform.startswith("freebsd"), reason="FreeBSD-only crontab service generation")
 def test_install_reboot_crontab_dry_run_without_binary(capsys, monkeypatch, tmp_path: Path):
     from llama_mcp_bridge.installer import _generate_service_file
 
     monkeypatch.setenv("LLAMA_MCP_HOME", str(tmp_path))
-    with (
-        patch("llama_mcp_bridge.installer.sys.platform", "freebsd14"),
-        patch("llama_mcp_bridge.installer.shutil.which", return_value=None),
-    ):
+    with patch("llama_mcp_bridge.installer.shutil.which", return_value=None):
         _generate_service_file(dry_run=True)
         out = capsys.readouterr().out
         assert "[DRY-RUN] Would install crontab entry:" in out

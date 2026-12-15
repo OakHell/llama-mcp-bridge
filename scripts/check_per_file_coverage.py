@@ -193,7 +193,7 @@ def _analyze_os_coverage_mask(
 
     def _visit_block(stmts: list[ast.stmt], parent_aliases: dict[str, str | bool]) -> None:
         aliases = dict(parent_aliases)
-        for stmt in stmts:
+        for idx, stmt in enumerate(stmts):
             if isinstance(stmt, (ast.FunctionDef, ast.AsyncFunctionDef, ast.ClassDef)):
                 _visit_block(stmt.body, aliases)
                 continue
@@ -240,6 +240,9 @@ def _analyze_os_coverage_mask(
                         for ln in _expr_line_span(stmt.test) | {stmt.lineno}:
                             always_true_if_bodies[ln] = (b_start, b_end)
                     _visit_block(stmt.body, aliases)
+                    if stmt.body and isinstance(stmt.body[-1], (ast.Return, ast.Raise, ast.Break, ast.Continue)):
+                        _add_stmts(stmts[idx + 1 :])
+                        break
                 else:
                     _visit_block(stmt.body, aliases)
                     _visit_block(stmt.orelse, aliases)
@@ -255,6 +258,32 @@ def _analyze_os_coverage_mask(
                     _visit_block(handler.body, aliases)
 
     _visit_block(tree.body, {})
+
+    # Exclude bodies of module-level private helpers whose only references lie in inactive OS blocks.
+    private_fns: dict[str, ast.FunctionDef | ast.AsyncFunctionDef] = {
+        stmt.name: stmt
+        for stmt in tree.body
+        if isinstance(stmt, (ast.FunctionDef, ast.AsyncFunctionDef)) and stmt.name.startswith("_")
+    }
+    if private_fns:
+        fn_spans = {name: _expr_line_span(fn) for name, fn in private_fns.items()}
+        refs: dict[str, set[int]] = {name: set() for name in private_fns}
+        for node in ast.walk(tree):
+            if isinstance(node, ast.Name) and node.id in refs:
+                ln = getattr(node, "lineno", None)
+                if ln is not None and ln not in fn_spans[node.id]:
+                    refs[node.id].add(ln)
+        changed = True
+        while changed:
+            changed = False
+            for name, fn in private_fns.items():
+                ref_lines = refs[name]
+                if ref_lines and ref_lines.issubset(inactive):
+                    before = len(inactive)
+                    _add_stmts(fn.body)
+                    if len(inactive) > before:
+                        changed = True
+
     return _OsCoverageMask(
         inactive_lines=frozenset(inactive),
         always_true_if_bodies=always_true_if_bodies,

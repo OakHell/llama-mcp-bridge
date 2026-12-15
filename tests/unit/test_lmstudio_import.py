@@ -329,18 +329,15 @@ def test_lmstudio_shard_validation_and_hygiene_redaction(tmp_path: Path) -> None
     remove_installed_skills(dry_run=False, home_dir=fake_home, cwd=tmp_path)
     assert not empty_dir.exists()
 
-    # Cover hardware._probe_system_ram_gb /proc/meminfo fallback
+    # Cover hardware._probe_system_ram_gb /proc/meminfo fallback on Linux
     import sys
     from unittest.mock import patch
 
     from llama_mcp_bridge import hardware
 
-    with (
-        patch.object(sys, "platform", "linux"),
-        patch("os.sysconf_names", {"SC_PAGE_SIZE": 4, "SC_PHYS_PAGES": 85}, create=True),
-        patch("os.sysconf", side_effect=OSError("no sysconf"), create=True),
-    ):
-        assert hardware._probe_system_ram_gb() >= 0.0
+    if sys.platform.startswith("linux"):
+        with patch("os.sysconf", side_effect=OSError("no sysconf")):
+            assert hardware._probe_system_ram_gb() >= 0.0
 
     # Cover enterprise/admin_cli set-integrity-mode quarantined refusal
     from types import SimpleNamespace

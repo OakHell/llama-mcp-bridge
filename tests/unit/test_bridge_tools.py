@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 # --- Merged from test_bridge_tools.py ---
+import sys
 from pathlib import Path
 from unittest.mock import MagicMock, patch
 
@@ -840,33 +841,27 @@ def test_bridge_file_context_and_hygiene_edge_branches(tmp_path: Path, monkeypat
     assert out_file.is_file()
     assert "canary_tok_12345" not in out_file.read_text(encoding="utf-8")
 
-    # supervisor.stop() with running process + TimeoutExpired -> SIGKILL (nt and posix)
+    # supervisor.stop() with running process + TimeoutExpired -> SIGKILL on host OS
     from llama_mcp_bridge.supervisor import LlamaSupervisor
 
     sup = LlamaSupervisor(LlamaServerConfig(models_ini=tmp_path / "models.ini", host="127.0.0.1", port=8080))
-    mock_proc_nt = MagicMock(pid=12345)
-    mock_proc_nt.poll.return_value = None
-    mock_proc_nt.wait.side_effect = [__import__("subprocess").TimeoutExpired("cmd", 1), None]
-    sup._process = mock_proc_nt
-    with patch("sys.platform", "win32"):
+    mock_proc = MagicMock(pid=12345)
+    mock_proc.poll.return_value = None
+    mock_proc.wait.side_effect = [__import__("subprocess").TimeoutExpired("cmd", 1), None]
+    sup._process = mock_proc
+    if sys.platform == "win32":
         sup.stop()
-    assert sup._process is None and mock_proc_nt.kill.called
+        assert sup._process is None and mock_proc.kill.called
+    else:
+        import signal
 
-    import signal
-
-    mock_proc_posix = MagicMock(pid=12345)
-    mock_proc_posix.poll.return_value = None
-    mock_proc_posix.wait.side_effect = [__import__("subprocess").TimeoutExpired("cmd", 1), None]
-    sup._process = mock_proc_posix
-    with (
-        patch("os.name", "posix"),
-        patch("sys.platform", "linux"),
-        patch.object(signal, "SIGKILL", 9, create=True),
-        patch("os.killpg", create=True) as mock_kpg,
-        patch("os.kill"),
-    ):
-        sup.stop()
-    assert sup._process is None and mock_kpg.called
+        with (
+            patch.object(signal, "SIGKILL", 9, create=True),
+            patch("os.killpg", create=True) as mock_kpg,
+            patch("os.kill"),
+        ):
+            sup.stop()
+        assert sup._process is None and mock_kpg.called
 
     # ask_preset with use_embeddings=True when no embed preset is configured
     with patch("llama_mcp_bridge.bridge.query_llama", return_value="ok"):
