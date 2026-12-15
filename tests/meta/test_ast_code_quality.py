@@ -26,6 +26,10 @@ ALLOWED_SIMILAR_FUNCTIONS: frozenset[tuple[str, str]] = frozenset(
             "llama_mcp_bridge.os_auth:verify_tools_registration",
             "llama_mcp_bridge.os_auth:write_tools_registration",
         ),
+        (
+            "llama_mcp_bridge.os_auth:verify_and_read_tools_registration",
+            "llama_mcp_bridge.os_auth:verify_tools_registration",
+        ),
     }
 )
 

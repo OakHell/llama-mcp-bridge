@@ -480,8 +480,10 @@ class ChatSession:
                         fn_name,
                         parsed_args,
                         workspace_root=self.workspace,
-                        global_enabled=True,
+                        global_enabled=bool(getattr(registry, "global_enabled", False)),
                         runtime_opt_in=True,
+                        model_initiated=True,
+                        consent_fn=getattr(self, "consent_fn", None),
                     )
                 except (CustomToolError, TypeError, ValueError, OSError, subprocess.SubprocessError) as exc:
                     tool_res = {"tool": fn_name, "error": str(exc)}
@@ -570,7 +572,13 @@ class ChatSession:
                     t_ini = Path(tools_ini) if tools_ini is not None else (
                         (Path(models_ini).parent if models_ini is not None else self.workspace) / "tools.ini"
                     )
-                    registry = _load_scoped_tools(self.workspace, tools_ini=t_ini, allowed_tools=allowed_tools)
+                    registry = _load_scoped_tools(
+                        self.workspace,
+                        tools_ini=t_ini,
+                        allowed_tools=allowed_tools,
+                        preset=active_preset,
+                        models_ini=Path(models_ini) if models_ini is not None else None,
+                    )
                     if registry.tools:
                         clean_reply = self._complete_with_tools(
                             self.messages,
@@ -1203,14 +1211,46 @@ def _resolve_tool_integrity_mode() -> tuple[str | None, bool]:
     return resolved_mode, False
 
 
+def _resolve_chat_tool_governance(workspace: Path, ini_path: Path) -> tuple[bool, Any | None]:
+    """Return ``(custom_tools_enabled, enterprise_tool_policy)`` from bridge.ini and config."""
+    from llama_mcp_bridge.config import read_ini_safely
+    from llama_mcp_bridge.custom_tools import is_custom_tools_enabled
+    from llama_mcp_bridge.enterprise.policy import parse_enterprise_tool_policy
+
+    cfg = load_config()
+    bridge_ini = ini_path.parent / "bridge.ini"
+    if not bridge_ini.is_file():
+        bridge_ini = workspace / "bridge.ini"
+    global_enabled = is_custom_tools_enabled(bridge_ini)
+    ent_policy = None
+    if (
+        getattr(cfg, "enterprise_mode", False) or os.environ.get("LLAMA_MCP_ENTERPRISE") == "1"
+    ) and bridge_ini.is_file():
+        cp = read_ini_safely(bridge_ini)
+        ent_policy = parse_enterprise_tool_policy(
+            cp.get("enterprise", "tool_policy", fallback="inherit"),
+            allowed_tool_binaries=cp.get("enterprise", "allowed_tool_binaries", fallback=""),
+            blocked_tool_binaries=cp.get("enterprise", "blocked_tool_binaries", fallback=""),
+        )
+    return global_enabled, ent_policy
+
+
 def _load_scoped_tools(
     workspace: Path,
     *,
     tools_ini: Path | None = None,
     allowed_tools: list[str] | None = None,
+    preset: str | None = None,
+    models_ini: Path | None = None,
 ) -> Any:
-    """Load enabled tools from *tools_ini*, optionally scoped to *allowed_tools*."""
-    from llama_mcp_bridge.custom_tools import CustomToolError, CustomToolRegistry, load_custom_tools
+    """Load enabled tools from *tools_ini*, enforcing registration, global switch, enterprise policy, and preset access."""
+    from llama_mcp_bridge.custom_tools import (
+        CustomToolError,
+        CustomToolRegistry,
+        load_custom_tools,
+        parse_tools_policy,
+        resolve_tools_for_preset,
+    )
 
     resolved_mode, quarantined = _resolve_tool_integrity_mode()
     if quarantined:
@@ -1218,6 +1258,10 @@ def _load_scoped_tools(
 
     ini_path = tools_ini if tools_ini is not None else (workspace / "tools.ini")
     cfg = load_config()
+    global_enabled, ent_policy = _resolve_chat_tool_governance(workspace, ini_path)
+    if not global_enabled:
+        return CustomToolRegistry({})
+
     try:
         all_tools = load_custom_tools(
             ini_path,
@@ -1225,21 +1269,35 @@ def _load_scoped_tools(
             require_registration=True,
             state_dir=ini_path.parent,
             enterprise_mode=bool(getattr(cfg, "enterprise_mode", False)),
+            enterprise_tool_policy=ent_policy,
         )
+        if preset:
+            preset_access = parse_tools_policy(ini_path, require_explicit=False)
+            scoped_by_preset = resolve_tools_for_preset(
+                preset,
+                all_tools,
+                preset_access=preset_access,
+                models_ini=models_ini,
+                enterprise_tool_policy=ent_policy,
+            )
+        else:
+            scoped_by_preset = {k: v for k, v in all_tools.items() if v.enabled}
     except CustomToolError:
         return CustomToolRegistry({})
     allow_set = set(allowed_tools) if allowed_tools else None
     scoped = {
         name: spec
-        for name, spec in all_tools.items()
+        for name, spec in scoped_by_preset.items()
         if spec.enabled and (allow_set is None or name in allow_set)
     }
-    return CustomToolRegistry(
+    reg = CustomToolRegistry(
         scoped,
         tools_ini=ini_path,
         state_dir=ini_path.parent,
         enterprise_mode=bool(getattr(cfg, "enterprise_mode", False)),
     )
+    reg.global_enabled = global_enabled  # type: ignore[attr-defined]
+    return reg
 
 
 def _build_openai_tools(registry: Any) -> list[dict[str, Any]]:
@@ -1661,16 +1719,33 @@ def run_interactive_tui(
 
                     tools_ini_path = (models_ini.parent if models_ini is not None else session.workspace) / "tools.ini"
                     resolved_mode, quarantined = _resolve_tool_integrity_mode()
-                    if quarantined:
+                    global_enabled, ent_policy = _resolve_chat_tool_governance(session.workspace, tools_ini_path)
+                    if quarantined or not global_enabled:
+                        if not global_enabled:
+                            console.print("[yellow]Custom tools are disabled ([tools] custom_tools_enabled != true).[/yellow]")
                         tools_map = {}
                     else:
                         try:
-                            tools_map = load_custom_tools(
+                            from llama_mcp_bridge.custom_tools import (
+                                parse_tools_policy,
+                                resolve_tools_for_preset,
+                            )
+
+                            all_t = load_custom_tools(
                                 tools_ini_path,
                                 integrity_mode=resolved_mode,
                                 require_registration=True,
                                 state_dir=tools_ini_path.parent,
                                 enterprise_mode=bool(getattr(load_config(), "enterprise_mode", False)),
+                                enterprise_tool_policy=ent_policy,
+                            )
+                            p_acc = parse_tools_policy(tools_ini_path, require_explicit=False)
+                            tools_map = resolve_tools_for_preset(
+                                session.preset,
+                                all_t,
+                                preset_access=p_acc,
+                                models_ini=models_ini,
+                                enterprise_tool_policy=ent_policy,
                             )
                         except CustomToolError as exc:
                             console.print(f"[yellow]{exc}[/yellow]")
@@ -1700,11 +1775,16 @@ def run_interactive_tui(
                             parsed_t_args = json.loads(raw_t_args) if raw_t_args else {}
                             if not isinstance(parsed_t_args, dict):
                                 raise TypeError("Tool arguments must be a JSON object.")
-                            res = CustomToolRegistry(tools_map).execute(
+                            res = CustomToolRegistry(
+                                tools_map,
+                                tools_ini=tools_ini_path,
+                                state_dir=tools_ini_path.parent,
+                                enterprise_mode=bool(getattr(load_config(), "enterprise_mode", False)),
+                            ).execute(
                                 t_name,
                                 parsed_t_args,
                                 workspace_root=session.workspace,
-                                global_enabled=True,
+                                global_enabled=global_enabled,
                                 runtime_opt_in=True,
                             )
                             console.print(f"[bold]{t_name}[/bold] (exit={res['exit_code']}):\n{res['output']}")

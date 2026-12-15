@@ -40,6 +40,19 @@ class EnterpriseToolPolicy:
     blocked_tool_binaries: frozenset[str] = frozenset()
 
 
+def _parse_binary_list(raw: str, field_name: str) -> frozenset[str]:
+    items: set[str] = set()
+    for part in raw.split(","):
+        stripped = part.strip()
+        if not stripped:
+            continue
+        norm = normalise_executable_name(stripped)
+        if not norm:
+            raise ValueError(f"Invalid executable entry '{stripped}' in {field_name}.")
+        items.add(norm)
+    return frozenset(items)
+
+
 def parse_enterprise_tool_policy(
     tool_policy: str = "inherit",
     *,
@@ -50,20 +63,10 @@ def parse_enterprise_tool_policy(
     mode = (tool_policy or "inherit").strip().lower()
     if mode not in TOOL_POLICY_MODES:
         raise ValueError(f"Invalid tool_policy '{tool_policy}'; expected one of {TOOL_POLICY_MODES}.")
-    allowed = frozenset(
-        norm
-        for part in allowed_tool_binaries.split(",")
-        if (norm := normalise_executable_name(part))
-    )
-    blocked = frozenset(
-        norm
-        for part in blocked_tool_binaries.split(",")
-        if (norm := normalise_executable_name(part))
-    )
     return EnterpriseToolPolicy(
         tool_policy=mode,
-        allowed_tool_binaries=allowed,
-        blocked_tool_binaries=blocked,
+        allowed_tool_binaries=_parse_binary_list(allowed_tool_binaries, "allowed_tool_binaries"),
+        blocked_tool_binaries=_parse_binary_list(blocked_tool_binaries, "blocked_tool_binaries"),
     )
 
 

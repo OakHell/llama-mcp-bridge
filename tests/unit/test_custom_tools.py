@@ -112,7 +112,9 @@ def test_tools_example_ini_defaults_disabled_and_audit_event(tmp_path: Path) -> 
     assert {"pytest_targeted", "ruff_check", "git_status_short"} <= set(specs.keys())
     for spec in specs.values():
         assert spec.enabled is False
-        assert spec.allow_write is False
+    assert specs["pytest_targeted"].allow_write is True
+    assert specs["ruff_check"].allow_write is False
+    assert specs["git_status_short"].allow_write is False
 
     logger = AuditLogger(log_path=tmp_path / "audit.jsonl")
     try:

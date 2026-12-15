@@ -155,31 +155,31 @@ class ChainedAuditLedger:
 
         with advisory_file_lock(self.ledger_path.with_suffix(".lock")):
             blocks = self._read_blocks()
-        seq = len(blocks)
-        prev_hash = blocks[-1]["block_hash"] if blocks else ("0" * 64)
-        timestamp = datetime.now(UTC).isoformat()
-        payload_bytes = json.dumps(payload, sort_keys=True).encode("utf-8")
-        payload_sha256 = hashlib.sha256(payload_bytes).hexdigest()
-        block_hash = self._compute_block_hash(seq, timestamp, prev_hash, event, payload_sha256)
-        signature = sign_bytes_hmac(block_hash.encode("utf-8"), self._key)
-        block: dict[str, Any] = {
-            "seq": seq,
-            "timestamp": timestamp,
-            "prev_hash": prev_hash,
-            "event": event,
-            "payload_sha256": payload_sha256,
-            "payload": payload,
-            "block_hash": block_hash,
-            "signature": signature,
-        }
-        with self.ledger_path.open("a", encoding="utf-8") as fh:
-            fh.write(json.dumps(block, sort_keys=True) + "\n")
-        head_payload = json.dumps({"seq": seq, "block_hash": block_hash}, sort_keys=True)
-        head_sig = sign_bytes_hmac(head_payload.encode("utf-8"), self._key)
-        self.head_path.write_text(
-            json.dumps({"seq": seq, "block_hash": block_hash, "signature": head_sig}, sort_keys=True),
-            encoding="utf-8",
-        )
+            seq = len(blocks)
+            prev_hash = blocks[-1]["block_hash"] if blocks else ("0" * 64)
+            timestamp = datetime.now(UTC).isoformat()
+            payload_bytes = json.dumps(payload, sort_keys=True).encode("utf-8")
+            payload_sha256 = hashlib.sha256(payload_bytes).hexdigest()
+            block_hash = self._compute_block_hash(seq, timestamp, prev_hash, event, payload_sha256)
+            signature = sign_bytes_hmac(block_hash.encode("utf-8"), self._key)
+            block: dict[str, Any] = {
+                "seq": seq,
+                "timestamp": timestamp,
+                "prev_hash": prev_hash,
+                "event": event,
+                "payload_sha256": payload_sha256,
+                "payload": payload,
+                "block_hash": block_hash,
+                "signature": signature,
+            }
+            with self.ledger_path.open("a", encoding="utf-8") as fh:
+                fh.write(json.dumps(block, sort_keys=True) + "\n")
+            head_payload = json.dumps({"seq": seq, "block_hash": block_hash}, sort_keys=True)
+            head_sig = sign_bytes_hmac(head_payload.encode("utf-8"), self._key)
+            self.head_path.write_text(
+                json.dumps({"seq": seq, "block_hash": block_hash, "signature": head_sig}, sort_keys=True),
+                encoding="utf-8",
+            )
         return block
 
     def verify_chain(self) -> tuple[bool, str]:

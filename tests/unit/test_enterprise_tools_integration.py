@@ -75,6 +75,8 @@ def test_enterprise_org_wide_tool_policy_and_binary_lists(tmp_path: Path) -> Non
     """Verify tool_policy (disabled/explicit_only/inherit) and normalised allowed/blocked binary lists."""
     with pytest.raises(ValueError, match="Invalid tool_policy"):
         parse_enterprise_tool_policy("unknown_mode")
+    with pytest.raises(ValueError, match="Invalid executable entry"):
+        parse_enterprise_tool_policy("inherit", allowed_tool_binaries="/usr/bin/")
 
     pol_disabled = parse_enterprise_tool_policy("disabled")
     assert evaluate_enterprise_tool_policy(pol_disabled, "pytest")[0] is False
@@ -100,7 +102,8 @@ def test_enterprise_org_wide_tool_policy_and_binary_lists(tmp_path: Path) -> Non
     tools_ini = tmp_path / "tools.ini"
     tools_ini.write_text(
         "[policy]\npreset_access = safe_by_default\n\n"
-        "[tool:t_pytest]\ncommand = pytest\nenabled = true\nallowed_presets = coder\n",
+        "[tool:t_pytest]\ncommand = pytest\nenabled = true\nallowed_presets = coder\n\n"
+        "[tool:t_read]\ncommand = echo\nenabled = true\nallow_write = false\n",
         encoding="utf-8",
     )
     ledger = ChainedAuditLedger(tmp_path / "audit_chain.jsonl", b"ent-key")
@@ -108,11 +111,17 @@ def test_enterprise_org_wide_tool_policy_and_binary_lists(tmp_path: Path) -> Non
     with pytest.raises(CustomToolError, match="tool_policy=disabled"):
         load_custom_tools(tools_ini, enterprise_tool_policy=pol_disabled, audit_ledger=ledger)
 
-    specs = load_custom_tools(tools_ini, enterprise_tool_policy=pol_allow, audit_ledger=ledger)
-    # explicit_only overrides safe_by_default: digest gets nothing, coder gets t_pytest
-    assert resolve_tools_for_preset("digest", specs, preset_access="safe_by_default", enterprise_tool_policy=pol_allow) == {}
+    pol_explicit_only = parse_enterprise_tool_policy("explicit_only")
+    specs_inherit = load_custom_tools(tools_ini, enterprise_tool_policy=pol_blocked, audit_ledger=ledger)
     assert set(
-        resolve_tools_for_preset("coder", specs, preset_access="safe_by_default", enterprise_tool_policy=pol_allow).keys()
+        resolve_tools_for_preset("digest", specs_inherit, preset_access="safe_by_default", enterprise_tool_policy=pol_blocked).keys()
+    ) == {"t_read"}
+
+    specs = load_custom_tools(tools_ini, enterprise_tool_policy=pol_explicit_only, audit_ledger=ledger)
+    # explicit_only overrides safe_by_default: digest gets nothing, coder gets t_pytest
+    assert resolve_tools_for_preset("digest", specs, preset_access="safe_by_default", enterprise_tool_policy=pol_explicit_only) == {}
+    assert set(
+        resolve_tools_for_preset("coder", specs, preset_access="safe_by_default", enterprise_tool_policy=pol_explicit_only).keys()
     ) == {"t_pytest"}
     assert resolve_tools_for_preset(
         "coder", specs, preset_access="safe_by_default", enterprise_tool_policy=pol_disabled, audit_ledger=ledger
@@ -164,17 +173,23 @@ def test_enterprise_audit_ledger_events_for_registration_denial_consent_and_exec
         audit_ledger=ledger,
     )
 
-    # Model-initiated execution logs consent + redacted execution
-    secret_val = "sk-live-superSecretToken987654321"
-    res = reg.execute(
-        "echo_secret",
-        {"api_token": secret_val},
-        workspace_root=tmp_path,
-        global_enabled=True,
-        runtime_opt_in=True,
-        model_initiated=True,
-        consent_fn=lambda _n, _r: True,
-    )
+    # Model-initiated execution logs consent + redacted execution (mocking child process)
+    secret_val = "sk-live-superSecretToken987654321 # trailing"
+    from types import SimpleNamespace
+
+    with patch(
+        "llama_mcp_bridge.custom_tools.subprocess.run",
+        return_value=SimpleNamespace(returncode=0, stdout="done\n", stderr=""),
+    ):
+        res = reg.execute(
+            "echo_secret",
+            {"api_token": secret_val},
+            workspace_root=tmp_path,
+            global_enabled=True,
+            runtime_opt_in=True,
+            model_initiated=True,
+            consent_fn=lambda _n, _r: True,
+        )
     assert res["exit_code"] == 0
 
     ok_chain, chain_msg = ledger.verify_chain()

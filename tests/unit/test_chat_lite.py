@@ -800,18 +800,22 @@ def test_chat_scoped_tools_cli_and_model_tool_loop(
     from llama_mcp_bridge import chat_lite
 
     (tmp_path / "models.ini").write_text("[digest]\nmodel = m.gguf\n", encoding="utf-8")
+    (tmp_path / "bridge.ini").write_text("[tools]\ncustom_tools_enabled = true\n", encoding="utf-8")
     (tmp_path / "tools.ini").write_text(
+        "[policy]\npreset_access = explicit_opt_in\n\n"
         "[tool:echo_ok]\n"
         f"command = {sys.executable}\n"
         'args_template = -c "print(\'hello_tool\')"\n'
         "description = Echo test\n"
         "allow_write = true\n"
+        "allowed_presets = digest\n"
         "enabled = true\n"
         "\n"
         "[tool:hidden_tool]\n"
         f"command = {sys.executable}\n"
         'args_template = -c "print(\'should_not_run\')"\n'
         "allow_write = true\n"
+        "allowed_presets = digest\n"
         "enabled = true\n",
         encoding="utf-8",
     )
@@ -866,6 +870,7 @@ def test_chat_scoped_tools_cli_and_model_tool_loop(
         ),
     )
     monkeypatch.setattr("llama_mcp_bridge.chat_lite.LlamaSupervisor.ensure_running", lambda _self: True)
+    monkeypatch.setattr(chat_lite.ChatSession, "consent_fn", lambda _self, _n, _r: True, raising=False)
 
     # Disabled by default
     rc_off = chat_lite.main(["--workspace", str(tmp_path), "--preset", "digest", "--session", "s_off", "hi"])
@@ -900,12 +905,15 @@ def test_chat_tui_tool_slash_and_shell_commands(
     from llama_mcp_bridge import chat_lite
 
     (tmp_path / "models.ini").write_text("[digest]\nmodel = m.gguf\n", encoding="utf-8")
+    (tmp_path / "bridge.ini").write_text("[tools]\ncustom_tools_enabled = true\n", encoding="utf-8")
     (tmp_path / "tools.ini").write_text(
+        "[policy]\npreset_access = explicit_opt_in\n\n"
         "[tool:ping]\n"
         f"command = {sys.executable}\n"
         'args_template = -c "print(\'pong_ok\')"\n'
         "description = Ping tool\n"
         "allow_write = true\n"
+        "allowed_presets = digest\n"
         "enabled = true\n",
         encoding="utf-8",
     )

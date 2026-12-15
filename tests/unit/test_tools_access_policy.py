@@ -204,3 +204,68 @@ def test_tools_cli_policy_prompt_and_validation_errors(
     out = json.loads(capsys.readouterr().out)
     assert out["ok"] is False
     assert "Wildcard" in out["error"]
+
+
+def test_tools_cli_preserves_unresolved_legacy_entries_and_handles_invalid_ini_and_rollback(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    """Cover unresolved legacy tools= preservation, invalid INI values, static .sig refresh, and rollback."""
+    import sys
+    from types import SimpleNamespace
+
+    from llama_mcp_bridge.signing import sign_bytes_hmac
+
+    models_ini = tmp_path / "models.ini"
+    models_ini.write_text("[*]\n\n[coder]\nmodel = c.gguf\ntools = ruff_check, missing_tool\n", encoding="utf-8")
+    tools_ini = tmp_path / "tools.ini"
+    tools_ini.write_text(
+        "[policy]\npreset_access = explicit_opt_in\n\n"
+        "[tool:ruff_check]\ncommand = ruff\nenabled = true\n",
+        encoding="utf-8",
+    )
+
+    migrated, _ = migrate_models_ini_tools(models_ini, tools_ini, keep_models_tools=False)
+    assert migrated == ["coder"]
+    m_cp = configparser.ConfigParser(interpolation=None)
+    m_cp.read(models_ini, encoding="utf-8")
+    assert m_cp.get("coder", "tools") == "missing_tool"
+
+    # Invalid timeout_sec -> structured JSON error (no traceback)
+    bad_ini = tmp_path / "bad_timeout.ini"
+    bad_ini.write_text(
+        "[policy]\npreset_access = explicit_opt_in\n\n"
+        "[tool:t1]\ncommand = echo\ntimeout_sec = abc\n",
+        encoding="utf-8",
+    )
+    monkeypatch.setattr(
+        "llama_mcp_bridge.tools_cli.load_config",
+        lambda *a, **kw: BridgeConfig(workspace=str(tmp_path), models_ini=str(models_ini), enterprise_mode=False),
+    )
+    assert tools_cli_main(["register", "--tools-ini", str(bad_ini), "--json"]) == 1
+    assert json.loads(capsys.readouterr().out)["ok"] is False
+
+    # Static mode without LLAMA_MCP_SIGNING_KEY when policy changes -> error
+    monkeypatch.setenv("LLAMA_MCP_INTEGRITY_MODE", "static")
+    monkeypatch.delenv("LLAMA_MCP_SIGNING_KEY", raising=False)
+    with patch("llama_mcp_bridge.tools_cli.verify_human_os_auth", return_value=(True, "ok")):
+        assert tools_cli_main(["register", "--preset-access", "safe_by_default", "--json"]) == 1
+    assert "LLAMA_MCP_SIGNING_KEY" in json.loads(capsys.readouterr().out)["error"]
+
+    # Static mode with LLAMA_MCP_SIGNING_KEY refreshes tools.ini.sig
+    monkeypatch.setenv("LLAMA_MCP_SIGNING_KEY", "sig-secret-123")
+    with patch("llama_mcp_bridge.tools_cli.verify_human_os_auth", return_value=(True, "ok")):
+        assert tools_cli_main(["register", "--preset-access", "safe_by_default", "--json"]) == 0
+    assert json.loads(capsys.readouterr().out)["ok"] is True
+    sig_file = tmp_path / "tools.ini.sig"
+    assert sig_file.read_text(encoding="utf-8").strip() == sign_bytes_hmac(
+        tools_ini.read_bytes(), b"sig-secret-123"
+    )
+
+    # Enablement failure rolls back registration record
+    with (
+        patch("llama_mcp_bridge.tools_cli.verify_human_os_auth", return_value=(True, "ok")),
+        patch("llama_mcp_bridge.tools_cli._enable_custom_tools_in_bridge_ini", side_effect=OSError("disk full")),
+    ):
+        assert tools_cli_main(["register", "--json"]) == 1
+    assert "disk full" in json.loads(capsys.readouterr().out)["error"]
+    _ = (sys, SimpleNamespace)

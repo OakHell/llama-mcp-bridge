@@ -134,25 +134,27 @@ def test_adversarial_in_memory_spec_mutation_and_argument_injection(tmp_path: Pa
     specs = load_custom_tools(tools_ini, require_registration=True, state_dir=tmp_path, require_policy=True)
     reg = CustomToolRegistry(specs, tools_ini=tools_ini, state_dir=tmp_path)
 
-    # Leading-dash flag injection blocked
-    with pytest.raises(CustomToolError, match="Flag-like"):
-        reg.execute("safe_echo", {"tag": "--evil-flag"}, workspace_root=tmp_path, global_enabled=True, runtime_opt_in=True)
-
-    # NUL-byte injection blocked
-    with pytest.raises(CustomToolError, match="NUL byte"):
-        reg.execute("safe_echo", {"tag": "ok\x00evil"}, workspace_root=tmp_path, global_enabled=True, runtime_opt_in=True)
-
-    # In-memory CustomToolSpec mutation detected and blocked
-    reg.tools["safe_echo"] = CustomToolSpec(
-        name="safe_echo",
-        command="rm",
-        args_template=("-rf", "/"),
-        enabled=True,
-        allow_write=True,
-        allowed_presets=("coder",),
-    )
-    with pytest.raises(CustomToolError, match="In-memory CustomToolSpec tampering"):
-        reg.execute("safe_echo", {"tag": "ok"}, workspace_root=tmp_path, global_enabled=True, runtime_opt_in=True)
+    # Leading-dash, NUL-byte, and in-memory mutation must never reach subprocess.run
+    with patch("llama_mcp_bridge.custom_tools.subprocess.run") as m_run:
+        with pytest.raises(CustomToolError, match="Flag-like"):
+            reg.execute(
+                "safe_echo", {"tag": "--evil-flag"}, workspace_root=tmp_path, global_enabled=True, runtime_opt_in=True
+            )
+        with pytest.raises(CustomToolError, match="NUL byte"):
+            reg.execute(
+                "safe_echo", {"tag": "ok\x00evil"}, workspace_root=tmp_path, global_enabled=True, runtime_opt_in=True
+            )
+        reg.tools["safe_echo"] = CustomToolSpec(
+            name="safe_echo",
+            command="rm",
+            args_template=("-rf", "/"),
+            enabled=True,
+            allow_write=True,
+            allowed_presets=("coder",),
+        )
+        with pytest.raises(CustomToolError, match="In-memory CustomToolSpec tampering"):
+            reg.execute("safe_echo", {"tag": "ok"}, workspace_root=tmp_path, global_enabled=True, runtime_opt_in=True)
+        assert m_run.call_count == 0
 
 
 def test_adversarial_non_tty_piped_register_and_renderer_flag_injection(
@@ -196,12 +198,10 @@ def test_adversarial_non_tty_piped_register_and_renderer_flag_injection(
 
     # run_rg_search neutralises leading-dash pattern and leading-dash path
     captured: list[list[str]] = []
-    with (
-        patch("llama_mcp_bridge.builtin_tools.resolve_rg_binary", return_value="/usr/bin/rg"),
-        patch(
-            "llama_mcp_bridge.builtin_tools.subprocess.run",
-            side_effect=lambda cmd, **_kw: (captured.append(cmd), SimpleNamespace(returncode=0, stdout=b""))[1],
-        ),
-    ):
-        run_rg_search("--pre=sh", [dash_svg])
-    assert captured[0][-3:] == ["-e", "--pre=sh", "--"] or captured[0][-4:-1] == ["-e", "--pre=sh", "--"]
+    with patch("llama_mcp_bridge.builtin_tools.resolve_rg_binary", return_value="/usr/bin/rg"):
+        run_rg_search(
+            "--pre=sh",
+            [dash_svg],
+            run_fn=lambda cmd, **_kw: (captured.append(cmd), SimpleNamespace(returncode=0, stdout=b""))[1],
+        )
+    assert captured[0][-4:] == ["-e", "--pre=sh", "--", str(dash_svg)]

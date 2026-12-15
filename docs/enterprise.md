@@ -31,4 +31,4 @@
   - `allowed_tool_binaries` and `blocked_tool_binaries`: comma-separated executable lists normalised across POSIX/Windows paths, case, and `.exe`/`.cmd`/`.bat` suffixes.
 - When `enterprise_mode = true`, `tools.ini` registration digests must be signed with `LLAMA_MCP_SIGNING_KEY` (local-only digests are rejected).
 - `llama-mcp-admin` accepts `--os-auth` and `--gui-auth` to require OS-level human authentication (`os_auth.py`) before privileged operations.
-- Tool registration (`tools_registered`), policy denials (`tools_policy_denied`), runtime consent (`custom_tool_consent`), and redacted executions (`custom_tool_executed`) are appended to the signed hash-chained `audit_chain.jsonl`.
+- Tool registration (`tools_registered`), policy denials (`tools_policy_denied`), runtime consent (`custom_tool_consent`), and redacted executions (`custom_tool_executed`) are appended to `<state-dir>/audit_chain.jsonl` (defaulting to the workspace). Pass `--ledger <state-dir>/audit_chain.jsonl` to `llama-mcp-admin verify-chain` when `--state-dir` differs from `get_config_home()`.

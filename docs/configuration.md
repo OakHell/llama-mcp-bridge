@@ -65,4 +65,5 @@ All INI files are parsed with `ConfigParser(interpolation=None)`.
 ## `tools.ini` Access Policy & Registration
 - Configure `[policy] preset_access = safe_by_default | explicit_opt_in` and per-tool `allowed_presets = preset_a, preset_b` (wildcard `*` is rejected) in `tools.ini`.
 - Run `llama-mcp-tools register` after editing `tools.ini` to verify human presence, migrate any legacy `models.ini` `tools = ...` keys, and write the HMAC-SHA256 registration digest. Unregistered `tools.ini` files are refused fail-closed at runtime.
+- In `static` or `chained` integrity mode, `tools.ini` also requires a detached `tools.ini.sig` HMAC signature (`LLAMA_MCP_SIGNING_KEY`); `llama-mcp-tools register` refreshes `tools.ini.sig` automatically when migrating or updating `[policy]`, or operators can re-sign `tools.ini` after manual edits.
 - Under `[enterprise]`, `tool_policy` (`inherit | explicit_only | disabled`), `allowed_tool_binaries`, and `blocked_tool_binaries` enforce org-wide custom tool governance.

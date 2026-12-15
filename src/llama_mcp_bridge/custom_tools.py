@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import copy
 import hashlib
 import json
 import logging
@@ -10,14 +11,14 @@ import re
 import shlex
 import subprocess
 from collections.abc import Callable, Mapping, Sequence
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from pathlib import Path
 from typing import Any
 
 from llama_mcp_bridge.builtin_tools import is_shadow_blocked, normalise_executable_name
 from llama_mcp_bridge.config import read_ini_safely
 from llama_mcp_bridge.hygiene import clean_mcp_output
-from llama_mcp_bridge.os_auth import verify_tools_registration
+from llama_mcp_bridge.os_auth import verify_and_read_tools_registration
 
 _LOGGER = logging.getLogger("llama_mcp_bridge.custom_tools")
 VALID_PRESET_ACCESS_MODES = frozenset({"safe_by_default", "explicit_opt_in"})
@@ -48,7 +49,9 @@ _UNSAFE_BINARIES = frozenset(
         "curl", "wget", "nc", "ncat", "ssh", "scp", "rsync",
     }
 )
-_UNSAFE_GIT_SUBCOMMANDS = frozenset({"push", "reset", "clean"})
+_SAFE_GIT_SUBCOMMANDS = frozenset(
+    {"status", "diff", "log", "show", "rev-parse", "ls-files", "grep", "describe", "blame"}
+)
 _INLINE_RUNNER_FLAGS: dict[str, frozenset[str]] = {
     "python": frozenset({"-c", "-m"}),
     "python3": frozenset({"-c", "-m"}),
@@ -212,6 +215,17 @@ def validate_tool_arguments(
     return resolved_args
 
 
+def is_custom_tools_enabled(bridge_ini: Path) -> bool:
+    """Return True if ``[tools] custom_tools_enabled`` is truthy in *bridge_ini*."""
+    if not bridge_ini.is_file():
+        return False
+    cp = read_ini_safely(bridge_ini)
+    if not cp.has_section("tools"):
+        return False
+    raw = cp.get("tools", "custom_tools_enabled", fallback="").strip().lower()
+    return raw in {"1", "true", "yes", "on"}
+
+
 def parse_tools_policy(tools_ini: Path, *, require_explicit: bool = True) -> str:
     """Return the validated ``[policy] preset_access`` mode from *tools_ini*."""
     if not tools_ini.is_file():
@@ -247,6 +261,10 @@ def _parse_allowed_presets(raw_value: str, tool_name: str) -> tuple[str, ...]:
         if token not in seen:
             seen.add(token)
             presets.append(token)
+    if not presets:
+        raise CustomToolError(
+            f"Invalid allowed_presets '{raw_value}' for tool '{tool_name}': no preset names found."
+        )
     return tuple(presets)
 
 
@@ -375,11 +393,13 @@ def classify_tool_capability(command: str, args_template: Sequence[str] = ()) ->
         reasons.append(f"Invokes mutating/network/privilege binary '{cmd_base}'")
 
     if cmd_base == "git":
+        subcmd: str | None = None
         for tok in args:
             if not tok.startswith("-"):
-                if tok.lower() in _UNSAFE_GIT_SUBCOMMANDS:
-                    reasons.append(f"Invokes mutating git subcommand 'git {tok.lower()}'")
+                subcmd = tok.lower()
                 break
+        if subcmd is None or subcmd not in _SAFE_GIT_SUBCOMMANDS:
+            reasons.append(f"Invokes non-read-only git subcommand 'git {subcmd or ''}'".strip())
 
     for tok in args:
         if tok in _SHELL_META_TOKENS or tok.startswith((">", ">>", "<")) or "$(" in tok or "`" in tok:
@@ -414,13 +434,14 @@ def load_custom_tools(
         reason = "Custom tools are disabled org-wide by enterprise tool_policy=disabled."
         _emit_audit_event(audit_ledger, "tools_policy_denied", {"reason": reason, "tools_ini": str(tools_ini)})
         raise CustomToolError(reason)
+    verified_reg_bytes: bytes | None = None
     if require_registration:
-        reg_ok, reg_msg = verify_tools_registration(
+        reg_ok, reg_msg, verified_reg_bytes = verify_and_read_tools_registration(
             tools_ini,
             state_dir or tools_ini.parent,
             enterprise_mode=enterprise_mode,
         )
-        if not reg_ok:
+        if not reg_ok or verified_reg_bytes is None:
             reason = f"Custom tools disabled: {reg_msg} Run 'llama-mcp-tools register' to authorise tools.ini."
             _emit_audit_event(audit_ledger, "tools_policy_denied", {"reason": reason, "tools_ini": str(tools_ini)})
             raise CustomToolError(reason)
@@ -442,8 +463,15 @@ def load_custom_tools(
             verified_bytes = read_and_verify_raw_bytes(tools_ini, sig_path, key)
         except (OSError, ValueError) as exc:
             raise CustomToolError(f"tools.ini signature verification failed: {exc}") from exc
+        if verified_reg_bytes is not None and verified_bytes != verified_reg_bytes:
+            raise CustomToolError("tools.ini changed between registration and signature verification.")
         cp = configparser.ConfigParser(interpolation=None)
         cp.read_string(verified_bytes.decode("utf-8"))
+    elif verified_reg_bytes is not None:
+        import configparser
+
+        cp = configparser.ConfigParser(interpolation=None)
+        cp.read_string(verified_reg_bytes.decode("utf-8"))
     else:
         cp = read_ini_safely(tools_ini)
     if require_policy or cp.has_section("policy"):
@@ -593,12 +621,15 @@ def _truncate_utf8(text: str, max_bytes: int) -> tuple[str, bool]:
 
 
 def _spec_fingerprint(spec: CustomToolSpec) -> str:
-    """Compute an in-memory integrity fingerprint for *spec*."""
+    """Compute an in-memory integrity fingerprint for *spec* (including schema, timeout, and output limit)."""
     payload = json.dumps(
         {
             "name": spec.name,
             "command": spec.command,
             "args_template": list(spec.args_template),
+            "schema": spec.schema,
+            "timeout_sec": spec.timeout_sec,
+            "max_output_bytes": spec.max_output_bytes,
             "enabled": spec.enabled,
             "allow_write": spec.allow_write,
             "allowed_presets": list(spec.allowed_presets),
@@ -620,7 +651,9 @@ class CustomToolRegistry:
         enterprise_mode: bool = False,
         audit_ledger: Any | None = None,
     ) -> None:
-        self.tools: dict[str, CustomToolSpec] = dict(tools or {})
+        self.tools: dict[str, CustomToolSpec] = {
+            k: replace(v, schema=copy.deepcopy(v.schema)) for k, v in (tools or {}).items()
+        }
         self._spec_fingerprints: dict[str, str] = {
             k: _spec_fingerprint(v) for k, v in self.tools.items()
         }
@@ -628,6 +661,11 @@ class CustomToolRegistry:
         self._state_dir = state_dir
         self._enterprise_mode = enterprise_mode
         self._audit_ledger = audit_ledger
+        self._loaded_tools_sha256: str | None = (
+            hashlib.sha256(tools_ini.read_bytes()).hexdigest()
+            if (tools_ini is not None and tools_ini.is_file())
+            else None
+        )
         self._approved_unsafe_tools: set[str] = set()
 
     def execute(
@@ -660,15 +698,23 @@ class CustomToolRegistry:
 
         # In-memory runtime verification against registered tools.ini digest + structural check
         if self._tools_ini is not None:
-            reg_ok, reg_msg = verify_tools_registration(
+            reg_ok, reg_msg, live_bytes = verify_and_read_tools_registration(
                 self._tools_ini,
                 self._state_dir or self._tools_ini.parent,
                 enterprise_mode=self._enterprise_mode,
             )
-            if not reg_ok:
+            if not reg_ok or live_bytes is None:
                 raise CustomToolError(
                     f"Runtime verification failed for '{name}': {reg_msg} "
                     "Run 'llama-mcp-tools register' to re-authorise tools.ini."
+                )
+            if (
+                self._loaded_tools_sha256 is not None
+                and hashlib.sha256(live_bytes).hexdigest() != self._loaded_tools_sha256
+            ):
+                self._approved_unsafe_tools.clear()
+                raise CustomToolError(
+                    f"tools.ini changed since registry was loaded for '{name}'; reload required."
                 )
         _validate_placeholders(spec.args_template, name)
         is_unsafe, unsafe_reasons = classify_tool_capability(spec.command, spec.args_template)
@@ -714,22 +760,32 @@ class CustomToolRegistry:
             combined = f"{combined}\n{proc.stderr}" if combined else proc.stderr
         cleaned = clean_mcp_output(combined, include_audit_notice=False)
         output, truncated = _truncate_utf8(cleaned, spec.max_output_bytes)
+        audit_error: str | None = None
         if self._audit_ledger is not None:
             from llama_mcp_bridge.secrets import SecretVault
 
             vault = SecretVault()
             redacted_args: dict[str, str] = {}
             for ak, av in safe_args.items():
-                vault.register_text(f"{ak}={av}")
-                redacted_args[ak] = vault.redact(av)
-            _emit_audit_event(
-                self._audit_ledger,
-                "custom_tool_executed",
-                {"tool": name, "exit_code": proc.returncode, "arguments": redacted_args},
-            )
-        return {
+                if av:
+                    vault.register_value(av)
+                    redacted_args[ak] = vault.redact(av)
+                else:
+                    redacted_args[ak] = ""
+            try:
+                _emit_audit_event(
+                    self._audit_ledger,
+                    "custom_tool_executed",
+                    {"tool": name, "exit_code": proc.returncode, "arguments": redacted_args},
+                )
+            except OSError as exc:
+                audit_error = str(exc)
+        result: dict[str, Any] = {
             "tool": name,
             "exit_code": proc.returncode,
             "output": output,
             "truncated": truncated,
         }
+        if audit_error is not None:
+            result["audit_error"] = audit_error
+        return result

@@ -10,6 +10,7 @@ import re
 import shutil
 import subprocess
 import sys
+import time
 from collections.abc import Sequence
 from dataclasses import dataclass
 from fnmatch import fnmatch
@@ -112,6 +113,47 @@ def _decode_bounded_stdout(raw_stdout: bytes | str | None, max_output_bytes: int
     return raw_bytes.decode("utf-8", errors="replace"), truncated
 
 
+def _popen_bounded_capture(
+    cmd: list[str],
+    *,
+    timeout_s: float,
+    max_output_bytes: int,
+) -> tuple[int, bytes, bytes, bool]:
+    """Run *cmd* via Popen, capping captured stdout to *max_output_bytes* + 1 and enforcing *timeout_s*."""
+    proc = subprocess.Popen(cmd, stdout=subprocess.PIPE, stderr=subprocess.PIPE)
+    assert proc.stdout is not None
+    deadline = time.monotonic() + max(1.0, float(timeout_s))
+    chunks: list[bytes] = []
+    total = 0
+    truncated = False
+    try:
+        while total <= max_output_bytes:
+            if time.monotonic() > deadline:
+                proc.kill()
+                proc.wait()
+                raise subprocess.TimeoutExpired(cmd, timeout_s)
+            chunk = proc.stdout.read(min(65536, max_output_bytes - total + 1))
+            if not chunk:
+                break
+            chunks.append(chunk)
+            total += len(chunk)
+        if total > max_output_bytes:
+            truncated = True
+            proc.kill()
+            proc.wait()
+            rc = 0
+            err = b""
+        else:
+            rem = max(0.1, deadline - time.monotonic())
+            err = proc.stderr.read(4096) if proc.stderr is not None else b""
+            rc = proc.wait(timeout=rem)
+    except subprocess.TimeoutExpired:
+        proc.kill()
+        proc.wait()
+        raise
+    return rc, b"".join(chunks)[:max_output_bytes], err, truncated
+
+
 def run_rg_search(
     pattern: str,
     roots: Sequence[str | Path],
@@ -121,6 +163,7 @@ def run_rg_search(
     max_output_bytes: int = _DEFAULT_GREP_MAX_BYTES,
     run_fn: object | None = None,
     rg_exe: str | None = None,
+    ignore_patterns: Sequence[str] = (),
 ) -> GrepResult:
     """Run ripgrep with ``-e <pattern> -- <roots>`` option termination and bounded output/timeout."""
     exe = rg_exe or resolve_rg_binary()
@@ -129,21 +172,33 @@ def run_rg_search(
     cmd = [exe, "--line-number", "--no-heading", "--color=never", "--with-filename"]
     if not regex:
         cmd.append("--fixed-strings")
+    for pat in ignore_patterns:
+        cmd.extend(["--glob", f"!{pat}"])
     cmd.extend(["-e", pattern, "--", *(str(r) for r in roots)])
-    runner = run_fn if callable(run_fn) else subprocess.run
     try:
-        res = runner(
-            cmd,
-            check=False,
-            capture_output=True,
-            timeout=max(1.0, float(timeout_s)),
-        )
+        if callable(run_fn):
+            res = run_fn(
+                cmd,
+                check=False,
+                capture_output=True,
+                timeout=max(1.0, float(timeout_s)),
+            )
+            rc = int(getattr(res, "returncode", 0))
+            err_raw = getattr(res, "stderr", b"")
+            text, truncated = _decode_bounded_stdout(getattr(res, "stdout", b""), max_output_bytes)
+        else:
+            rc, out_raw, err_raw, truncated = _popen_bounded_capture(
+                cmd, timeout_s=timeout_s, max_output_bytes=max_output_bytes
+            )
+            text = out_raw.decode("utf-8", errors="replace")
     except subprocess.TimeoutExpired:
         return GrepResult(ok=False, stdout="", error=f"ripgrep timed out after {timeout_s}s.")
     except OSError as exc:
         return GrepResult(ok=False, stdout="", error=f"ripgrep execution failed: {exc}")
 
-    text, truncated = _decode_bounded_stdout(getattr(res, "stdout", b""), max_output_bytes)
+    if rc not in (0, 1):
+        err_txt, _ = _decode_bounded_stdout(err_raw, 512)
+        return GrepResult(ok=False, stdout="", error=err_txt.strip() or f"ripgrep exited with status {rc}.")
     return GrepResult(ok=True, stdout=text, truncated=truncated)
 
 
@@ -176,18 +231,28 @@ def _run_bounded_text_cmd(
     run_fn: object | None = None,
 ) -> tuple[int, str]:
     """Run a search subprocess with bounded timeout and output bytes."""
-    runner = run_fn if callable(run_fn) else subprocess.run
     try:
-        res = runner(
-            cmd,
-            check=False,
-            capture_output=True,
-            timeout=max(1.0, float(timeout_s)),
+        if callable(run_fn):
+            res = run_fn(
+                cmd,
+                check=False,
+                capture_output=True,
+                timeout=max(1.0, float(timeout_s)),
+            )
+            text, _ = _decode_bounded_stdout(getattr(res, "stdout", b""), max_output_bytes)
+            return int(getattr(res, "returncode", 1)), text
+        rc, out_raw, _, _ = _popen_bounded_capture(
+            cmd, timeout_s=timeout_s, max_output_bytes=max_output_bytes
         )
+        return rc, out_raw.decode("utf-8", errors="replace")
     except (OSError, subprocess.SubprocessError):
         return 2, ""
-    text, _ = _decode_bounded_stdout(getattr(res, "stdout", b""), max_output_bytes)
-    return int(getattr(res, "returncode", 1)), text
+
+
+def _is_ignored_path(path: Path, ignore_patterns: Sequence[str] | None) -> bool:
+    if not ignore_patterns:
+        return False
+    return any(fnmatch(path.as_posix(), pat) or fnmatch(path.name, pat) for pat in ignore_patterns)
 
 
 def search_builtin_line_hits(
@@ -225,6 +290,7 @@ def search_builtin_line_hits(
             max_output_bytes=max_output_bytes,
             run_fn=run_fn,
             rg_exe=str(which("rg")),
+            ignore_patterns=(*default_ignores, *(ignore_patterns or ())),
         )
         hits = parse_grep_line_hits(rg_res.stdout) if rg_res.ok else []
     elif chosen == "findstr" and which("findstr"):
@@ -241,6 +307,8 @@ def search_builtin_line_hits(
         cmd = ["grep", "-rnHE" if regex else "-rnHF"]
         for d in default_ignores:
             cmd.extend(["--exclude-dir", d])
+        for pat in ignore_patterns or ():
+            cmd.extend(["--exclude", pat])
         cmd.extend(["-e", pattern, "--", *(str(r) for r in valid_roots)])
         _, out_txt = _run_bounded_text_cmd(
             cmd, timeout_s=timeout_s, max_output_bytes=max_output_bytes, run_fn=run_fn
@@ -250,12 +318,17 @@ def search_builtin_line_hits(
     if chosen == "python" or chosen not in ("rg", "findstr", "grep"):
         compiled = re.compile(pattern) if regex else None
         ignore_set = set(default_ignores)
+        deadline = time.monotonic() + max(1.0, float(timeout_s))
         for root in valid_roots:
             candidates = [root] if root.is_file() else sorted(root.rglob("*"))
             for cand in candidates:
+                if time.monotonic() > deadline:
+                    break
                 if not cand.is_file():
                     continue
                 if ignore_set and any(part in ignore_set for part in cand.parts):
+                    continue
+                if _is_ignored_path(cand, ignore_patterns):
                     continue
                 if eff_sandbox is not None:
                     try:
@@ -268,6 +341,8 @@ def search_builtin_line_hits(
                 except OSError:
                     continue
                 for idx, line in enumerate(text.splitlines(), start=1):
+                    if time.monotonic() > deadline:
+                        break
                     matched = bool(compiled.search(line)) if compiled else (pattern in line)
                     if matched:
                         hits.append((cand, idx))

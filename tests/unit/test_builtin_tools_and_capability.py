@@ -40,11 +40,8 @@ def test_builtin_grepper_flag_injection_truncation_and_timeout(tmp_path: Path) -
         captured.append(cmd)
         return SimpleNamespace(returncode=0, stdout=b"a:1:match\n" * 20)
 
-    with (
-        patch("llama_mcp_bridge.builtin_tools.resolve_rg_binary", return_value="/usr/bin/rg"),
-        patch("llama_mcp_bridge.builtin_tools.subprocess.run", side_effect=_fake_run),
-    ):
-        res = run_rg_search("--pre=evil", [tmp_path], max_output_bytes=32)
+    with patch("llama_mcp_bridge.builtin_tools.resolve_rg_binary", return_value="/usr/bin/rg"):
+        res = run_rg_search("--pre=evil", [tmp_path], max_output_bytes=32, run_fn=_fake_run)
 
     assert res.ok is True
     assert res.truncated is True
@@ -54,20 +51,30 @@ def test_builtin_grepper_flag_injection_truncation_and_timeout(tmp_path: Path) -
     assert captured[0][idx_e + 1] == "--pre=evil"
     assert idx_sep == idx_e + 2
 
-    with (
-        patch("llama_mcp_bridge.builtin_tools.resolve_rg_binary", return_value="/usr/bin/rg"),
-        patch(
-            "llama_mcp_bridge.builtin_tools.subprocess.run",
-            side_effect=subprocess.TimeoutExpired("rg", 5),
-        ),
-    ):
-        res_to = run_rg_search("needle", [tmp_path], timeout_s=5)
+    with patch("llama_mcp_bridge.builtin_tools.resolve_rg_binary", return_value="/usr/bin/rg"):
+        res_to = run_rg_search(
+            "needle",
+            [tmp_path],
+            timeout_s=5,
+            run_fn=lambda *_a, **_kw: (_ for _ in ()).throw(subprocess.TimeoutExpired("rg", 5)),
+        )
     assert res_to.ok is False
     assert "timed out" in res_to.error
 
     with patch("llama_mcp_bridge.builtin_tools.resolve_rg_binary", return_value=None):
         res_miss = run_rg_search("needle", [tmp_path])
     assert res_miss.ok is False
+
+    # Exit status 2 (regex error) returns ok=False
+    with patch("llama_mcp_bridge.builtin_tools.resolve_rg_binary", return_value="/usr/bin/rg"):
+        res_err = run_rg_search(
+            "[unclosed",
+            [tmp_path],
+            regex=True,
+            run_fn=lambda *_a, **_kw: SimpleNamespace(returncode=2, stdout=b"", stderr=b"regex parse error"),
+        )
+    assert res_err.ok is False
+    assert "regex parse error" in res_err.error
 
 
 def test_builtin_renderer_discovery_windows_convert_guard_and_dsafer(
@@ -149,6 +156,7 @@ def test_capability_classifier_shells_inline_runners_and_wsl_unwrapping() -> Non
     assert classify_tool_capability("busybox", ["sh", "-c", "ls"])[0] is True
     assert classify_tool_capability("python3", ["-c", "print(1)"])[0] is True
     assert classify_tool_capability("git", ["push", "origin", "main"])[0] is True
+    assert classify_tool_capability("git", ["add", "."])[0] is True
     assert classify_tool_capability("git", ["status", "--short"])[0] is False
     assert classify_tool_capability("rm", ["-rf", "tmp"])[0] is True
     assert classify_tool_capability("curl", ["https://example.com"])[0] is True
@@ -222,41 +230,47 @@ def test_runtime_in_memory_tamper_detection_and_model_initiated_consent(tmp_path
     reg = CustomToolRegistry(specs, tools_ini=tools_ini, state_dir=tmp_path)
 
     # Direct human /tool call (model_initiated=False) executes without consent prompt
-    res_human = reg.execute("writer", {}, workspace_root=tmp_path, global_enabled=True, runtime_opt_in=True)
-    assert res_human["exit_code"] == 0
+    with patch(
+        "llama_mcp_bridge.custom_tools.subprocess.run",
+        return_value=SimpleNamespace(returncode=0, stdout="ok\n", stderr=""),
+    ) as m_run:
+        res_human = reg.execute("writer", {}, workspace_root=tmp_path, global_enabled=True, runtime_opt_in=True)
+        assert res_human["exit_code"] == 0
 
-    # Model-initiated call without consent_fn fails
-    with pytest.raises(CustomToolError, match="runtime consent"):
+        # Model-initiated call without consent_fn fails without starting child process
+        with pytest.raises(CustomToolError, match="runtime consent"):
+            reg.execute(
+                "writer", {}, workspace_root=tmp_path, global_enabled=True, runtime_opt_in=True, model_initiated=True
+            )
+        assert m_run.call_count == 1
+
+        # Model-initiated call with consent_fn prompts once and caches approval for the session
+        prompts: list[str] = []
+
+        def _approve(tool_name: str, _reasons: list[str]) -> bool:
+            prompts.append(tool_name)
+            return True
+
         reg.execute(
-            "writer", {}, workspace_root=tmp_path, global_enabled=True, runtime_opt_in=True, model_initiated=True
+            "writer",
+            {},
+            workspace_root=tmp_path,
+            global_enabled=True,
+            runtime_opt_in=True,
+            model_initiated=True,
+            consent_fn=_approve,
         )
-
-    # Model-initiated call with consent_fn prompts once and caches approval for the session
-    prompts: list[str] = []
-
-    def _approve(tool_name: str, _reasons: list[str]) -> bool:
-        prompts.append(tool_name)
-        return True
-
-    reg.execute(
-        "writer",
-        {},
-        workspace_root=tmp_path,
-        global_enabled=True,
-        runtime_opt_in=True,
-        model_initiated=True,
-        consent_fn=_approve,
-    )
-    reg.execute(
-        "writer",
-        {},
-        workspace_root=tmp_path,
-        global_enabled=True,
-        runtime_opt_in=True,
-        model_initiated=True,
-        consent_fn=_approve,
-    )
-    assert prompts == ["writer"]
+        reg.execute(
+            "writer",
+            {},
+            workspace_root=tmp_path,
+            global_enabled=True,
+            runtime_opt_in=True,
+            model_initiated=True,
+            consent_fn=_approve,
+        )
+        assert prompts == ["writer"]
+        assert m_run.call_count == 3
 
     # Tampering with tools.ini on disk blocks subsequent in-memory execution
     tools_ini.write_text(tools_ini.read_text(encoding="utf-8") + "\n# tampered\n", encoding="utf-8")
@@ -282,34 +296,71 @@ def test_search_builtin_line_hits_backends_ignores_and_sandbox(tmp_path: Path) -
     skip = sb / "skip.log"
     skip.write_text("ALPHA_TOKEN = 2\n", encoding="utf-8")
 
-    # Python backend with ignore_patterns and sandbox_root
+    # Python backend with ignore_patterns and max_matches=1 still finds keep.py
     hits = search_builtin_line_hits(
         "ALPHA_TOKEN",
         [sb],
         backend="python",
+        max_matches=1,
         ignore_patterns=["*.log"],
         sandbox_root=sb,
     )
     assert hits == [(keep, 1)]
 
-    # grep backend with -e / -- and --exclude-dir
+    # grep backend with contiguous -e / -- / root order and --exclude-dir
     captured_cmds: list[list[str]] = []
 
     def _fake_run(cmd: list[str], **_kw: object) -> SimpleNamespace:
         captured_cmds.append(cmd)
         return SimpleNamespace(returncode=0, stdout=f"{keep}:1:ALPHA_TOKEN = 1\n".encode())
 
-    with (
-        patch("llama_mcp_bridge.builtin_tools._which_safe", return_value="/usr/bin/grep"),
-        patch("llama_mcp_bridge.builtin_tools.subprocess.run", side_effect=_fake_run),
-    ):
+    with patch("llama_mcp_bridge.builtin_tools._which_safe", return_value="/usr/bin/grep"):
         g_hits = search_builtin_line_hits(
             "-n",
             [sb],
             backend="grep",
             default_ignores=[".git"],
             sandbox_root=sb,
+            run_fn=_fake_run,
         )
     assert g_hits == [(keep, 1)]
     assert "--exclude-dir" in captured_cmds[0]
-    assert "-e" in captured_cmds[0] and "--" in captured_cmds[0]
+    assert captured_cmds[0][-4:] == ["-e", "-n", "--", str(sb)]
+
+
+def test_popen_bounded_capture_truncation_timeout_and_normalise_empty() -> None:
+    """Cover _popen_bounded_capture normal, truncated, and timeout paths, plus empty executable name."""
+    from unittest.mock import MagicMock
+
+    from llama_mcp_bridge.builtin_tools import _popen_bounded_capture, normalise_executable_name
+
+    assert normalise_executable_name("   ") == ""
+
+    # Normal bounded capture
+    proc_ok = MagicMock()
+    proc_ok.stdout.read.side_effect = [b"hello ", b""]
+    proc_ok.stderr.read.return_value = b""
+    proc_ok.wait.return_value = 0
+    with patch("llama_mcp_bridge.builtin_tools.subprocess.Popen", return_value=proc_ok):
+        rc, out, err, trunc = _popen_bounded_capture(["rg", "x"], timeout_s=5, max_output_bytes=64)
+    assert (rc, out, err, trunc) == (0, b"hello ", b"", False)
+
+    # Truncated when stdout exceeds max_output_bytes -> kills and waits
+    proc_trunc = MagicMock()
+    proc_trunc.stdout.read.side_effect = [b"A" * 20]
+    with patch("llama_mcp_bridge.builtin_tools.subprocess.Popen", return_value=proc_trunc):
+        _rc2, out2, _, trunc2 = _popen_bounded_capture(["rg", "x"], timeout_s=5, max_output_bytes=10)
+    assert trunc2 is True
+    assert len(out2) == 10
+    proc_trunc.kill.assert_called_once()
+
+    # Timeout expired -> kills, waits, re-raises
+    proc_to = MagicMock()
+    proc_to.stdout.read.return_value = b"x"
+    with (
+        patch("llama_mcp_bridge.builtin_tools.subprocess.Popen", return_value=proc_to),
+        patch("llama_mcp_bridge.builtin_tools.time.monotonic", side_effect=[0.0, 999.0]),
+        pytest.raises(subprocess.TimeoutExpired),
+    ):
+        _popen_bounded_capture(["rg", "x"], timeout_s=1, max_output_bytes=64)
+    assert proc_to.kill.call_count >= 1
