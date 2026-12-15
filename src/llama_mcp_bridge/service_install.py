@@ -462,6 +462,39 @@ def _install_reboot_crontab(server_bin: str, models_ini: str, host: str, port: i
     subprocess.run(["crontab", "-"], input="\n".join(filtered) + "\n", text=True, check=False)
 
 
+def _render_systemd_unit(
+    cfg: Any,
+    server_bin: str | Path,
+    server_models_ini: str | Path,
+    *,
+    redact_api_key: bool = False,
+) -> str:
+    """Render a systemd user service unit file with safe ExecStart quoting and escaping."""
+    import shlex
+
+    has_api_key = bool(getattr(cfg, "api_key", ""))
+    srv_q = shlex.quote(str(server_bin)) if " " in str(server_bin) else str(server_bin)
+    ini_q = shlex.quote(str(server_models_ini)) if " " in str(server_models_ini) else str(server_models_ini)
+    if not has_api_key:
+        key_flag = ""
+    elif redact_api_key:
+        key_flag = " --api-key <redacted>"
+    else:
+        key_flag = f" --api-key {shlex.quote(cfg.api_key).replace('%', '%%').replace('$', '$$')}"
+    return (
+        "[Unit]\n"
+        "Description=llama.cpp Router Server for llama-mcp-bridge\n"
+        "After=network.target\n\n"
+        "[Service]\n"
+        f"WorkingDirectory={cfg.workspace}\n"
+        f"ExecStart={srv_q} --models-preset {ini_q} "
+        f"--host {cfg.host} --port {cfg.port}{key_flag}\n"
+        "Restart=on-failure\n\n"
+        "[Install]\n"
+        "WantedBy=default.target\n"
+    )
+
+
 def _generate_service_file(dry_run: bool) -> None:
     """Generate an OS-specific service unit or startup task."""
     from llama_mcp_bridge.supervisor import materialize_server_models_ini
@@ -557,34 +590,11 @@ def _generate_service_file(dry_run: bool) -> None:
         if shutil.which("systemctl") and Path("/run/systemd/system").exists():
             systemd_dir = Path.home() / ".config" / "systemd" / "user"
             service_path = systemd_dir / "llama-server.service"
-            import shlex
-
-            has_api_key = bool(getattr(cfg, "api_key", ""))
-            srv_q = shlex.quote(str(server_bin)) if " " in str(server_bin) else str(server_bin)
-            ini_q = shlex.quote(str(server_models_ini)) if " " in str(server_models_ini) else str(server_models_ini)
-            def _render_unit(key_flag: str) -> str:
-                return (
-                    "[Unit]\n"
-                    "Description=llama.cpp Router Server for llama-mcp-bridge\n"
-                    "After=network.target\n\n"
-                    "[Service]\n"
-                    f"WorkingDirectory={cfg.workspace}\n"
-                    f"ExecStart={srv_q} --models-preset {ini_q} "
-                    f"--host {cfg.host} --port {cfg.port}{key_flag}\n"
-                    "Restart=on-failure\n\n"
-                    "[Install]\n"
-                    "WantedBy=default.target\n"
-                )
 
             if dry_run:
-                preview_flag = " --api-key <redacted>" if has_api_key else ""
-                print(f"[DRY-RUN] Would write {service_path}:\n{_render_unit(preview_flag)}")
+                preview = _render_systemd_unit(cfg, server_bin, server_models_ini, redact_api_key=True)
+                print(f"[DRY-RUN] Would write {service_path}:\n{preview}")
                 return
-            api_key_flag = (
-                f" --api-key {shlex.quote(cfg.api_key).replace('%', '%%').replace('$', '$$')}"
-                if has_api_key
-                else ""
-            )
             systemd_dir.mkdir(parents=True, exist_ok=True)
             service_path.touch(mode=0o600, exist_ok=True)
             try:
@@ -595,7 +605,8 @@ def _generate_service_file(dry_run: bool) -> None:
                     file=sys.stderr,
                 )
                 return
-            service_path.write_text(_render_unit(api_key_flag), encoding="utf-8")
+            unit_text = _render_systemd_unit(cfg, server_bin, server_models_ini, redact_api_key=False)
+            service_path.write_text(unit_text, encoding="utf-8")
             try:
                 subprocess.run(["systemctl", "--user", "daemon-reload"], check=True)
                 subprocess.run(["systemctl", "--user", "enable", "--now", "llama-server.service"], check=True)

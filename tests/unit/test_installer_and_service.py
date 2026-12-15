@@ -3403,6 +3403,44 @@ def test_uninstall_cross_platform_launchers_and_services(tmp_path: Path, monkeyp
     _uninstall_bridge(dry_run=False, yes=True, platform_override="freebsd14", home_override=bsd_home, env_override={})
     assert any(c[0] == ["crontab", "-"] and c[1] == "0 * * * * /usr/bin/true\n" for c in calls)
 
+    # Linux systemd unit cleanup (via explicit platform_override)
+    linux_home = tmp_path / "linux_home"
+    unit_file = linux_home / ".config" / "systemd" / "user" / "llama-server.service"
+    unit_file.parent.mkdir(parents=True)
+    unit_file.write_text("[Unit]\n", encoding="utf-8")
+    orig_exists = Path.exists
+
+    def _fake_systemd_exists(self: Path) -> bool:
+        if self == Path("/run/systemd/system"):
+            return True
+        return orig_exists(self)
+
+    monkeypatch.setattr("llama_mcp_bridge.service_install.shutil.which", lambda cmd: "/usr/bin/systemctl" if cmd == "systemctl" else None)
+    monkeypatch.setattr(Path, "exists", _fake_systemd_exists)
+    _uninstall_bridge(dry_run=False, yes=True, platform_override="linux", home_override=linux_home, env_override={})
+    assert not unit_file.exists()
+    assert any(c[0][:3] == ["systemctl", "--user", "disable"] for c in calls)
+    assert any(c[0] == ["systemctl", "--user", "daemon-reload"] for c in calls)
+
+
+def test_render_systemd_unit_redacts_and_escapes_cross_platform(tmp_path: Path) -> None:
+    """Verify _render_systemd_unit redacts API keys in preview and escapes % and $ cross-platform."""
+    from types import SimpleNamespace
+
+    from llama_mcp_bridge.service_install import _render_systemd_unit
+
+    cfg = SimpleNamespace(workspace=str(tmp_path), host="127.0.0.1", port=8080, api_key="s%c$ret")
+    preview = _render_systemd_unit(cfg, "/usr/bin/llama-server", tmp_path / "models.ini", redact_api_key=True)
+    assert "--api-key <redacted>" in preview
+    assert "s%c$ret" not in preview
+
+    real = _render_systemd_unit(cfg, "/usr/bin/llama-server", tmp_path / "models.ini", redact_api_key=False)
+    assert "s%%c$$ret" in real
+
+    cfg_no_key = SimpleNamespace(workspace=str(tmp_path), host="127.0.0.1", port=8080, api_key="")
+    plain = _render_systemd_unit(cfg_no_key, "/usr/bin/llama-server", tmp_path / "models.ini", redact_api_key=False)
+    assert "--api-key" not in plain
+
 
 def test_installer_verify_all_json_dry_run_service_and_bridge_ini_merge(
     monkeypatch: pytest.MonkeyPatch, tmp_path: Path, capsys: pytest.CaptureFixture[str]
