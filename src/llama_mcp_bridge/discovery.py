@@ -737,9 +737,9 @@ def _safe_which(tool: str) -> str | None:
 
 def detect_renderers() -> dict[str, str]:
     """Probe cross-OS PDF and SVG renderer binaries on PATH."""
-    pdf = next((tool for tool in _PDF_RENDERER_CHAIN if _safe_which(tool)), "none")
-    svg = next((tool for tool in _SVG_RENDERER_CHAIN if _safe_which(tool)), "none")
-    return {"pdf_renderer": pdf, "svg_renderer": svg}
+    from llama_mcp_bridge.builtin_tools import detect_builtin_renderers
+
+    return detect_builtin_renderers()
 
 
 @contextmanager
@@ -783,41 +783,10 @@ def render_ephemeral_images(
                     raise RuntimeError(
                         f"Missing system PDF renderer on PATH (checked: {', '.join(_PDF_RENDERER_CHAIN)})."
                     )
-                prefix = tmp_root / f"page_{idx}"
-                if tool == "pdftoppm":
-                    subprocess.run(
-                        [exe, "-png", "-r", "150", "-f", "1", "-l", str(max_pages), str(src), str(prefix)],
-                        check=True,
-                        capture_output=True,
-                    )
-                elif tool == "mutool":
-                    subprocess.run(
-                        [exe, "draw", "-r", "150", "-o", str(tmp_root / f"page_{idx}-%d.png"), str(src), f"1-{max_pages}"],
-                        check=True,
-                        capture_output=True,
-                    )
-                elif tool in {"gs", "gswin64c"}:
-                    subprocess.run(
-                        [
-                            exe,
-                            "-dNOPAUSE",
-                            "-dBATCH",
-                            "-sDEVICE=png16m",
-                            "-r150",
-                            "-dFirstPage=1",
-                            f"-dLastPage={max_pages}",
-                            f"-sOutputFile={tmp_root / f'page_{idx}-%d.png'}",
-                            str(src),
-                        ],
-                        check=True,
-                        capture_output=True,
-                    )
-                else:
-                    subprocess.run(
-                        [exe, "-density", "150", f"{src}[0-{max_pages - 1}]", str(tmp_root / f"page_{idx}-%d.png")],
-                        check=True,
-                        capture_output=True,
-                    )
+                from llama_mcp_bridge.builtin_tools import build_pdf_render_cmd, run_renderer_cmd
+
+                cmd = build_pdf_render_cmd(tool, exe, src, tmp_root, idx, max_pages=max_pages)
+                run_renderer_cmd(cmd)
                 out_pngs.extend(sorted(tmp_root.glob(f"page_{idx}*.png")))
             else:
                 tool = renderers["svg_renderer"]
@@ -827,16 +796,9 @@ def render_ephemeral_images(
                         f"Missing system SVG renderer on PATH (checked: {', '.join(_SVG_RENDERER_CHAIN)})."
                     )
                 out_png = tmp_root / f"svg_{idx}.png"
-                if tool == "rsvg-convert":
-                    subprocess.run([exe, "-f", "png", "-o", str(out_png), str(src)], check=True, capture_output=True)
-                elif tool == "inkscape":
-                    subprocess.run(
-                        [exe, str(src), "--export-type=png", f"--export-filename={out_png}"],
-                        check=True,
-                        capture_output=True,
-                    )
-                else:
-                    subprocess.run([exe, str(src), str(out_png)], check=True, capture_output=True)
+                from llama_mcp_bridge.builtin_tools import build_svg_render_cmd, run_renderer_cmd
+
+                run_renderer_cmd(build_svg_render_cmd(tool, exe, src, out_png))
                 if out_png.is_file():
                     out_pngs.append(out_png)
         yield out_pngs

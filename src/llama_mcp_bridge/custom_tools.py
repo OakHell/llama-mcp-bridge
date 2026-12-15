@@ -8,17 +8,58 @@ import os
 import re
 import shlex
 import subprocess
-from collections.abc import Callable, Mapping
+from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
 
+from llama_mcp_bridge.builtin_tools import is_shadow_blocked
 from llama_mcp_bridge.config import read_ini_safely
 from llama_mcp_bridge.hygiene import clean_mcp_output
 from llama_mcp_bridge.os_auth import verify_tools_registration
 
 _LOGGER = logging.getLogger("llama_mcp_bridge.custom_tools")
 VALID_PRESET_ACCESS_MODES = frozenset({"safe_by_default", "explicit_opt_in"})
+_ALLOWED_TOOL_INI_KEYS = frozenset(
+    {
+        "command",
+        "args_template",
+        "description",
+        "schema",
+        "timeout_sec",
+        "max_output_bytes",
+        "enabled",
+        "allow_write",
+        "allowed_presets",
+    }
+)
+_SHELL_BINARIES = frozenset(
+    {
+        "sh", "bash", "zsh", "fish", "dash", "ash", "ksh", "mksh", "csh", "tcsh",
+        "nu", "xonsh", "elvish", "ion", "oil", "osh", "ysh",
+        "cmd", "powershell", "pwsh",
+    }
+)
+_UNSAFE_BINARIES = frozenset(
+    {
+        "rm", "mv", "cp", "dd", "tee", "truncate", "chmod", "chown",
+        "sudo", "doas", "pkexec",
+        "curl", "wget", "nc", "ncat", "ssh", "scp", "rsync",
+    }
+)
+_UNSAFE_GIT_SUBCOMMANDS = frozenset({"push", "reset", "clean"})
+_INLINE_RUNNER_FLAGS: dict[str, frozenset[str]] = {
+    "python": frozenset({"-c"}),
+    "python3": frozenset({"-c"}),
+    "node": frozenset({"-e", "--eval"}),
+    "ruby": frozenset({"-e"}),
+    "perl": frozenset({"-e"}),
+    "pwsh": frozenset({"-c", "-command"}),
+    "powershell": frozenset({"-c", "-command"}),
+    "cmd": frozenset({"/c"}),
+}
+_PLACEHOLDER_RE = re.compile(r"\{([^{}]*)\}")
+_VALID_IDENT_RE = re.compile(r"^[A-Za-z_][A-Za-z0-9_]*$")
 
 _HARD_MAX_TIMEOUT_SEC = 60.0
 _HARD_MAX_OUTPUT_BYTES = 131072
@@ -202,6 +243,84 @@ def _parse_allowed_presets(raw_value: str, tool_name: str) -> tuple[str, ...]:
     return tuple(presets)
 
 
+def _validate_placeholders(args_template: Sequence[str], tool_name: str) -> None:
+    """Validate ``{placeholder}`` syntax across *args_template*."""
+    for token in args_template:
+        stripped = _PLACEHOLDER_RE.sub("", token)
+        if "{" in stripped or "}" in stripped:
+            raise CustomToolError(f"Malformed placeholder brace in tool '{tool_name}': {token!r}")
+        for match in _PLACEHOLDER_RE.finditer(token):
+            ident = match.group(1)
+            if not _VALID_IDENT_RE.match(ident):
+                raise CustomToolError(f"Invalid placeholder '{{{ident}}}' in tool '{tool_name}'.")
+
+
+def classify_tool_capability(command: str, args_template: Sequence[str] = ()) -> tuple[bool, list[str]]:
+    """Classify whether ``command`` + ``args_template`` is unsafe/write-capable.
+
+    Unwraps ``env``, ``busybox``, and Windows ``wsl`` / ``wsl.exe`` (blocking bare
+    interactive ``wsl`` without ``-e``/``--exec``/``--`` and recursively inspecting
+    the inner command).
+    """
+    reasons: list[str] = []
+    cmd_base = Path(command.strip()).name.lower().removesuffix(".exe")
+    args = list(args_template)
+
+    # Unwrap `env [KEY=VAL ...] <real_cmd> ...`
+    if cmd_base == "env":
+        idx = 0
+        while idx < len(args) and (args[idx].startswith("-") or "=" in args[idx]):
+            idx += 1
+        if idx < len(args):
+            return classify_tool_capability(args[idx], args[idx + 1 :])
+        return True, ["Bare 'env' invocation without target command."]
+
+    # Unwrap `busybox <applet> ...`
+    if cmd_base == "busybox" and args:
+        return classify_tool_capability(args[0], args[1:])
+
+    # Unwrap Windows `wsl` / `wsl.exe`
+    if cmd_base == "wsl":
+        exec_idx: int | None = None
+        for i, tok in enumerate(args):
+            if tok in ("-e", "--exec", "--"):
+                exec_idx = i
+                break
+        if exec_idx is None or exec_idx + 1 >= len(args):
+            raise CustomToolError(
+                "Bare/interactive 'wsl' invocation is blocked; specify an explicit execution flag "
+                "(-e, --exec, or --) followed by the inner command."
+            )
+        inner_cmd = args[exec_idx + 1]
+        inner_args = args[exec_idx + 2 :]
+        return classify_tool_capability(inner_cmd, inner_args)
+
+    if cmd_base in _SHELL_BINARIES:
+        reasons.append(f"Invokes shell '{cmd_base}'")
+
+    runner_flags = _INLINE_RUNNER_FLAGS.get(cmd_base)
+    if runner_flags:
+        for tok in args:
+            if tok.lower() in runner_flags:
+                reasons.append(f"Invokes inline code runner '{cmd_base} {tok}'")
+                break
+
+    if cmd_base in _UNSAFE_BINARIES:
+        reasons.append(f"Invokes mutating/network/privilege binary '{cmd_base}'")
+
+    if cmd_base == "git":
+        for tok in args:
+            if not tok.startswith("-"):
+                if tok.lower() in _UNSAFE_GIT_SUBCOMMANDS:
+                    reasons.append(f"Invokes mutating git subcommand 'git {tok.lower()}'")
+                break
+
+    if any(tok in (">", ">>") or tok.startswith((">", ">>")) for tok in args):
+        reasons.append("Contains shell redirection operator ('>' / '>>')")
+
+    return bool(reasons), reasons
+
+
 def load_custom_tools(
     tools_ini: Path,
     *,
@@ -210,6 +329,7 @@ def load_custom_tools(
     state_dir: Path | None = None,
     enterprise_mode: bool = False,
     require_policy: bool = False,
+    enforce_capability: bool = False,
 ) -> dict[str, CustomToolSpec]:
     """Load ``[tool:<name>]`` definitions from *tools_ini*."""
     if not tools_ini.is_file():
@@ -260,11 +380,21 @@ def load_custom_tools(
         name = section[5:].strip()
         if not name:
             continue
+        if enforce_capability or require_policy:
+            unknown_keys = [k for k in cp.options(section) if k.lower() not in _ALLOWED_TOOL_INI_KEYS]
+            if unknown_keys:
+                raise CustomToolError(
+                    f"Unknown key(s) in [tool:{name}]: {', '.join(sorted(unknown_keys))}."
+                )
         raw_cmd = cp.get(section, "command", fallback="").strip()
         if not raw_cmd:
             continue
+        blocked, block_reason = is_shadow_blocked(name, raw_cmd)
+        if blocked:
+            raise CustomToolError(block_reason)
         raw_args = cp.get(section, "args_template", fallback="").strip()
         args_tpl = tuple(shlex.split(raw_args)) if raw_args else ()
+        _validate_placeholders(args_tpl, name)
         raw_schema = cp.get(section, "schema", fallback="{}").strip()
         try:
             schema = json.loads(raw_schema) if raw_schema else {}
@@ -273,6 +403,14 @@ def load_custom_tools(
         timeout_sec = min(_HARD_MAX_TIMEOUT_SEC, max(1.0, cp.getfloat(section, "timeout_sec", fallback=15.0)))
         max_bytes = min(_HARD_MAX_OUTPUT_BYTES, max(256, cp.getint(section, "max_output_bytes", fallback=32768)))
         allowed_presets = _parse_allowed_presets(cp.get(section, "allowed_presets", fallback=""), name)
+        allow_write = cp.getboolean(section, "allow_write", fallback=False)
+        if enforce_capability or require_policy:
+            is_unsafe, unsafe_reasons = classify_tool_capability(raw_cmd, args_tpl)
+            if is_unsafe and not allow_write:
+                raise CustomToolError(
+                    f"Tool '{name}' is classified as unsafe/write-capable "
+                    f"({'; '.join(unsafe_reasons)}) and requires 'allow_write = true'."
+                )
         tools[name] = CustomToolSpec(
             name=name,
             command=raw_cmd,
@@ -282,7 +420,7 @@ def load_custom_tools(
             timeout_sec=timeout_sec,
             max_output_bytes=max_bytes,
             enabled=cp.getboolean(section, "enabled", fallback=False),
-            allow_write=cp.getboolean(section, "allow_write", fallback=False),
+            allow_write=allow_write,
             allowed_presets=allowed_presets,
         )
     return tools
@@ -351,8 +489,19 @@ def _truncate_utf8(text: str, max_bytes: int) -> tuple[str, bool]:
 class CustomToolRegistry:
     """Three-gate default-deny registry and sandboxed executor for custom tools."""
 
-    def __init__(self, tools: Mapping[str, CustomToolSpec] | None = None) -> None:
+    def __init__(
+        self,
+        tools: Mapping[str, CustomToolSpec] | None = None,
+        *,
+        tools_ini: Path | None = None,
+        state_dir: Path | None = None,
+        enterprise_mode: bool = False,
+    ) -> None:
         self.tools: dict[str, CustomToolSpec] = dict(tools or {})
+        self._tools_ini = tools_ini
+        self._state_dir = state_dir
+        self._enterprise_mode = enterprise_mode
+        self._approved_unsafe_tools: set[str] = set()
 
     def execute(
         self,
@@ -362,6 +511,8 @@ class CustomToolRegistry:
         workspace_root: Path,
         global_enabled: bool = False,
         runtime_opt_in: bool = False,
+        model_initiated: bool = False,
+        consent_fn: Callable[[str, list[str]], bool] | None = None,
     ) -> dict[str, Any]:
         """Execute *name* under three-gate default-deny and ``shell=False`` isolation."""
         if name not in self.tools:
@@ -373,6 +524,33 @@ class CustomToolRegistry:
             raise CustomToolError(
                 f"Custom tool '{name}' is disabled (requires global_enabled=True, tool enabled=True, and runtime_opt_in=True)."
             )
+
+        # In-memory runtime verification against registered tools.ini digest + structural check
+        if self._tools_ini is not None:
+            reg_ok, reg_msg = verify_tools_registration(
+                self._tools_ini,
+                self._state_dir or self._tools_ini.parent,
+                enterprise_mode=self._enterprise_mode,
+            )
+            if not reg_ok:
+                raise CustomToolError(
+                    f"Runtime verification failed for '{name}': {reg_msg} "
+                    "Run 'llama-mcp-tools register' to re-authorise tools.ini."
+                )
+        _validate_placeholders(spec.args_template, name)
+        is_unsafe, unsafe_reasons = classify_tool_capability(spec.command, spec.args_template)
+        if is_unsafe and not spec.allow_write:
+            raise CustomToolError(
+                f"Custom tool '{name}' is unsafe/write-capable ({'; '.join(unsafe_reasons)}) "
+                "and lacks 'allow_write = true'."
+            )
+        if model_initiated and (spec.allow_write or is_unsafe) and name not in self._approved_unsafe_tools:
+            if consent_fn is None or not consent_fn(name, unsafe_reasons):
+                raise CustomToolError(
+                    f"Model-initiated execution of unsafe/write-capable tool '{name}' "
+                    "requires explicit runtime consent."
+                )
+            self._approved_unsafe_tools.add(name)
 
         # Gate 3: Schema, path containment & flag-injection validation
         safe_args = validate_tool_arguments(spec, arguments, workspace_root)

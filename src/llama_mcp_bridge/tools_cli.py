@@ -13,6 +13,7 @@ from llama_mcp_bridge.config import load_config, read_ini_safely, write_ini_atom
 from llama_mcp_bridge.custom_tools import (
     VALID_PRESET_ACCESS_MODES,
     CustomToolError,
+    classify_tool_capability,
     load_custom_tools,
 )
 from llama_mcp_bridge.os_auth import (
@@ -170,6 +171,11 @@ def _build_tools_cli_parser() -> argparse.ArgumentParser:
                 action="store_true",
                 help="Keep legacy tools = ... keys in models.ini after migrating them to tools.ini.",
             )
+            sp.add_argument(
+                "--accept-unsafe",
+                action="store_true",
+                help="Explicitly acknowledge unsafe/write-capable tools during non-interactive registration.",
+            )
             sp.add_argument("--models-ini", type=str, default=None, help="Override path to models.ini.")
         sp.add_argument("--json", action="store_true", help="Emit machine-readable JSON output.")
         sp.add_argument("--tools-ini", type=str, default=None, help="Override path to tools.ini.")
@@ -216,7 +222,7 @@ def main(argv: list[str] | None = None) -> int:
             keep_models_tools=bool(getattr(args, "keep_models_tools", False)),
         )
         try:
-            load_custom_tools(tools_ini, require_policy=True)
+            loaded_specs = load_custom_tools(tools_ini, require_policy=True, enforce_capability=True)
         except CustomToolError as exc:
             _emit_tools_cli_output(
                 {"ok": False, "action": "register", "error": str(exc)},
@@ -224,6 +230,43 @@ def main(argv: list[str] | None = None) -> int:
                 text=f"Validation failed: {exc}",
             )
             return 1
+        unsafe_flagged: list[tuple[str, list[str]]] = []
+        for t_name, t_spec in sorted(loaded_specs.items()):
+            if not t_spec.enabled:
+                continue
+            is_u, u_reasons = classify_tool_capability(t_spec.command, t_spec.args_template)
+            if is_u or t_spec.allow_write:
+                unsafe_flagged.append((t_name, u_reasons or ["allow_write = true"]))
+        if unsafe_flagged and not getattr(args, "accept_unsafe", False):
+            if bool(getattr(sys.stdin, "isatty", lambda: False)()):
+                prompt_stream = sys.stderr if args.json else sys.stdout
+                print("WARNING: The following enabled tools are classified as unsafe/write-capable:", file=prompt_stream)
+                for t_name, u_reasons in unsafe_flagged:
+                    print(f"  - {t_name}: {'; '.join(u_reasons)}", file=prompt_stream)
+                try:
+                    ack = input("Type 'I ACCEPT UNSAFE TOOLS' to continue: ").strip()
+                except (EOFError, KeyboardInterrupt):
+                    ack = ""
+                if ack != "I ACCEPT UNSAFE TOOLS":
+                    msg = "Unsafe tool registration aborted: confirmation phrase not accepted."
+                    _emit_tools_cli_output(
+                        {"ok": False, "action": "register", "error": msg},
+                        as_json=args.json,
+                        text=msg,
+                    )
+                    return 1
+            else:
+                names = ", ".join(n for n, _ in unsafe_flagged)
+                msg = (
+                    f"Unsafe/write-capable tool(s) detected ({names}); "
+                    "pass --accept-unsafe or confirm interactively in a TTY."
+                )
+                _emit_tools_cli_output(
+                    {"ok": False, "action": "register", "error": msg},
+                    as_json=args.json,
+                    text=f"Error: {msg}",
+                )
+                return 1
         ok_auth, auth_msg = verify_human_os_auth(
             gui_mode=bool(getattr(args, "gui_auth", False)),
             reason=f"Register custom tools in {tools_ini}",

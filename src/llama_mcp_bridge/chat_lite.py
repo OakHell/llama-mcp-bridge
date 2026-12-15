@@ -1234,7 +1234,12 @@ def _load_scoped_tools(
         for name, spec in all_tools.items()
         if spec.enabled and (allow_set is None or name in allow_set)
     }
-    return CustomToolRegistry(scoped)
+    return CustomToolRegistry(
+        scoped,
+        tools_ini=ini_path,
+        state_dir=ini_path.parent,
+        enterprise_mode=bool(getattr(cfg, "enterprise_mode", False)),
+    )
 
 
 def _build_openai_tools(registry: Any) -> list[dict[str, Any]]:

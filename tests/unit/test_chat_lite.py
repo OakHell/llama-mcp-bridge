@@ -805,11 +805,13 @@ def test_chat_scoped_tools_cli_and_model_tool_loop(
         f"command = {sys.executable}\n"
         'args_template = -c "print(\'hello_tool\')"\n'
         "description = Echo test\n"
+        "allow_write = true\n"
         "enabled = true\n"
         "\n"
         "[tool:hidden_tool]\n"
         f"command = {sys.executable}\n"
         'args_template = -c "print(\'should_not_run\')"\n'
+        "allow_write = true\n"
         "enabled = true\n",
         encoding="utf-8",
     )
@@ -903,6 +905,7 @@ def test_chat_tui_tool_slash_and_shell_commands(
         f"command = {sys.executable}\n"
         'args_template = -c "print(\'pong_ok\')"\n'
         "description = Ping tool\n"
+        "allow_write = true\n"
         "enabled = true\n",
         encoding="utf-8",
     )

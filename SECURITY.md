@@ -38,7 +38,7 @@ We aim to acknowledge reports within 72 hours and provide a remediation timeline
 
 ### Optional Custom Tools (`custom_tools.py`)
 - **Agency-Free Defaults:** Core MCP tools (`ask_preset`, `search_files`) do not expose shell execution or function-calling to local models.
-- **Three-Gate `tools.ini` Containment:** Optional `tools.ini` (`examples/tools.example.ini`) is uncurated and enforces three-gate opt-in (`[custom_tools] enabled = true`, per-tool `enabled = true`, and explicit runtime `enable_custom_tools=True`), `shell=False` execution, stripped secret environment variables, and canonical `resolve_sandbox_path()` containment.
+- **Three-Gate `tools.ini` Containment & Capability Linting:** Optional `tools.ini` (`examples/tools.example.ini`) is uncurated and enforces three-gate opt-in (`[tools] custom_tools_enabled = true`, per-tool `enabled = true`, and explicit runtime opt-in), `shell=False` execution, stripped secret environment variables, canonical `resolve_sandbox_path()` containment, built-in curated tool/renderer shadow blocking (`builtin_tools.py`), static shell/inline-runner/WSL recursive capability classification (requiring `allow_write = true` + typed confirmation on `llama-mcp-tools register`), in-memory digest re-verification before execution, and session-cached runtime consent for model-initiated unsafe tool calls.
 
 ### Multi-Tenant & Audit Hardening
 - `resolve_tenant_workspace` rejects symlinks before `chmod 0o700`, and `AuditLogger` stores 16-char SHA-256 hashes of `files_accessed` paths.
