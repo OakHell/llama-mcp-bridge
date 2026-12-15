@@ -918,6 +918,39 @@ def test_rtx_spark_unified_memory_windows_arm64(monkeypatch: pytest.MonkeyPatch)
     assert rtx_spark[1] == pytest.approx(83.2, rel=0.01)
 
 
+def test_probe_system_ram_gb_host_positive() -> None:
+    """_probe_system_ram_gb returns positive host RAM GiB on all supported OSes."""
+    from llama_mcp_bridge import hardware
+
+    assert hardware._probe_system_ram_gb() > 0.0
+
+
+@pytest.mark.skipif(sys.platform != "win32", reason="Windows-only GlobalMemoryStatusEx RAM probe")
+def test_probe_system_ram_gb_windows_global_memory_status() -> None:
+    from llama_mcp_bridge import hardware
+
+    assert hardware._probe_system_ram_gb() > 0.0
+
+
+@pytest.mark.skipif(
+    not sys.platform.startswith(("freebsd", "openbsd", "netbsd")),
+    reason="BSD-only sysctl hw.physmem RAM probe",
+)
+def test_probe_system_ram_gb_bsd_sysctl_fallback(monkeypatch: pytest.MonkeyPatch) -> None:
+    from types import SimpleNamespace
+
+    from llama_mcp_bridge import hardware
+
+    with (
+        patch("os.sysconf", side_effect=OSError("no sysconf")),
+        patch(
+            "llama_mcp_bridge.hardware.subprocess.run",
+            return_value=SimpleNamespace(returncode=0, stdout=f"{16 * 1024**3}\n"),
+        ),
+    ):
+        assert hardware._probe_system_ram_gb() == pytest.approx(16.0, rel=0.01)
+
+
 def test_gguf_array_nesting_depth_limit() -> None:
     """Verify _skip_value and _read_value reject GGUF arrays nested deeper than 8 levels."""
     import io

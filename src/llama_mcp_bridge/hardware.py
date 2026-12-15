@@ -134,6 +134,32 @@ def _probe_system_ram_gb() -> float:
     import os
     import sys
 
+    if sys.platform == "win32":
+        import ctypes
+
+        class _MEMORYSTATUSEX(ctypes.Structure):
+            _fields_ = [
+                ("dwLength", ctypes.c_ulong),
+                ("dwMemoryLoad", ctypes.c_ulong),
+                ("ullTotalPhys", ctypes.c_ulonglong),
+                ("ullAvailPhys", ctypes.c_ulonglong),
+                ("ullTotalPageFile", ctypes.c_ulonglong),
+                ("ullAvailPageFile", ctypes.c_ulonglong),
+                ("ullTotalVirtual", ctypes.c_ulonglong),
+                ("ullAvailVirtual", ctypes.c_ulonglong),
+                ("ullAvailExtendedVirtual", ctypes.c_ulonglong),
+            ]
+
+        try:
+            mem = _MEMORYSTATUSEX()
+            mem.dwLength = ctypes.sizeof(_MEMORYSTATUSEX)
+            kernel32 = getattr(getattr(ctypes, "windll", None), "kernel32", None)
+            if kernel32 is not None and kernel32.GlobalMemoryStatusEx(ctypes.byref(mem)) and mem.ullTotalPhys > 0:
+                return float(mem.ullTotalPhys) / (1024**3)
+        except (OSError, AttributeError, ValueError):
+            pass
+        return 0.0
+
     if os.name == "posix":
         try:
             sysconf_names = getattr(os, "sysconf_names", ())
@@ -149,6 +175,19 @@ def _probe_system_ram_gb() -> float:
                         kb = float(ln.split()[1])
                         return kb / (1024**2)
         except (OSError, ValueError):
+            pass
+    if sys.platform.startswith(("freebsd", "openbsd", "netbsd")):
+        try:
+            res = subprocess.run(
+                ["sysctl", "-n", "hw.physmem"],
+                check=False,
+                capture_output=True,
+                text=True,
+                timeout=5,
+            )
+            if res.returncode == 0 and res.stdout.strip():
+                return int(res.stdout.strip()) / (1024**3)
+        except (OSError, subprocess.SubprocessError, ValueError):
             pass
     return 0.0
 
