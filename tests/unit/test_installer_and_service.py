@@ -92,8 +92,10 @@ def test_macos_release_asset_mapping():
     assert _macos_release_asset("x86_64") == "macos-x64"
 
 @pytest.mark.skipif(sys.platform != "darwin", reason="macOS-only launchd plist generation")
-def test_macos_launchd_plist_valid_xml(tmp_path: Path, monkeypatch):
+def test_macos_launchd_plist_valid_xml(tmp_path: Path, monkeypatch, capsys):
     monkeypatch.setenv("LLAMA_MCP_HOME", str(tmp_path))
+    _generate_service_file(dry_run=True)
+    assert "[DRY-RUN] Would write" in capsys.readouterr().out
     _generate_service_file(dry_run=False)
 
     plist_path = tmp_path / "com.llama-server.plist"
@@ -238,10 +240,12 @@ def test_bridge_example_ini_parity(monkeypatch, tmp_path: Path):
     assert cfg.request_timeout_s == 90
 
 @pytest.mark.skipif(sys.platform != "win32", reason="Windows-only schtasks service generation")
-def test_windows_service_bat_and_schtasks(monkeypatch, tmp_path: Path):
+def test_windows_service_bat_and_schtasks(monkeypatch, tmp_path: Path, capsys):
     from llama_mcp_bridge.installer import _generate_service_file
 
     monkeypatch.setenv("LLAMA_MCP_HOME", str(tmp_path))
+    _generate_service_file(dry_run=True)
+    assert "[DRY-RUN] Would write" in capsys.readouterr().out
     with patch("llama_mcp_bridge.installer.subprocess.run") as mock_run:
         _generate_service_file(dry_run=False)
 
@@ -3386,6 +3390,8 @@ def test_uninstall_cross_platform_launchers_and_services(tmp_path: Path, monkeyp
     ico.parent.mkdir(parents=True)
     lnk.write_bytes(b"lnk")
     ico.write_bytes(b"ico")
+    bat_file = ws / "start-llama-server.bat"
+    bat_file.write_text("@echo off\n", encoding="utf-8")
     _uninstall_bridge(
         dry_run=False,
         yes=True,
@@ -3395,6 +3401,7 @@ def test_uninstall_cross_platform_launchers_and_services(tmp_path: Path, monkeyp
     )
     assert not lnk.exists()
     assert not ico.exists()
+    assert not bat_file.exists()
     assert any(c[0][:4] == ["schtasks", "/Delete", "/TN", "llama-mcp-bridge"] for c in calls)
 
     # FreeBSD crontab
@@ -3564,3 +3571,176 @@ def test_generate_service_file_redacts_api_key_on_dry_run_and_escapes_dollar_on_
     unit_text = (fake_home / ".config" / "systemd" / "user" / "llama-server.service").read_text(encoding="utf-8")
     assert "--api-key" in unit_text
     assert "sec$$ret" in unit_text
+
+
+def test_service_install_archive_flatten_path_size_and_crontab_edges(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Cover _extract_archive, _find_llama_server, _flatten_extracted_dir, _path_size_bytes, and _strip_crontab_entries."""
+    import io
+    import tarfile
+    import zipfile
+    from types import SimpleNamespace
+
+    from llama_mcp_bridge.service_install import (
+        _extract_archive,
+        _find_llama_server,
+        _flatten_extracted_dir,
+        _path_size_bytes,
+        _strip_crontab_entries,
+    )
+
+    dest = tmp_path / "extract_dest"
+    dest.mkdir()
+
+    # 1. _extract_archive: zip max_entries exceeded
+    z_many = tmp_path / "many.zip"
+    with zipfile.ZipFile(z_many, "w") as zf:
+        zf.writestr("a.txt", "1")
+        zf.writestr("b.txt", "2")
+    with pytest.raises(ValueError, match="entry count"):
+        _extract_archive(z_many, dest, max_entries=1)
+
+    # 2. _extract_archive: zip symlink escaping dest_dir
+    z_sym = tmp_path / "sym.zip"
+    with zipfile.ZipFile(z_sym, "w") as zf:
+        zi = zipfile.ZipInfo("escape_link")
+        zi.external_attr = (0o120777 << 16)
+        zf.writestr(zi, "../../etc/passwd")
+    with pytest.raises(ValueError, match="Unsafe zip symlink"):
+        _extract_archive(z_sym, dest)
+
+    # 3. _extract_archive: tar max_entries and max_bytes exceeded
+    t_many = tmp_path / "many.tar.gz"
+    with tarfile.open(t_many, "w:gz") as tf:
+        for name, data in (("a.txt", b"12345"), ("b.txt", b"67890")):
+            ti = tarfile.TarInfo(name)
+            ti.size = len(data)
+            tf.addfile(ti, io.BytesIO(data))
+    with pytest.raises(ValueError, match="entry count"):
+        _extract_archive(t_many, dest, max_entries=1)
+    with pytest.raises(ValueError, match="uncompressed size"):
+        _extract_archive(t_many, dest, max_bytes=4)
+
+    # 4. _extract_archive: unsupported archive format
+    bad_arch = tmp_path / "archive.rar"
+    bad_arch.write_bytes(b"rar")
+    with pytest.raises(ValueError, match="Unsupported archive format"):
+        _extract_archive(bad_arch, dest)
+
+    # 5. _find_llama_server: returns workspace/bin/<exe> when configured_bin is empty
+    ws = tmp_path / "ws_bin"
+    exe_name = "llama-server.exe" if sys.platform == "win32" else "llama-server"
+    local_bin = ws / "bin" / exe_name
+    local_bin.parent.mkdir(parents=True)
+    local_bin.write_bytes(b"bin")
+    assert _find_llama_server(ws, "") == local_bin
+
+    # 6. _flatten_extracted_dir: replaces pre-existing destination file and directory
+    flat_root = tmp_path / "flat"
+    nested = flat_root / "inner"
+    (nested / "sub").mkdir(parents=True)
+    (nested / "sub" / "new.txt").write_text("new", encoding="utf-8")
+    (nested / "item.txt").write_text("fresh", encoding="utf-8")
+    (nested / "target.bin").write_bytes(b"bin")
+    # Pre-existing directory and file at flat_root
+    (flat_root / "sub").mkdir()
+    (flat_root / "sub" / "old.txt").write_text("old", encoding="utf-8")
+    (flat_root / "item.txt").write_text("stale", encoding="utf-8")
+    _flatten_extracted_dir(flat_root, "target.bin")
+    assert (flat_root / "item.txt").read_text(encoding="utf-8") == "fresh"
+    assert (flat_root / "sub" / "new.txt").is_file()
+
+    # 7. _path_size_bytes: missing path and lstat OSError on file & dir entry
+    assert _path_size_bytes(tmp_path / "does_not_exist") == 0
+    f_stat = tmp_path / "f_stat.txt"
+    f_stat.write_text("hello", encoding="utf-8")
+    with (
+        patch.object(Path, "is_symlink", return_value=False),
+        patch.object(Path, "is_file", return_value=True),
+        patch.object(Path, "lstat", side_effect=OSError("stat err")),
+    ):
+        assert _path_size_bytes(f_stat) == 0
+    with (
+        patch.object(Path, "is_symlink", return_value=False),
+        patch.object(Path, "is_file", return_value=False),
+        patch.object(Path, "is_dir", return_value=True),
+        patch.object(Path, "lstat", side_effect=OSError("stat err")),
+    ):
+        assert _path_size_bytes(tmp_path) == 0
+
+    # 8. _strip_crontab_entries: no bridge entries and sole entry -> crontab -r
+    cron_calls: list[list[str]] = []
+
+    def _fake_cron_none(cmd: list[str], **_kw: object) -> SimpleNamespace:
+        cron_calls.append(list(cmd))
+        return SimpleNamespace(returncode=0, stdout="0 * * * * /usr/bin/true\n")
+
+    monkeypatch.setattr("llama_mcp_bridge.service_install.subprocess.run", _fake_cron_none)
+    assert _strip_crontab_entries(dry_run=False) == []
+
+    def _fake_cron_sole(cmd: list[str], **_kw: object) -> SimpleNamespace:
+        cron_calls.append(list(cmd))
+        return SimpleNamespace(returncode=0, stdout="@reboot /bin/x # llama-mcp-bridge\n")
+
+    monkeypatch.setattr("llama_mcp_bridge.service_install.subprocess.run", _fake_cron_sole)
+    assert _strip_crontab_entries(dry_run=False) == ["crontab:@reboot"]
+    assert ["crontab", "-r"] in cron_calls
+
+
+def test_uninstall_bridge_json_confirm_stop_error_and_gui_cleanup(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    """Cover _collect_transient_paths logs/, --json abort/complete, Confirm.ask cancel, stop OSError, and GUI cleanup."""
+    from types import SimpleNamespace
+
+    from llama_mcp_bridge.service_install import _uninstall_bridge
+
+    ws = tmp_path / "ws_un"
+    (ws / "models").mkdir(parents=True)
+    (ws / "logs").mkdir(parents=True)
+    (ws / "logs" / "app.log").write_text("log", encoding="utf-8")
+    (ws / "models.ini").write_text("", encoding="utf-8")
+    cfg = SimpleNamespace(workspace=str(ws), models_dir=str(ws / "models"), models_ini=str(ws / "models.ini"))
+
+    monkeypatch.setattr("llama_mcp_bridge.service_install.load_config", lambda: cfg)
+    monkeypatch.setattr("llama_mcp_bridge.service_install.unregister_global_workspace", lambda **_kw: False)
+    monkeypatch.setattr("llama_mcp_bridge.service_install._cleanup_harness_mcp_configs", lambda dry_run=False: [])
+    monkeypatch.setattr("llama_mcp_bridge.service_install.remove_installed_skills", lambda **_kw: [])
+
+    # 1. Non-TTY with json_output=True -> aborted JSON
+    monkeypatch.setattr("sys.stdin.isatty", lambda: False)
+    res_nontty = _uninstall_bridge(dry_run=False, yes=False, json_output=True, home_override=tmp_path)
+    assert res_nontty["aborted"] is True
+    assert json.loads(capsys.readouterr().out)["aborted"] is True
+    assert any(p.endswith("app.log") for p in res_nontty["removed_paths"])
+
+    # 2. Interactive TTY Confirm.ask=False (both text and json_output=True)
+    monkeypatch.setattr("sys.stdin.isatty", lambda: True)
+    with patch("llama_mcp_bridge.service_install.Confirm.ask", return_value=False):
+        res_cancel_txt = _uninstall_bridge(dry_run=False, yes=False, json_output=False, home_override=tmp_path)
+        assert res_cancel_txt["aborted"] is True
+        assert "Uninstall cancelled." in capsys.readouterr().out
+
+        res_cancel_json = _uninstall_bridge(dry_run=False, yes=False, json_output=True, home_override=tmp_path)
+        assert res_cancel_json["aborted"] is True
+        assert json.loads(capsys.readouterr().out)["aborted"] is True
+
+    # 3. yes=True with stop() raising OSError, llama-mcp-gui present, and json_output=True
+    sub_calls: list[list[str]] = []
+    monkeypatch.setattr(
+        "llama_mcp_bridge.service_install.LlamaSupervisor.stop",
+        lambda _self: (_ for _ in ()).throw(OSError("stop failed")),
+    )
+    monkeypatch.setattr(
+        "llama_mcp_bridge.service_install.shutil.which",
+        lambda cmd: "/usr/bin/llama-mcp-gui" if cmd == "llama-mcp-gui" else None,
+    )
+    monkeypatch.setattr(
+        "llama_mcp_bridge.service_install.subprocess.run",
+        lambda cmd, **_kw: (sub_calls.append(list(cmd)), SimpleNamespace(returncode=0, stdout=""))[1],
+    )
+    res_done = _uninstall_bridge(dry_run=False, yes=True, json_output=True, home_override=tmp_path)
+    assert res_done["aborted"] is False
+    assert json.loads(capsys.readouterr().out)["aborted"] is False
+    assert ["llama-mcp-gui", "--uninstall-desktop"] in sub_calls
