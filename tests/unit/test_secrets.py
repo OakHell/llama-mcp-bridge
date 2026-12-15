@@ -466,3 +466,78 @@ def test_prepare_secret_request_propagates_oversized_file_value_error(tmp_path: 
     big.write_bytes(b"x" * (2 * 1024 * 1024 + 16))
     with pytest.raises(ValueError, match="2 MiB"):
         prepare_secret_request(secret_slices=None, file_paths=[str(big)])
+
+
+def test_secrets_all_edge_branches_and_loopback_url(tmp_path: Path) -> None:
+    """Cover edge branches in slice parsing, vault extraction/redaction, entropy, and is_loopback_url."""
+    from unittest.mock import patch
+
+    from llama_mcp_bridge.secrets import (
+        SecretVault,
+        _derive_variants,
+        _shannon_entropy,
+        format_secrets_context,
+        is_loopback_url,
+        load_secret_slice,
+        parse_secret_slice_spec,
+        prepare_secret_request,
+    )
+
+    with pytest.raises(ValueError, match="empty"):
+        parse_secret_slice_spec("   ")
+    with pytest.raises(ValueError, match="Invalid line range"):
+        parse_secret_slice_spec("a.env:5-2")
+
+    f = tmp_path / "sample.txt"
+    f.write_text("hello\n", encoding="utf-8")
+    with patch("pathlib.Path.is_file", return_value=False), pytest.raises(FileNotFoundError, match="regular file"):
+        load_secret_slice(f)
+    with patch("llama_mcp_bridge.secrets.os.access", return_value=False), pytest.raises(PermissionError):
+        load_secret_slice(f)
+
+    assert _derive_variants("") == []
+    assert "https://user@host/path" in _derive_variants("https://user@host/path")
+    assert "https://user:ab@host/path" in _derive_variants("https://user:ab@host/path")
+
+    vault = SecretVault()
+    assert vault.redact("hello") == "hello"
+    t1 = vault.register_value("dupSecret12345")
+    assert vault.register_value("dupSecret12345") == t1
+    assert vault.tokens() == [t1]
+    assert SecretVault._split_inline_comment("   ") == ("", "")
+    assert SecretVault._split_inline_comment("// cmt") == ("", "cmt")
+    assert SecretVault._split_inline_comment('KEY="a\'b"') == ('KEY="a\'b"', "")
+    assert SecretVault._split_inline_comment("KEY=val // inline") == ("KEY=val", "inline")
+
+    assert vault._extract_segment('{"k": ""}', allow_raw_fallback=True) == []
+    assert vault._extract_segment('EMPTY_KEY=""', allow_raw_fallback=True) == []
+    assert len(vault._extract_segment("my.key = SecretVal12345", allow_raw_fallback=True)) == 1
+    assert vault._extract_segment('my.key = ""', allow_raw_fallback=True) == []
+    vault.register_text("-----BEGIN KEY-----\nabc\n-----END KEY-----")
+
+    empty_vault = SecretVault()
+    empty_vault.register_value("")
+    assert empty_vault.redact("hello") == "hello"
+    assert _shannon_entropy("") == 0.0
+    assert format_secrets_context(vault, []) == ""
+
+    # prepare_secret_request with missing file and OSError on load_secret_slice
+    _, _, kept1, _, _, _ = prepare_secret_request(file_paths=[str(tmp_path / "missing.txt")])
+    assert kept1 == [str(tmp_path / "missing.txt")]
+    with patch("llama_mcp_bridge.secrets.load_secret_slice", side_effect=OSError("io err")):
+        _, _, kept2, _, _, _ = prepare_secret_request(file_paths=[str(f)])
+    assert kept2 == [str(f)]
+
+    # is_loopback_url edge cases
+    assert is_loopback_url("") is False
+    assert is_loopback_url("http://localhost:8080") is True
+    with patch("socket.getaddrinfo", side_effect=OSError("dns fail")):
+        assert is_loopback_url("http://local.test:8080") is False
+    with patch("socket.getaddrinfo", return_value=[]):
+        assert is_loopback_url("http://local.test:8080") is False
+    with patch("socket.getaddrinfo", return_value=[(2, 1, 6, "", ("127.0.0.1", 0))]):
+        assert is_loopback_url("http://local.test:8080") is True
+    with patch("socket.getaddrinfo", return_value=[(2, 1, 6, "", ("10.0.0.1", 0))]):
+        assert is_loopback_url("http://local.test:8080") is False
+    with patch("socket.getaddrinfo", return_value=[(2, 1, 6, "", ("not-an-ip", 0))]):
+        assert is_loopback_url("http://local.test:8080") is False

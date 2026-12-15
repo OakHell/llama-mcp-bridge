@@ -47,6 +47,13 @@
       "subcommands": ["init-chain", "verify-chain", "audit-rewind", "set-integrity-mode"],
       "flags": ["--ledger", "--ratchet", "--signing-key", "--break-glass-reset-integrity", "--recovery-token"],
       "exit_codes": {"0": "success", "1": "verification or policy failure"}
+    },
+    "llama-mcp-tools": {
+      "entrypoint": "llama_mcp_bridge.tools_cli:main",
+      "non_interactive": false,
+      "subcommands": ["register", "verify", "status"],
+      "flags": ["--gui-auth", "--json", "--tools-ini", "--bridge-ini", "--state-dir"],
+      "exit_codes": {"0": "success", "1": "authorisation or verification failure"}
     }
   },
   "http_endpoints": {

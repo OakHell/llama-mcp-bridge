@@ -22,6 +22,10 @@ ALLOWED_SIMILAR_FUNCTIONS: frozenset[tuple[str, str]] = frozenset(
         ("llama_mcp_bridge.hygiene:mask", "llama_mcp_bridge.hygiene:unmask"),
         # Distinct session lifecycle operations
         ("llama_mcp_bridge.chat_lite:delete_session", "llama_mcp_bridge.chat_lite:reset_session"),
+        (
+            "llama_mcp_bridge.os_auth:verify_tools_registration",
+            "llama_mcp_bridge.os_auth:write_tools_registration",
+        ),
     }
 )
 

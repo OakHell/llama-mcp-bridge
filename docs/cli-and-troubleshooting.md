@@ -71,6 +71,15 @@ Enterprise integrity ledger and anti-downgrade ratchet administration.
 | `--break-glass-reset-integrity` | Emergency ratchet reset (interactive TTY or `--recovery-token <token>`) |
 | `--json` | Emit machine-readable JSON output |
 
+### `llama-mcp-tools`
+Human-authenticated registration and HMAC-SHA256 verification for custom `tools.ini`.
+
+| Subcommand / Flag | Description |
+| :--- | :--- |
+| `register [--gui-auth] [--json]` | Verify human presence via native OS auth, write registration digest, and enable `[tools] custom_tools_enabled = true` |
+| `verify [--json]` | Verify `tools.ini` against its stored opaque HMAC-SHA256 registration digest |
+| `status [--json]` | Show `tools.ini` registration and `bridge.ini` `[tools]` status |
+
 ---
 
 ## Troubleshooting & Failure Classification
