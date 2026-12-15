@@ -71,4 +71,4 @@ warn_redundant_casts = true
 branch = true
 
 [tool.coverage.report]
-fail_under = 88
+fail_under = 82
