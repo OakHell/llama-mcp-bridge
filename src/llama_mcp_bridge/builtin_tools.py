@@ -6,11 +6,13 @@ and ``custom_tools.py`` (for shadow-blocking built-in tools and renderers).
 
 from __future__ import annotations
 
+import re
 import shutil
 import subprocess
 import sys
 from collections.abc import Sequence
 from dataclasses import dataclass
+from fnmatch import fnmatch
 from pathlib import Path
 
 SHADOW_BLOCKED_TOOL_NAMES: frozenset[str] = frozenset(
@@ -98,6 +100,18 @@ def resolve_rg_binary() -> str | None:
     return _which_safe("rg")
 
 
+def _decode_bounded_stdout(raw_stdout: bytes | str | None, max_output_bytes: int) -> tuple[str, bool]:
+    """Convert bytes or str stdout to UTF-8 text bounded to *max_output_bytes*."""
+    if isinstance(raw_stdout, str):
+        raw_bytes = raw_stdout.encode("utf-8", errors="replace")
+    else:
+        raw_bytes = raw_stdout or b""
+    truncated = len(raw_bytes) > max_output_bytes
+    if truncated:
+        raw_bytes = raw_bytes[:max_output_bytes]
+    return raw_bytes.decode("utf-8", errors="replace"), truncated
+
+
 def run_rg_search(
     pattern: str,
     roots: Sequence[str | Path],
@@ -105,17 +119,20 @@ def run_rg_search(
     regex: bool = False,
     timeout_s: float = _DEFAULT_GREP_TIMEOUT_S,
     max_output_bytes: int = _DEFAULT_GREP_MAX_BYTES,
+    run_fn: object | None = None,
+    rg_exe: str | None = None,
 ) -> GrepResult:
     """Run ripgrep with ``-e <pattern> -- <roots>`` option termination and bounded output/timeout."""
-    exe = resolve_rg_binary()
+    exe = rg_exe or resolve_rg_binary()
     if not exe:
         return GrepResult(ok=False, stdout="", error="ripgrep (rg) binary not found on PATH.")
     cmd = [exe, "--line-number", "--no-heading", "--color=never", "--with-filename"]
     if not regex:
         cmd.append("--fixed-strings")
     cmd.extend(["-e", pattern, "--", *(str(r) for r in roots)])
+    runner = run_fn if callable(run_fn) else subprocess.run
     try:
-        res = subprocess.run(
+        res = runner(
             cmd,
             check=False,
             capture_output=True,
@@ -126,12 +143,157 @@ def run_rg_search(
     except OSError as exc:
         return GrepResult(ok=False, stdout="", error=f"ripgrep execution failed: {exc}")
 
-    raw_out = res.stdout or b""
-    truncated = len(raw_out) > max_output_bytes
-    if truncated:
-        raw_out = raw_out[:max_output_bytes]
-    text = raw_out.decode("utf-8", errors="replace")
+    text, truncated = _decode_bounded_stdout(getattr(res, "stdout", b""), max_output_bytes)
     return GrepResult(ok=True, stdout=text, truncated=truncated)
+
+
+def parse_grep_line_hits(stdout: str) -> list[tuple[Path, int]]:
+    """Parse ``path:line:`` matches from ripgrep, grep, or findstr output."""
+    hits: list[tuple[Path, int]] = []
+    for raw in stdout.splitlines():
+        m = re.match(r"^(?P<path>.+?):(?P<line>\d+):", raw)
+        if m:
+            hits.append((Path(m.group("path")), int(m.group("line"))))
+    return hits
+
+
+def detect_builtin_search_backend() -> str:
+    """Detect the best available built-in keyword search backend on PATH."""
+    if _which_safe("rg"):
+        return "rg"
+    if sys.platform == "win32" and _which_safe("findstr"):
+        return "findstr"
+    if _which_safe("grep"):
+        return "grep"
+    return "python"
+
+
+def _run_bounded_text_cmd(
+    cmd: list[str],
+    *,
+    timeout_s: float = _DEFAULT_GREP_TIMEOUT_S,
+    max_output_bytes: int = _DEFAULT_GREP_MAX_BYTES,
+    run_fn: object | None = None,
+) -> tuple[int, str]:
+    """Run a search subprocess with bounded timeout and output bytes."""
+    runner = run_fn if callable(run_fn) else subprocess.run
+    try:
+        res = runner(
+            cmd,
+            check=False,
+            capture_output=True,
+            timeout=max(1.0, float(timeout_s)),
+        )
+    except (OSError, subprocess.SubprocessError):
+        return 2, ""
+    text, _ = _decode_bounded_stdout(getattr(res, "stdout", b""), max_output_bytes)
+    return int(getattr(res, "returncode", 1)), text
+
+
+def search_builtin_line_hits(
+    pattern: str,
+    roots: Sequence[Path],
+    *,
+    backend: str | None = None,
+    regex: bool = False,
+    max_matches: int = 25,
+    default_ignores: Sequence[str] = (),
+    ignore_patterns: Sequence[str] | None = None,
+    sandbox_root: Path | None = None,
+    timeout_s: float = _DEFAULT_GREP_TIMEOUT_S,
+    max_output_bytes: int = _DEFAULT_GREP_MAX_BYTES,
+    run_fn: object | None = None,
+    which_fn: object | None = None,
+) -> list[tuple[Path, int]]:
+    """Execute built-in keyword search (rg/findstr/grep/python) with option termination and sandbox filtering."""
+    if not pattern.strip():
+        return []
+    which = which_fn if callable(which_fn) else _which_safe
+    eff_sandbox = sandbox_root.expanduser().resolve() if sandbox_root is not None else None
+    chosen = backend or detect_builtin_search_backend()
+    valid_roots = [r.expanduser() for r in roots if r.expanduser().exists()]
+    if not valid_roots:
+        return []
+
+    hits: list[tuple[Path, int]] = []
+    if chosen == "rg" and which("rg"):
+        rg_res = run_rg_search(
+            pattern,
+            valid_roots,
+            regex=regex,
+            timeout_s=timeout_s,
+            max_output_bytes=max_output_bytes,
+            run_fn=run_fn,
+            rg_exe=str(which("rg")),
+        )
+        hits = parse_grep_line_hits(rg_res.stdout) if rg_res.ok else []
+    elif chosen == "findstr" and which("findstr"):
+        cmd = ["findstr", "/S", "/N", "/R" if regex else "/L", f"/C:{pattern}"]
+        cmd.extend(str(r / "*") if r.is_dir() else str(r) for r in valid_roots)
+        rc, out_txt = _run_bounded_text_cmd(
+            cmd, timeout_s=timeout_s, max_output_bytes=max_output_bytes, run_fn=run_fn
+        )
+        if rc in (0, 1):
+            hits = parse_grep_line_hits(out_txt)
+        else:
+            chosen = "python"
+    elif chosen == "grep" and which("grep"):
+        cmd = ["grep", "-rnHE" if regex else "-rnHF"]
+        for d in default_ignores:
+            cmd.extend(["--exclude-dir", d])
+        cmd.extend(["-e", pattern, "--", *(str(r) for r in valid_roots)])
+        _, out_txt = _run_bounded_text_cmd(
+            cmd, timeout_s=timeout_s, max_output_bytes=max_output_bytes, run_fn=run_fn
+        )
+        hits = parse_grep_line_hits(out_txt)
+
+    if chosen == "python" or chosen not in ("rg", "findstr", "grep"):
+        compiled = re.compile(pattern) if regex else None
+        ignore_set = set(default_ignores)
+        for root in valid_roots:
+            candidates = [root] if root.is_file() else sorted(root.rglob("*"))
+            for cand in candidates:
+                if not cand.is_file():
+                    continue
+                if ignore_set and any(part in ignore_set for part in cand.parts):
+                    continue
+                if eff_sandbox is not None:
+                    try:
+                        if not cand.resolve().is_relative_to(eff_sandbox):
+                            continue
+                    except OSError:
+                        continue
+                try:
+                    text = cand.read_text(encoding="utf-8", errors="replace")
+                except OSError:
+                    continue
+                for idx, line in enumerate(text.splitlines(), start=1):
+                    matched = bool(compiled.search(line)) if compiled else (pattern in line)
+                    if matched:
+                        hits.append((cand, idx))
+                        if len(hits) >= max_matches:
+                            break
+                if len(hits) >= max_matches:
+                    break
+
+    if eff_sandbox is not None:
+        safe_hits: list[tuple[Path, int]] = []
+        for p, ln in hits:
+            try:
+                if p.expanduser().resolve().is_relative_to(eff_sandbox):
+                    safe_hits.append((p, ln))
+            except OSError:
+                continue
+        hits = safe_hits
+
+    if ignore_patterns:
+        hits = [
+            (p, ln)
+            for p, ln in hits
+            if not any(fnmatch(p.as_posix(), pat) or fnmatch(p.name, pat) for pat in ignore_patterns)
+        ]
+
+    return hits[:max_matches]
 
 
 def resolve_ghostscript_binary() -> tuple[str, str] | None:
@@ -249,6 +411,12 @@ def build_svg_render_cmd(tool: str, exe: str, src: Path, out_png: Path) -> list[
     return [exe, safe_src, str(out_png)]
 
 
-def run_renderer_cmd(cmd: list[str], *, timeout_s: float = _DEFAULT_RENDER_TIMEOUT_S) -> None:
+def run_renderer_cmd(
+    cmd: list[str],
+    *,
+    timeout_s: float = _DEFAULT_RENDER_TIMEOUT_S,
+    run_fn: object | None = None,
+) -> None:
     """Execute a renderer subprocess with a strict timeout."""
-    subprocess.run(cmd, check=True, capture_output=True, timeout=max(1.0, float(timeout_s)))
+    runner = run_fn if callable(run_fn) else subprocess.run
+    runner(cmd, check=True, capture_output=True, timeout=max(1.0, float(timeout_s)))

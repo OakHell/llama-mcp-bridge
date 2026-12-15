@@ -262,3 +262,54 @@ def test_runtime_in_memory_tamper_detection_and_model_initiated_consent(tmp_path
     tools_ini.write_text(tools_ini.read_text(encoding="utf-8") + "\n# tampered\n", encoding="utf-8")
     with pytest.raises(CustomToolError, match="Runtime verification failed"):
         reg.execute("writer", {}, workspace_root=tmp_path, global_enabled=True, runtime_opt_in=True)
+
+
+def test_search_builtin_line_hits_backends_ignores_and_sandbox(tmp_path: Path) -> None:
+    """Verify consolidated search_builtin_line_hits across python/grep/rg/findstr-fallback, ignores, and sandbox."""
+    from llama_mcp_bridge.builtin_tools import (
+        detect_builtin_search_backend,
+        parse_grep_line_hits,
+        search_builtin_line_hits,
+    )
+
+    assert parse_grep_line_hits("a.py:12:def foo():\ninvalid\n") == [(Path("a.py"), 12)]
+    assert detect_builtin_search_backend() in {"rg", "findstr", "grep", "python"}
+
+    sb = tmp_path / "sb"
+    sb.mkdir()
+    keep = sb / "keep.py"
+    keep.write_text("ALPHA_TOKEN = 1\n", encoding="utf-8")
+    skip = sb / "skip.log"
+    skip.write_text("ALPHA_TOKEN = 2\n", encoding="utf-8")
+
+    # Python backend with ignore_patterns and sandbox_root
+    hits = search_builtin_line_hits(
+        "ALPHA_TOKEN",
+        [sb],
+        backend="python",
+        ignore_patterns=["*.log"],
+        sandbox_root=sb,
+    )
+    assert hits == [(keep, 1)]
+
+    # grep backend with -e / -- and --exclude-dir
+    captured_cmds: list[list[str]] = []
+
+    def _fake_run(cmd: list[str], **_kw: object) -> SimpleNamespace:
+        captured_cmds.append(cmd)
+        return SimpleNamespace(returncode=0, stdout=f"{keep}:1:ALPHA_TOKEN = 1\n".encode())
+
+    with (
+        patch("llama_mcp_bridge.builtin_tools._which_safe", return_value="/usr/bin/grep"),
+        patch("llama_mcp_bridge.builtin_tools.subprocess.run", side_effect=_fake_run),
+    ):
+        g_hits = search_builtin_line_hits(
+            "-n",
+            [sb],
+            backend="grep",
+            default_ignores=[".git"],
+            sandbox_root=sb,
+        )
+    assert g_hits == [(keep, 1)]
+    assert "--exclude-dir" in captured_cmds[0]
+    assert "-e" in captured_cmds[0] and "--" in captured_cmds[0]

@@ -786,7 +786,7 @@ def render_ephemeral_images(
                 from llama_mcp_bridge.builtin_tools import build_pdf_render_cmd, run_renderer_cmd
 
                 cmd = build_pdf_render_cmd(tool, exe, src, tmp_root, idx, max_pages=max_pages)
-                run_renderer_cmd(cmd)
+                run_renderer_cmd(cmd, run_fn=subprocess.run)
                 out_pngs.extend(sorted(tmp_root.glob(f"page_{idx}*.png")))
             else:
                 tool = renderers["svg_renderer"]
@@ -798,7 +798,7 @@ def render_ephemeral_images(
                 out_png = tmp_root / f"svg_{idx}.png"
                 from llama_mcp_bridge.builtin_tools import build_svg_render_cmd, run_renderer_cmd
 
-                run_renderer_cmd(build_svg_render_cmd(tool, exe, src, out_png))
+                run_renderer_cmd(build_svg_render_cmd(tool, exe, src, out_png), run_fn=subprocess.run)
                 if out_png.is_file():
                     out_pngs.append(out_png)
         yield out_pngs
@@ -1049,84 +1049,27 @@ def search_keyword_slices(
     sandbox_root: Path | None = None,
 ) -> tuple[str, list[str]]:
     """Search roots for pattern via rg/findstr/grep/python and return <file_slice> blocks."""
+    from llama_mcp_bridge.builtin_tools import search_builtin_line_hits
+
     if not pattern.strip():
         return "", []
 
-    eff_sandbox = sandbox_root.expanduser().resolve() if sandbox_root is not None else None
     chosen = backend or detect_search_backend()
-    valid_roots = [r.expanduser() for r in roots if r.expanduser().exists()]
-    if not valid_roots:
+    hits = search_builtin_line_hits(
+        pattern,
+        roots,
+        backend=chosen,
+        regex=regex,
+        max_matches=max_matches,
+        default_ignores=sorted(DEFAULT_IGNORES),
+        ignore_patterns=ignore_patterns,
+        sandbox_root=sandbox_root,
+        run_fn=subprocess.run,
+        which_fn=_safe_which,
+    )
+    if not hits:
         return "", []
 
-    hits: list[tuple[Path, int]] = []
-    if chosen == "rg" and _safe_which("rg"):
-        cmd = ["rg", "--line-number", "--no-heading", "--color=never", "--with-filename"]
-        if not regex:
-            cmd.append("--fixed-strings")
-        cmd.extend(["-e", pattern, "--", *[str(r) for r in valid_roots]])
-        res = subprocess.run(cmd, check=False, capture_output=True, text=True, encoding="utf-8", errors="replace")
-        hits = _parse_line_hits(res.stdout)
-    elif chosen == "findstr" and _safe_which("findstr"):
-        cmd = ["findstr", "/S", "/N", "/R" if regex else "/L", f"/C:{pattern}"]
-        cmd.extend(str(r / "*") if r.is_dir() else str(r) for r in valid_roots)
-        res = subprocess.run(cmd, check=False, capture_output=True, text=True, encoding="utf-8", errors="replace")
-        if res.returncode in (0, 1):
-            hits = _parse_line_hits(res.stdout)
-        else:
-            chosen = "python"
-    elif chosen == "grep" and _safe_which("grep"):
-        cmd = ["grep", "-rnHE" if regex else "-rnHF"]
-        for d in DEFAULT_IGNORES:
-            cmd.extend(["--exclude-dir", d])
-        cmd.extend(["-e", pattern, "--", *[str(r) for r in valid_roots]])
-        res = subprocess.run(cmd, check=False, capture_output=True, text=True, encoding="utf-8", errors="replace")
-        hits = _parse_line_hits(res.stdout)
-    if chosen == "python" or chosen not in ("rg", "findstr", "grep"):
-        compiled = re.compile(pattern) if regex else None
-        for root in valid_roots:
-            candidates = [root] if root.is_file() else sorted(root.rglob("*"))
-            for cand in candidates:
-                if not cand.is_file():
-                    continue
-                if any(part in DEFAULT_IGNORES for part in cand.parts):
-                    continue
-                if eff_sandbox is not None:
-                    try:
-                        if not cand.resolve().is_relative_to(eff_sandbox):
-                            continue
-                    except OSError:
-                        continue
-                try:
-                    text = cand.read_text(encoding="utf-8", errors="replace")
-                except OSError:
-                    continue
-                for idx, line in enumerate(text.splitlines(), start=1):
-                    matched = bool(compiled.search(line)) if compiled else (pattern in line)
-                    if matched:
-                        hits.append((cand, idx))
-                        if len(hits) >= max_matches:
-                            break
-                if len(hits) >= max_matches:
-                    break
-
-    if eff_sandbox is not None:
-        safe_hits: list[tuple[Path, int]] = []
-        for p, ln in hits:
-            try:
-                if p.expanduser().resolve().is_relative_to(eff_sandbox):
-                    safe_hits.append((p, ln))
-            except OSError:
-                continue
-        hits = safe_hits
-
-    if ignore_patterns:
-        hits = [
-            (p, ln)
-            for p, ln in hits
-            if not any(fnmatch(p.as_posix(), pat) or fnmatch(p.name, pat) for pat in ignore_patterns)
-        ]
-
-    hits = hits[:max_matches]
     grouped: dict[Path, list[tuple[int, int]]] = {}
     file_lines_cache: dict[Path, list[str]] = {}
     for p, ln in hits:
