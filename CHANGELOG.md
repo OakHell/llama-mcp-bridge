@@ -2,6 +2,12 @@
 
 ## [Unreleased]
 
+## [1.15.1] - 2026-12-16
+- **CI, Coverage & Structural Hygiene (`pare-py`):**
+  - Migrated coverage and static structural/hygiene gating to `pare-py` (`pare.toml` group thresholds, `Makefile`, and CI) and removed superseded `scripts/check_per_file_coverage.py` and redundant `tests/meta/` AST checks.
+  - Removed dead `_parse_line_hits` duplicate from `discovery.py` (consolidating on `builtin_tools.parse_grep_line_hits`) and renamed `custom_tools.resolve_sandbox_path` to `resolve_custom_tool_path` (keeping a compatibility alias) to eliminate duplicate symbol collisions with `sandbox.resolve_sandbox_path`.
+  - Documented explicit rationales for all `# type: ignore` / `# noqa` suppressions and `pare` signature-similarity exceptions across `src/` and `tests/`.
+
 ## [1.15.0] - 2026-12-15
 - **OS-Level Human Auth & `llama-mcp-tools` (`os_auth.py`, `tools_cli.py`):**
   - Added standalone `os_auth.py` supporting macOS Touch ID (`swift` `LAContext`) + `osascript`/`sudo -k -v`, Linux/FreeBSD `pkexec`/`sudo -k -v`/`doas`, Windows CredUI + `CredUnPackAuthenticationBufferW` + `LogonUserW` validation, fail-closed non-TTY headless guards, trusted binary resolution, single-writer HMAC key creation, and Windows `icacls` ACL restriction.

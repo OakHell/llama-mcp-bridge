@@ -4,6 +4,9 @@ For shipped milestones (`v0.1.0`–`v1.2.1`), see [SHIPPED.md](SHIPPED.md) and [
 
 ## Current Release
 
+### `v1.15.1` — `pare-py` Coverage & Structural Hygiene Migration
+- Migrated OS-aware coverage and static structural/hygiene gating to `pare-py` (`pare.toml` group thresholds, `Makefile`, and CI), deduplicated `discovery._parse_line_hits` and `custom_tools.resolve_custom_tool_path`, and documented explicit rationales for all `# type: ignore` / `# noqa` suppressions.
+
 ### `v1.15.0` — Custom Tool Governance, OS Human Auth & Native 4-OS Test Architecture
 - **Custom Tool Governance & OS Human Authentication (`os_auth.py`, `builtin_tools.py`, `tools_cli.py`):** Standalone OS-level human authentication (`sudo -k -v` / `doas` / `pkexec` / Touch ID / Windows CredUI + `LogonUserW`), `llama-mcp-tools` (`register`, `status`, `verify`) with fail-closed HMAC-SHA256 `tools.ini` registration, unified `[policy] preset_access` (`safe_by_default` / `explicit_opt_in`), `allowed_presets` & `allow_write` enforcement, consolidated built-in grepper/renderer module (`builtin_tools.py`) with shadow blocking, shell/WSL wrapper unwrapping, and model-initiated runtime consent.
 - **Enterprise Tool & Admin Governance:** `LLAMA_MCP_SIGNING_KEY`-signed `tools.ini` verification, org-wide `[enterprise] tool_policy` (`inherit` / `explicit_only` / `disabled`), `allowed_tool_binaries` / `blocked_tool_binaries` allow/blocklists, audit-ledger event logging, and `llama-mcp-admin --os-auth` / `--gui-auth`.
