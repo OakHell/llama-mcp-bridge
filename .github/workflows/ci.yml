@@ -98,6 +98,7 @@ jobs:
             uv pip install --system --break-system-packages -e .
           run: |
             export PATH="$HOME/.local/bin:/usr/local/bin:$PATH"
+            uv pip install --system --break-system-packages pare-py
             make UV="" PYTHON=python3.12 test
             if command -v llama-server >/dev/null 2>&1; then llama-mcp-install --selftest || true; fi
             llama-mcp-install --dry-run
