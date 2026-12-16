@@ -386,51 +386,6 @@ def test_enterprise_audit_policy_admin_and_tenant_100pct(
         resolve_tenant_workspace(tmp_path, "   ")
 
 
-def test_check_per_file_coverage_normalizes_windows_backslashes(tmp_path: Path) -> None:
-    """Verify check_per_file_coverage.py matches Windows backslash paths against forward-slash --group rules."""
-    import json
-    import sys
-
-    sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "scripts"))
-    try:
-        from check_per_file_coverage import check_coverage
-    finally:
-        sys.path.pop(0)
-
-    cov_json = tmp_path / "coverage.json"
-    cov_json.write_text(
-        json.dumps(
-            {
-                "files": {
-                    r"src\llama_mcp_bridge\enterprise\audit.py": {
-                        "executed_lines": [1, 2, 3, 4],
-                        "missing_lines": [],
-                        "executed_branches": [],
-                        "missing_branches": [],
-                    },
-                    r"src\llama_mcp_bridge\enterprise\tenant.py": {
-                        "executed_lines": [1, 2, 3, 4],
-                        "missing_lines": [],
-                        "executed_branches": [],
-                        "missing_branches": [],
-                    },
-                }
-            }
-        ),
-        encoding="utf-8",
-    )
-    rc = check_coverage(
-        cov_json,
-        min_file=85.0,
-        min_total=90.0,
-        groups=[
-            "95:src/llama_mcp_bridge/enterprise",
-            "100:src/llama_mcp_bridge/enterprise/audit.py",
-        ],
-    )
-    assert rc == []
-
-
 @pytest.mark.skipif(sys.platform != "win32", reason="Windows-only msvcrt advisory file lock")
 def test_enterprise_tenant_advisory_lock_windows_branch(tmp_path: Path) -> None:
     """Exercise advisory_file_lock on Windows (msvcrt)."""

@@ -5,7 +5,7 @@ PYTHON ?= python
 
 test:
 	$(UV) pytest -v -m "not memory" --cov=llama_mcp_bridge --cov-branch --cov-report=json --cov-report=term-missing
-	$(UV) $(PYTHON) scripts/check_per_file_coverage.py --min-file 85 --min-total 90 --group 95:src/llama_mcp_bridge/enterprise --group 100:src/llama_mcp_bridge/enterprise/audit.py,src/llama_mcp_bridge/enterprise/policy.py,src/llama_mcp_bridge/os_auth.py,src/llama_mcp_bridge/secrets.py
+	pare-py check --select coverage/*
 
 test-memory:
 	$(UV) pytest -v --no-cov -m memory tests/memory

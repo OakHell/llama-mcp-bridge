@@ -409,43 +409,6 @@ def test_run_bounded_inspection_handles_xml_tool_call(tmp_path: Path) -> None:
 
 
 
-def test_check_per_file_coverage_thresholds(tmp_path: Path) -> None:
-    """Verify scripts/check_per_file_coverage.py enforces total and per-file floors."""
-    import importlib.util
-    import json
-
-    spec = importlib.util.spec_from_file_location(
-        "check_per_file_coverage",
-        Path(__file__).resolve().parents[2] / "scripts" / "check_per_file_coverage.py",
-    )
-    assert spec is not None and spec.loader is not None
-    mod = importlib.util.module_from_spec(spec)
-    spec.loader.exec_module(mod)
-
-    cov_file = tmp_path / "coverage.json"
-    cov_file.write_text(
-        json.dumps(
-            {
-                "totals": {"percent_covered": 82.0},
-                "files": {"a.py": {"summary": {"percent_covered": 78.0}}},
-            }
-        ),
-        encoding="utf-8",
-    )
-    assert mod.main(["--coverage-file", str(cov_file), "--min-file", "75", "--min-total", "80"]) == 0
-
-    cov_file.write_text(
-        json.dumps(
-            {
-                "totals": {"percent_covered": 82.0},
-                "files": {"a.py": {"summary": {"percent_covered": 70.0}}},
-            }
-        ),
-        encoding="utf-8",
-    )
-    assert mod.main(["--coverage-file", str(cov_file), "--min-file", "75", "--min-total", "80"]) == 1
-
-
 def test_config_cli_rejects_blank_model_option(tmp_path: Path) -> None:
     """Verify check_ini_file rejects a preset with a blank model option."""
     from llama_mcp_bridge.config_cli import check_ini_file

@@ -42,7 +42,7 @@ llama-mcp-chat = "llama_mcp_bridge.chat_lite:main"
 llama-mcp-tools = "llama_mcp_bridge.tools_cli:main"
 
 [dependency-groups]
-dev = ["pytest", "pytest-cov", "ruff", "mypy", "types-requests"]
+dev = ["pytest", "pytest-cov", "ruff", "mypy", "types-requests", "pare-py"]
 
 [tool.hatch.build.targets.wheel]
 packages = ["src/llama_mcp_bridge"]
