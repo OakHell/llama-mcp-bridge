@@ -462,6 +462,34 @@ def _install_reboot_crontab(server_bin: str, models_ini: str, host: str, port: i
     subprocess.run(["crontab", "-"], input="\n".join(filtered) + "\n", text=True, check=False)
 
 
+def _format_systemd_unit_text(
+    *,
+    workspace: str | Path,
+    host: str,
+    port: int,
+    server_bin: str | Path,
+    server_models_ini: str | Path,
+    key_flag: str = "",
+) -> str:
+    """Format a systemd user service unit file from explicit non-secret fields."""
+    import shlex
+
+    srv_q = shlex.quote(str(server_bin)) if " " in str(server_bin) else str(server_bin)
+    ini_q = shlex.quote(str(server_models_ini)) if " " in str(server_models_ini) else str(server_models_ini)
+    return (
+        "[Unit]\n"
+        "Description=llama.cpp Router Server for llama-mcp-bridge\n"
+        "After=network.target\n\n"
+        "[Service]\n"
+        f"WorkingDirectory={workspace}\n"
+        f"ExecStart={srv_q} --models-preset {ini_q} "
+        f"--host {host} --port {port}{key_flag}\n"
+        "Restart=on-failure\n\n"
+        "[Install]\n"
+        "WantedBy=default.target\n"
+    )
+
+
 def _render_systemd_unit(
     cfg: Any,
     server_bin: str | Path,
@@ -473,25 +501,19 @@ def _render_systemd_unit(
     import shlex
 
     has_api_key = bool(getattr(cfg, "api_key", ""))
-    srv_q = shlex.quote(str(server_bin)) if " " in str(server_bin) else str(server_bin)
-    ini_q = shlex.quote(str(server_models_ini)) if " " in str(server_models_ini) else str(server_models_ini)
     if not has_api_key:
         key_flag = ""
     elif redact_api_key:
         key_flag = " --api-key <redacted>"
     else:
         key_flag = f" --api-key {shlex.quote(cfg.api_key).replace('%', '%%').replace('$', '$$')}"
-    return (
-        "[Unit]\n"
-        "Description=llama.cpp Router Server for llama-mcp-bridge\n"
-        "After=network.target\n\n"
-        "[Service]\n"
-        f"WorkingDirectory={cfg.workspace}\n"
-        f"ExecStart={srv_q} --models-preset {ini_q} "
-        f"--host {cfg.host} --port {cfg.port}{key_flag}\n"
-        "Restart=on-failure\n\n"
-        "[Install]\n"
-        "WantedBy=default.target\n"
+    return _format_systemd_unit_text(
+        workspace=cfg.workspace,
+        host=cfg.host,
+        port=cfg.port,
+        server_bin=server_bin,
+        server_models_ini=server_models_ini,
+        key_flag=key_flag,
     )
 
 
@@ -592,7 +614,15 @@ def _generate_service_file(dry_run: bool) -> None:
             service_path = systemd_dir / "llama-server.service"
 
             if dry_run:
-                preview = _render_systemd_unit(cfg, server_bin, server_models_ini, redact_api_key=True)
+                preview_flag = " --api-key <redacted>" if bool(getattr(cfg, "api_key", "")) else ""
+                preview = _format_systemd_unit_text(
+                    workspace=cfg.workspace,
+                    host=cfg.host,
+                    port=cfg.port,
+                    server_bin=server_bin,
+                    server_models_ini=server_models_ini,
+                    key_flag=preview_flag,
+                )
                 print(f"[DRY-RUN] Would write {service_path}:\n{preview}")
                 return
             systemd_dir.mkdir(parents=True, exist_ok=True)

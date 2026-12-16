@@ -2,6 +2,11 @@
 
 ## [Unreleased]
 
+## [1.15.2] - 2026-12-16
+- **Security & CI:**
+  - Hardened `_render_systemd_unit` `dry_run` redaction boundary via `_format_systemd_unit_text` so `cfg.api_key` never enters the preview renderer (resolving CodeQL `py/clear-text-logging-sensitive-data`).
+  - Enabled CodeQL `push` scans on both `dev` and `main`.
+
 ## [1.15.1] - 2026-12-16
 - **CI, Coverage & Structural Hygiene (`pare-py`):**
   - Migrated coverage and static structural/hygiene gating to `pare-py` (`pare.toml` group thresholds, `Makefile`, and CI) and removed superseded `scripts/check_per_file_coverage.py` and redundant `tests/meta/` AST checks.

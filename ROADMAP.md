@@ -4,6 +4,9 @@ For shipped milestones (`v0.1.0`–`v1.2.1`), see [SHIPPED.md](SHIPPED.md) and [
 
 ## Current Release
 
+### `v1.15.2` — CodeQL Dry-Run Redaction Boundary & Release Scan Coverage
+- Hardened `_render_systemd_unit` `dry_run` preview formatting so `cfg.api_key` never enters the printed preview renderer, and enabled CodeQL `push` scans on both `dev` and `main`.
+
 ### `v1.15.1` — `pare-py` Coverage & Structural Hygiene Migration
 - Migrated OS-aware coverage and static structural/hygiene gating to `pare-py` (`pare.toml` group thresholds, `Makefile`, and CI), deduplicated `discovery._parse_line_hits` and `custom_tools.resolve_custom_tool_path`, and documented explicit rationales for all `# type: ignore` / `# noqa` suppressions.
 
