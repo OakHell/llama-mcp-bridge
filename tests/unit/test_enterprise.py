@@ -36,7 +36,7 @@ def test_b22_advisory_file_lock_windows_initializes_empty_file(tmp_path: Path) -
     def _fake_import(name: str, *args: object, **kwargs: object) -> object:
         if name == "msvcrt":
             return fake_msvcrt
-        return real_import(name, *args, **kwargs)  # type: ignore[arg-type]
+        return real_import(name, *args, **kwargs)  # type: ignore[arg-type]  # -- test/stub passes narrowed or mock argument type
 
     with (
         patch("builtins.__import__", side_effect=_fake_import),
@@ -367,7 +367,7 @@ def test_enterprise_audit_policy_admin_and_tenant_100pct(
     assert evaluate_integrity_policy("none", external_floor="static", ledger=None).quarantined
 
     # admin_cli: default key + interactive TTY break-glass abort & confirm
-    mp = monkeypatch  # type: ignore[assignment]
+    mp = monkeypatch  # type: ignore[assignment]  # -- test assigns mock object to typed attribute
     mp.delenv("LLAMA_MCP_SIGNING_KEY", raising=False)
     mp.setattr(sys, "stdin", SimpleNamespace(isatty=lambda: True))
     mp.setattr("builtins.input", lambda _p="": "no")

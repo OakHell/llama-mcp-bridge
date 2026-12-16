@@ -207,8 +207,8 @@ def test_chat_completer_autosuggest_and_folder_state(tmp_path: Path) -> None:
 
     async def _collect_async() -> tuple[list[str], str]:
         doc = Document("/sw")
-        items = [c.text async for c in completer.get_completions_async(doc, None)]  # type: ignore[arg-type]
-        sugg = await suggest.get_suggestion_async(None, Document("/switch"))  # type: ignore[arg-type]
+        items = [c.text async for c in completer.get_completions_async(doc, None)]  # type: ignore[arg-type]  # -- test/stub passes narrowed or mock argument type
+        sugg = await suggest.get_suggestion_async(None, Document("/switch"))  # type: ignore[arg-type]  # -- test/stub passes narrowed or mock argument type
         return items, (sugg.text if sugg else "")
 
     async_items, async_hint = asyncio.run(_collect_async())
@@ -420,7 +420,7 @@ def test_tui_context_meter_compress_floor_and_autocompact_lifecycle(
     sec_session = ChatSession.load(tmp_path, "sec-sess", preset="coder", models_ini=models_ini)
     vault = SecretVault()
     vault.register_text("ADMIN_PASSWORD=bfdkbdshjf########\n")
-    sec_session._secret_vault = vault  # type: ignore[attr-defined]
+    sec_session._secret_vault = vault  # type: ignore[attr-defined]  # -- dynamic runtime/platform-specific attribute
     sec_resp = MagicMock(status_code=200)
     sec_resp.json.return_value = {"choices": [{"message": {"content": "ADMIN_PASSWORD=bfdkbdshjf########"}}]}
     with (
@@ -523,7 +523,7 @@ def test_chat_loop_interactive_file_picker_and_unfile_commands(tmp_path: Path, m
     mock_ps = MagicMock()
     mock_ps.return_value.prompt.side_effect = prompt_inputs
     stdin_buf = io.StringIO("\n".join(prompt_inputs) + "\n")
-    stdin_buf.isatty = lambda: True  # type: ignore[method-assign]
+    stdin_buf.isatty = lambda: True  # type: ignore[method-assign]  # -- test monkeypatches method on instance
     monkeypatch.setattr("sys.stdin", stdin_buf)
     with (
         patch("builtins.input", side_effect=["1"] + prompt_inputs),
@@ -538,7 +538,7 @@ def test_chat_loop_interactive_file_picker_and_unfile_commands(tmp_path: Path, m
     mock_ps2 = MagicMock()
     mock_ps2.return_value.prompt.side_effect = ["help", EOFError()]
     stdin_buf2 = io.StringIO("help\n")
-    stdin_buf2.isatty = lambda: True  # type: ignore[method-assign]
+    stdin_buf2.isatty = lambda: True  # type: ignore[method-assign]  # -- test monkeypatches method on instance
     monkeypatch.setattr("sys.stdin", stdin_buf2)
     monkeypatch.setattr("sys.argv", ["llama-mcp-chat", "--preset", "digest", "--session", "loop-test"])
     with (
@@ -587,7 +587,7 @@ def test_chat_lite_ipc_commands_and_session_helpers(tmp_path: Path, monkeypatch)
     mock_ps2 = MagicMock()
     mock_ps2.return_value.prompt.side_effect = ["help", EOFError()]
     stdin_buf2 = io.StringIO("help\n")
-    stdin_buf2.isatty = lambda: True  # type: ignore[method-assign]
+    stdin_buf2.isatty = lambda: True  # type: ignore[method-assign]  # -- test monkeypatches method on instance
     monkeypatch.setattr("sys.stdin", stdin_buf2)
     monkeypatch.setattr("sys.argv", ["llama-mcp-chat", "--preset", "digest", "--session", "loop-test"])
     with (
@@ -888,7 +888,7 @@ def test_chat_scoped_tools_cli_and_model_tool_loop(
     sent_tools = captured_payloads[0]["tools"]
     assert isinstance(sent_tools, list)
     assert [t["function"]["name"] for t in sent_tools] == ["echo_ok"]
-    tool_msgs = [m for m in captured_payloads[1]["messages"] if isinstance(m, dict) and m.get("role") == "tool"]  # type: ignore[index]
+    tool_msgs = [m for m in captured_payloads[1]["messages"] if isinstance(m, dict) and m.get("role") == "tool"]  # type: ignore[index]  # -- test indexes dynamically typed JSON/dict payload
     assert any("hello_tool" in str(m.get("content")) for m in tool_msgs)
     assert any("Unknown custom tool" in str(m.get("content")) for m in tool_msgs)
 
@@ -986,8 +986,8 @@ def test_tui_shell_command_cross_os_pager_and_timeout(
     assert tgt_p == ["/bin/zsh", "-c", "git status"]
     assert kw_p["shell"] is False
     assert kw_p["stdin"] is subprocess.DEVNULL
-    assert kw_p["env"]["PAGER"] == "cat"  # type: ignore[index]
-    assert kw_p["env"]["GIT_PAGER"] == "cat"  # type: ignore[index]
+    assert kw_p["env"]["PAGER"] == "cat"  # type: ignore[index]  # -- test indexes dynamically typed JSON/dict payload
+    assert kw_p["env"]["GIT_PAGER"] == "cat"  # type: ignore[index]  # -- test indexes dynamically typed JSON/dict payload
 
     # 2. Windows PowerShell when PSModulePath is set
     monkeypatch.setattr("llama_mcp_bridge.chat_lite.shutil.which", lambda name: f"C:/pwsh/{name}.exe" if name == "pwsh" else None)

@@ -110,7 +110,7 @@ class CustomToolSpec:
     allowed_presets: tuple[str, ...] = ()
 
 
-def resolve_sandbox_path(raw_path: str, workspace_root: Path) -> Path:
+def resolve_custom_tool_path(raw_path: str, workspace_root: Path) -> Path:
     """Resolve *raw_path* inside *workspace_root*, blocking traversal, symlinks, and secrets."""
     if "\x00" in raw_path:
         raise CustomToolError("Path contains NUL byte.")
@@ -135,6 +135,9 @@ def resolve_sandbox_path(raw_path: str, workspace_root: Path) -> Path:
     if len(rel_parts) >= 2 and rel_parts[0] == ".git" and rel_parts[1] == "hooks":
         raise CustomToolError("Access to .git/hooks is blocked.")
     return target
+
+
+resolve_sandbox_path = resolve_custom_tool_path
 
 
 def sanitize_env(base_env: Mapping[str, str] | None = None) -> dict[str, str]:

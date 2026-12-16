@@ -56,7 +56,7 @@ def check_readiness(
     """Evaluate readiness probe and return (HTTP status code, JSON payload)."""
     try:
         ok, reason = health_check()
-    except Exception as exc:  # noqa: BLE001
+    except Exception as exc:  # noqa: BLE001 -- probe boundary must catch any health check exception
         return 503, {"status": "error", "reason": str(exc)}
     if ok:
         return 200, {"status": "ready"}

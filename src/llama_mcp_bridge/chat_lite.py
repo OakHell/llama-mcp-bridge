@@ -650,7 +650,7 @@ def reset_session(workspace: Path, session_id: str) -> bool:
     return True
 
 
-def delete_session(workspace: Path, session_id: str) -> bool:
+def delete_session(workspace: Path, session_id: str) -> bool:  # pare: ignore dedup/similar-signature -- delete_session unlinks file whereas reset_session preserves pinned system messages
     """Delete a persisted session file if it exists."""
     path = resolve_session_path(workspace, session_id)
     if not path.is_file():
@@ -736,8 +736,8 @@ try:
     from prompt_toolkit.auto_suggest import AutoSuggest as _PTAutoSuggest
     from prompt_toolkit.completion import Completer as _PTCompleter
 except ImportError:  # pragma: no cover
-    _PTAutoSuggest = object  # type: ignore[assignment,misc]
-    _PTCompleter = object  # type: ignore[assignment,misc]
+    _PTAutoSuggest = object  # type: ignore[assignment,misc]  # -- optional prompt_toolkit fallback stub assignment
+    _PTCompleter = object  # type: ignore[assignment,misc]  # -- optional prompt_toolkit fallback stub assignment
 
 
 def _parse_compact_target(raw: str, ctx_size: int) -> tuple[int, bool]:
@@ -1296,7 +1296,7 @@ def _load_scoped_tools(
         state_dir=ini_path.parent,
         enterprise_mode=bool(getattr(cfg, "enterprise_mode", False)),
     )
-    reg.global_enabled = global_enabled  # type: ignore[attr-defined]
+    reg.global_enabled = global_enabled  # type: ignore[attr-defined]  # -- dynamic runtime/platform-specific attribute
     return reg
 
 
@@ -1693,8 +1693,8 @@ def run_interactive_tui(
                     )
 
                     if not hasattr(session, "_secret_vault"):
-                        session._secret_vault = SecretVault()  # type: ignore[attr-defined]
-                    vault: SecretVault = session._secret_vault  # type: ignore[attr-defined]
+                        session._secret_vault = SecretVault()  # type: ignore[attr-defined]  # -- dynamic runtime/platform-specific attribute
+                    vault: SecretVault = session._secret_vault  # type: ignore[attr-defined]  # -- dynamic runtime/platform-specific attribute
                     sub_parts = arg.split(maxsplit=1) if arg else ["list"]
                     sub = sub_parts[0].lower()
                     if sub == "list":

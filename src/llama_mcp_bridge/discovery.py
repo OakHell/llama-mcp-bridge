@@ -1027,15 +1027,6 @@ def expand_adaptive_window(
     return (start, end)
 
 
-def _parse_line_hits(stdout: str) -> list[tuple[Path, int]]:
-    hits: list[tuple[Path, int]] = []
-    for raw in stdout.splitlines():
-        m = re.match(r"^(?P<path>.+?):(?P<line>\d+):", raw)
-        if m:
-            hits.append((Path(m.group("path")), int(m.group("line"))))
-    return hits
-
-
 def search_keyword_slices(
     pattern: str,
     roots: Sequence[Path],

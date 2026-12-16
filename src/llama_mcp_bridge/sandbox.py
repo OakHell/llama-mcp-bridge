@@ -58,7 +58,7 @@ def resolve_sandbox_path(
     return resolved
 
 
-def _load_gitignore_lines(gitignore_file: Path) -> pathspec.GitIgnoreSpec | None:
+def _load_gitignore_lines(gitignore_file: Path) -> pathspec.GitIgnoreSpec | None:  # pare: ignore dedup/similar-signature -- sandbox loads single gitignore file while discovery merges root+patterns
     try:
         if gitignore_file.is_file():
             lines = gitignore_file.read_text(encoding="utf-8", errors="replace").splitlines()

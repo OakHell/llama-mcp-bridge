@@ -1580,7 +1580,7 @@ def _validate_vision_preset_preflight(
     return None
 
 
-def _validate_audio_preset_preflight(
+def _validate_audio_preset_preflight(  # pare: ignore dedup/similar-signature -- audio preflight requires explicit audio modality + mmproj unlike vision
     models_ini: str,
     preset: str,
     meta: dict[str, Any],

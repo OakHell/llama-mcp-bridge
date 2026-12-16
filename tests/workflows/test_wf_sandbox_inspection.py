@@ -344,7 +344,7 @@ def test_wf_secret_slices_eviction_and_chat_lite_e2e(tmp_path: Path) -> None:
     session = ChatSession.load(ws, "e2e-sec", preset="digest")
     vault3 = SecretVault()
     vault3.register_text("ADMIN_PASSWORD=bfdkbdshjf########\n")
-    session._secret_vault = vault3  # type: ignore[attr-defined]
+    session._secret_vault = vault3  # type: ignore[attr-defined]  # -- dynamic runtime/platform-specific attribute
     mock_sup = MagicMock()
     mock_sup.ensure_running.return_value = True
     ok_resp = MagicMock(status_code=200)

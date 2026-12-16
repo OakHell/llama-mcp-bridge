@@ -452,8 +452,8 @@ def _wait_with_idle_countdown(timeout_s: float = 15.0) -> bool:
 
         deadline = time.monotonic() + timeout_s
         while time.monotonic() < deadline:
-            if msvcrt.kbhit():  # type: ignore[attr-defined]
-                msvcrt.getch()  # type: ignore[attr-defined]
+            if msvcrt.kbhit():  # type: ignore[attr-defined]  # -- dynamic runtime/platform-specific attribute
+                msvcrt.getch()  # type: ignore[attr-defined]  # -- dynamic runtime/platform-specific attribute
                 return True
             time.sleep(0.1)
         return False

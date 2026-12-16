@@ -239,7 +239,7 @@ def parse_gguf_header(path: Path | str) -> GgufMetadata:
     if n_layers_raw is None:
         raise ValueError(f"Missing '{arch}.block_count' in GGUF header: {gguf_path.name}")
     if isinstance(n_layers_raw, bool) or not isinstance(n_layers_raw, (int, float)):
-        raise ValueError(  # noqa: TRY004
+        raise ValueError(  # noqa: TRY004 -- GGUF header parser intentionally raises ValueError on bad type
             f"Invalid '{arch}.block_count' type in {gguf_path.name}: {type(n_layers_raw).__name__}"
         )
     n_layers = int(n_layers_raw)

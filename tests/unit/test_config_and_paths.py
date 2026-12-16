@@ -96,11 +96,11 @@ def test_ini_snapshot_and_preset_spec_are_immutable_and_inherit_defaults(tmp_pat
     assert digest_meta["fallback_preset"] is None
 
     with pytest.raises(FrozenInstanceError):
-        snap.path = "mutated"  # type: ignore[misc]
+        snap.path = "mutated"  # type: ignore[misc]  # -- test exercises frozen dataclass immutability
     with pytest.raises(FrozenInstanceError):
-        digest_spec.ctx_size = 1234  # type: ignore[misc]
+        digest_spec.ctx_size = 1234  # type: ignore[misc]  # -- test exercises frozen dataclass immutability
     with pytest.raises(TypeError):
-        snap.presets["new"] = digest_spec  # type: ignore[index]
+        snap.presets["new"] = digest_spec  # type: ignore[index]  # -- test indexes dynamically typed JSON/dict payload
 
 def test_invalidate_models_ini_snapshot_forces_fresh_parse(tmp_path: Path) -> None:
     """invalidate_models_ini_snapshot() evicts the cached snapshot so the next call rebuilds it."""

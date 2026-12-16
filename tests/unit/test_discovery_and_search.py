@@ -341,9 +341,9 @@ def test_ask_preset_search_query_integration(tmp_path: Path, monkeypatch: pytest
     assert "def find_me():" in captured[0]
 
 def test_parse_line_hits_windows_drive_letter() -> None:
-    from llama_mcp_bridge.discovery import _parse_line_hits
+    from llama_mcp_bridge.builtin_tools import parse_grep_line_hits
 
-    hits = _parse_line_hits(r"C:\Users\dev\app.py:42:    return 'ok'" + "\n")
+    hits = parse_grep_line_hits(r"C:\Users\dev\app.py:42:    return 'ok'" + "\n")
     assert hits == [(Path(r"C:\Users\dev\app.py"), 42)]
 
 

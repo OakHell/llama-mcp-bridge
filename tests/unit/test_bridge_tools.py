@@ -975,7 +975,7 @@ def test_supervisor_health_status_and_stderr_branches(
     log_file.write_text("line1\n", encoding="utf-8")
 
     cfg = SimpleNamespace(models_ini=bad_ini, host="127.0.0.1", port=8080, api_key="secret-k", server_log=str(log_file))
-    sup = LlamaSupervisor(cfg)  # type: ignore[arg-type]
+    sup = LlamaSupervisor(cfg)  # type: ignore[arg-type]  # -- test/stub passes narrowed or mock argument type
 
     # _configured_presets falls back on configparser.Error
     presets = sup._configured_presets()

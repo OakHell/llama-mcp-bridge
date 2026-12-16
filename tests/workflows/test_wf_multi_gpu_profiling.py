@@ -107,7 +107,7 @@ def test_five_pass_modality_permutative_profile(tmp_path: Path, capsys: object) 
     ):
         rc = run_profile_benchmark(cfg, json_output=True, cooldown_s=0.0, quick=True, no_prompt=True)
     assert rc == 0
-    out = capsys.readouterr().out  # type: ignore[attr-defined]
+    out = capsys.readouterr().out  # type: ignore[attr-defined]  # -- dynamic runtime/platform-specific attribute
     payload = json.loads(out)
     assert payload["passes"] == 3
     assert len(payload["results"]) == 7
@@ -122,7 +122,7 @@ def test_five_pass_modality_permutative_profile(tmp_path: Path, capsys: object) 
     ):
         rc2 = run_profile_benchmark(cfg, json_output=False, cooldown_s=0.01, presets_filter=["vision"], quick=True, no_prompt=False)
     assert rc2 == 0
-    txt_out = capsys.readouterr().out  # type: ignore[attr-defined]
+    txt_out = capsys.readouterr().out  # type: ignore[attr-defined]  # -- dynamic runtime/platform-specific attribute
     assert "llama.cpp" in txt_out
     assert "detected" in txt_out
 
@@ -181,7 +181,7 @@ def test_draft_model_compatibility_verify_and_pruning(tmp_path: Path, capsys: ob
     ):
         rc = run_verify_draft(cfg, "coder", json_output=True)
     assert rc == 0
-    payload = json.loads(capsys.readouterr().out)  # type: ignore[attr-defined]
+    payload = json.loads(capsys.readouterr().out)  # type: ignore[attr-defined]  # -- dynamic runtime/platform-specific attribute
     assert payload["acceptance_pct"] == 75.0
 
 
@@ -199,7 +199,7 @@ def test_prework_kv_cache_and_recall_bench(tmp_path: Path, capsys: object) -> No
     cfg = load_config(tmp_path)
 
     def _fake_post(url: str, **kwargs: object) -> MagicMock:
-        msg = kwargs["json"]["messages"][0]["content"]  # type: ignore[index]
+        msg = kwargs["json"]["messages"][0]["content"]  # type: ignore[index]  # -- test indexes dynamically typed JSON/dict payload
         resp = MagicMock(status_code=200)
         resp.json.return_value = {
             "choices": [{"message": {"content": f"Ack {msg}"}}],
@@ -210,6 +210,6 @@ def test_prework_kv_cache_and_recall_bench(tmp_path: Path, capsys: object) -> No
     with patch("requests.post", side_effect=_fake_post):
         rc = run_bench(cfg, preset="digest", json_output=True)
     assert rc == 0
-    payload = json.loads(capsys.readouterr().out)  # type: ignore[attr-defined]
+    payload = json.loads(capsys.readouterr().out)  # type: ignore[attr-defined]  # -- dynamic runtime/platform-specific attribute
     assert payload["results"][0]["recall_pct"] == 100.0
     assert (tmp_path / "telemetry.json").is_file()

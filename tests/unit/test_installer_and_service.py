@@ -2434,7 +2434,7 @@ def test_e5_e6_e8_release_workflow_and_stability_policy() -> None:
 
 def test_e9_http_resilience_retry_and_circuit_breaker() -> None:
     client = ResilientHttpClient(failure_threshold=3, recovery_timeout_s=30.0, max_retries=2, base_delay_s=0.0)
-    http_503 = urllib.error.HTTPError("https://example.com", 503, "Service Unavailable", {}, io.BytesIO(b""))  # type: ignore[arg-type]
+    http_503 = urllib.error.HTTPError("https://example.com", 503, "Service Unavailable", {}, io.BytesIO(b""))  # type: ignore[arg-type]  # -- test/stub passes narrowed or mock argument type
     ok_resp = MagicMock(status=200)
 
     # Recovers after transient 503s

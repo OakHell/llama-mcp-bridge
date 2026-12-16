@@ -1,6 +1,9 @@
 [project]
 include = ["src", "tests"]
 
+[rules.dag]
+max_transitive_imports = 35
+
 [rules.coverage]
 project_min = 90.0
 file_min = 85.0

@@ -271,5 +271,5 @@ def test_tui_slash_commands_ctx_secrets_ls_find_tools(tmp_path: Path, capsys: ob
     ):
         rc = chat_main(["--session", "tui-slash", "--workspace", str(tmp_path), "--preset", "digest"])
     assert rc == 0
-    out = capsys.readouterr().out  # type: ignore[attr-defined]
+    out = capsys.readouterr().out  # type: ignore[attr-defined]  # -- dynamic runtime/platform-specific attribute
     assert "4096" in out
