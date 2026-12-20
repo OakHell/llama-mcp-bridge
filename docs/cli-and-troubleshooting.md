@@ -52,7 +52,7 @@ Stateful CLI and interactive terminal UI.
 
 | Flag | Description |
 | :--- | :--- |
-| `--session <id>`, `--list`, `--reset`, `--delete` | Manage persistent chat sessions |
+| `--session <id>`, `--list`, `--reset`, `--delete <id>` | Manage persistent chat sessions |
 | `--preset <name>`, `--workspace <path>`, `--sandbox-root <path>` | Override target preset or workspace containment |
 | `--inspect`, `--file <path[:start-end]>` | Enable read-only workspace inspection (use `/inspect on\|off` in chat) and attach file slices |
 | `--tools`, `--tool <name>` | Enable scoped `tools.ini` tool-calling for the local model (disabled by default) |

@@ -19,7 +19,13 @@ _FILE_PATH_RE = re.compile(r"(?<![A-Za-z0-9_./-])(?:[A-Za-z0-9_.-]+/)+[A-Za-z0-9
 _WIN_PATH_RE = re.compile(r"(?<![A-Za-z0-9_\\-])(?:[A-Za-z]:\\(?:[A-Za-z0-9_.-]+\\)*|(?:[A-Za-z0-9_.-]+\\)+)[A-Za-z0-9_.-]+(?:\.[A-Za-z0-9]+)?")
 _FILE_SLICE_PATH_RE = re.compile(r'<file_slice\s+[^>]*path="([^"]+)"')
 _SLICE_SPAN_RE = re.compile(r"(?:\blines?\s+\d+\s*[-–]\s*\d+\b|:\d+-\d+\b)")
-_IDENT_RE = re.compile(r"(?<![A-Za-z0-9_./\\-])(?:[a-z][a-z0-9_]*\.[a-zA-Z_][a-zA-Z0-9_.]*|[a-z][a-z0-9]*(?:_[a-z0-9]+){2,})(?![A-Za-z0-9_./\\-])")
+_IDENT_RE = re.compile(
+    r"(?<![A-Za-z0-9_./\\:-])"
+    r"(?:(?:[A-Za-z_][A-Za-z0-9_]*::)+[A-Za-z_][A-Za-z0-9_]*"
+    r"|[a-z][a-z0-9_]*\.[a-zA-Z_][a-zA-Z0-9_.]*"
+    r"|[a-z][a-z0-9]*(?:_[a-z0-9]+){2,})"
+    r"(?![A-Za-z0-9_./\\:-])"
+)
 _STEM_RE = re.compile(r"(?:[A-Z][a-z]+(?:\s+[a-z0-9_.-]+){3,}|[a-z]+(?:\s+[a-z0-9_.-]+){4,})")
 _ANY_SYMBOL_RE = re.compile(r"⟦([FSQ]\d+)⟧")
 _ESCAPED_SYMBOL_RE = re.compile(r"\\⟦([FSQ]\d+)⟧")
@@ -76,7 +82,7 @@ def _extract_candidates(prose_segments: list[str]) -> list[tuple[str, str, int]]
                 counts[("S", val)] += 1
         for m in _IDENT_RE.finditer(seg):
             val = m.group(0)
-            if len(val) >= 16:
+            if len(val) >= 12:
                 counts[("Q", val)] += 1
         for m in _STEM_RE.finditer(seg):
             val = m.group(0).strip()

@@ -134,7 +134,7 @@ def test_wf_chat_cli_and_interactive_tui(tmp_path: Path, monkeypatch: pytest.Mon
     assert "cli-1" in json.loads(capsys.readouterr().out)["sessions"]
     assert chat_main(["--workspace", str(tmp_path), "--session", "cli-1", "--reset", "--json"]) == 0
     capsys.readouterr()
-    assert chat_main(["--workspace", str(tmp_path), "--session", "cli-1", "--delete", "--json"]) == 0
+    assert chat_main(["--workspace", str(tmp_path), "--delete", "cli-1", "--json"]) == 0
     capsys.readouterr()
 
 

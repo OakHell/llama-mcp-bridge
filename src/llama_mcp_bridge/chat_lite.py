@@ -1932,8 +1932,18 @@ def run_interactive_tui(
                         break
                     try:
                         target_id = validate_session_id(arg)
-                        ok = delete_session(session.workspace, target_id)
                         if target_id == session.session_id:
+                            try:
+                                confirm = input(
+                                    f"Warning: '{target_id}' is the currently active session. "
+                                    "Delete it and clear in-memory state? [y/N]: "
+                                ).strip().lower()
+                            except (EOFError, KeyboardInterrupt):
+                                confirm = ""
+                            if confirm not in {"y", "yes"}:
+                                console.print(f"[yellow]Aborted deletion of active session '{target_id}'.[/yellow]")
+                                break
+                            ok = delete_session(session.workspace, target_id)
                             session.messages = []
                             session.dict_table = {}
                             session.last_dict_saved_tokens = 0
@@ -1951,6 +1961,7 @@ def run_interactive_tui(
                                     f"[green]Active session '{target_id}' was not saved on disk; cleared in-memory state.[/green]"
                                 )
                         else:
+                            ok = delete_session(session.workspace, target_id)
                             console.print(f"Deleted '{target_id}': {ok}")
                     except ValueError as exc:
                         console.print(f"[red]Error: {exc}[/red]")
@@ -2055,7 +2066,12 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--file", dest="files", action="append", default=[], help="Attach file or path:start-end slice.")
     parser.add_argument("--list", action="store_true", help="List saved sessions.")
     parser.add_argument("--reset", action="store_true", help="Reset the target session.")
-    parser.add_argument("--delete", action="store_true", help="Delete the target session.")
+    parser.add_argument(
+        "--delete",
+        metavar="SESSION_ID",
+        default=None,
+        help="Delete the named session ID (required; never deletes an implicit session).",
+    )
     parser.add_argument("--json", action="store_true", help="Emit JSON output.")
     parser.add_argument("--ipc", action="store_true", help="Run headless JSON-lines stdin/stdout IPC loop for llama-mcp-gui.")
     parser.add_argument("--tools", "--enable-tools", dest="tools", action="store_true", help="Enable scoped tools.ini tool calling for the local model.")
@@ -2075,9 +2091,17 @@ def main(argv: list[str] | None = None) -> int:
         ok = reset_session(ws, target_session)
         print(json.dumps({"reset": ok, "session": target_session}) if args.json else f"Reset {target_session}: {ok}")
         return 0 if ok else 1
-    if args.delete:
-        ok = delete_session(ws, target_session)
-        print(json.dumps({"deleted": ok, "session": target_session}) if args.json else f"Deleted {target_session}: {ok}")
+    if args.delete is not None:
+        if args.prompt:
+            _get_console().print("[red]Error: --delete <session_id> cannot be combined with a positional prompt.[/red]")
+            return 2
+        try:
+            delete_target = validate_session_id(args.delete)
+        except ValueError as exc:
+            _get_console().print(f"[red]Error: {exc}[/red]")
+            return 2
+        ok = delete_session(ws, delete_target)
+        print(json.dumps({"deleted": ok, "session": delete_target}) if args.json else f"Deleted {delete_target}: {ok}")
         return 0 if ok else 1
 
     prompt_text = args.prompt or (sys.stdin.read().strip() if not sys.stdin.isatty() else "")

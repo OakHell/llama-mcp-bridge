@@ -1146,8 +1146,17 @@ def test_tui_delete_active_session_clears_memory_and_does_not_recreate_file(
     sess.save()
     assert sess.session_path.is_file()
 
-    # Phase 1: /delete alpha then /quit -> file unlinked, in-memory state cleared, file NOT recreated
-    commands_1 = iter(["/delete alpha", "/quit"])
+    # Phase 0: /delete alpha + 'N' -> aborted, file and in-memory state preserved
+    commands_0 = iter(["/delete alpha", "n", "/quit"])
+    monkeypatch.setattr("builtins.input", lambda _prompt="": next(commands_0))
+    run_interactive_tui(sess, sandbox_root=tmp_path)
+
+    assert sess.session_path.is_file()
+    assert len(sess.messages) == 2
+    assert "Aborted deletion of active session 'alpha'." in capsys.readouterr().out
+
+    # Phase 1: /delete alpha + 'y' then /quit -> file unlinked, in-memory state cleared, file NOT recreated
+    commands_1 = iter(["/delete alpha", "y", "/quit"])
     monkeypatch.setattr("builtins.input", lambda _prompt="": next(commands_1))
     run_interactive_tui(sess, sandbox_root=tmp_path)
 
@@ -1162,14 +1171,14 @@ def test_tui_delete_active_session_clears_memory_and_does_not_recreate_file(
     out_1 = capsys.readouterr().out
     assert "Deleted active session 'alpha' and reset in-memory state." in out_1
 
-    # Phase 2: /delete alpha again when already absent on disk, then send a new turn -> file recreated with new turn
+    # Phase 2: /delete alpha again when already absent on disk + 'y', then send a new turn -> file recreated with new turn
     monkeypatch.setattr("llama_mcp_bridge.supervisor.LlamaSupervisor.ensure_running", lambda self, *a, **kw: True)
     monkeypatch.setattr(
         ChatSession,
         "_complete",
         lambda self, *a, **kw: "fresh reply",
     )
-    commands_2 = iter(["/delete alpha", "fresh hello", "/quit"])
+    commands_2 = iter(["/delete alpha", "y", "fresh hello", "/quit"])
     monkeypatch.setattr("builtins.input", lambda _prompt="": next(commands_2))
     run_interactive_tui(sess, sandbox_root=tmp_path)
 
@@ -1180,3 +1189,85 @@ def test_tui_delete_active_session_clears_memory_and_does_not_recreate_file(
     ]
     out_2 = capsys.readouterr().out
     assert "Active session 'alpha' was not saved on disk; cleared in-memory state." in out_2
+
+
+def test_cli_delete_requires_explicit_session_id_and_ignores_restored_folder_session(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """CLI --delete requires an explicit session ID, rejects positional prompts, and never deletes an implicit session."""
+    from llama_mcp_bridge.chat_lite import main as chat_main
+    from llama_mcp_bridge.chat_lite import save_tui_folder_state
+
+    demo = ChatSession(workspace=tmp_path, session_id="demo", preset="digest")
+    demo.save()
+    default_sess = ChatSession(workspace=tmp_path, session_id="default", preset="digest")
+    default_sess.save()
+    save_tui_folder_state(tmp_path, workspace=tmp_path, session_id="demo", preset="digest")
+    monkeypatch.setenv("LLAMA_MCP_WORKSPACE", str(tmp_path))
+
+    # Missing value for --delete -> argparse exits non-zero (2) without deleting anything
+    with pytest.raises(SystemExit) as exc_info:
+        chat_main(["--workspace", str(tmp_path), "--delete"])
+    assert exc_info.value.code == 2
+    assert demo.session_path.is_file()
+    assert default_sess.session_path.is_file()
+
+    # Combining --delete with positional prompt -> exits 2 without deleting anything
+    assert chat_main(["--workspace", str(tmp_path), "--delete", "default", "extra prompt"]) == 2
+    assert demo.session_path.is_file()
+    assert default_sess.session_path.is_file()
+
+    # Explicit --delete default deletes only 'default' and leaves restored 'demo' untouched
+    assert chat_main(["--workspace", str(tmp_path), "--delete", "default", "--json"]) == 0
+    assert not default_sess.session_path.exists()
+    assert demo.session_path.is_file()
+
+
+def test_two_turn_session_persists_dict_table_and_deinterns_assistant_reply(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """A 2-turn ChatSession persists non-empty dict_table (including :: paths) to session.json and de-interns replies."""
+    import json as _json
+
+    monkeypatch.setattr("llama_mcp_bridge.supervisor.LlamaSupervisor.ensure_running", lambda self, *a, **kw: True)
+
+    class _FakeResp:
+        status_code = 200
+        text = ""
+
+        def __init__(self, reply: str) -> None:
+            self._reply = reply
+
+        def json(self) -> dict[str, object]:
+            return {"choices": [{"message": {"content": self._reply}}]}
+
+    call_idx = {"n": 0}
+
+    def _fake_post(url: str, payload: dict[str, object], **kwargs: object) -> tuple[_FakeResp, None]:
+        call_idx["n"] += 1
+        if call_idx["n"] == 1:
+            return _FakeResp("Reviewed hygiene::check_hygiene and src/llama_mcp_bridge/chat_lite.py."), None
+        return _FakeResp("Updated ⟦F1⟧ and ⟦Q1⟧ successfully."), None
+
+    monkeypatch.setattr("llama_mcp_bridge.chat_lite.post_json_with_error_classification", _fake_post)
+
+    sess = ChatSession(workspace=tmp_path, session_id="dict-persist", preset="digest")
+    repeated = (
+        "Check src/llama_mcp_bridge/chat_lite.py and hygiene::check_hygiene "
+        "and rules::coverage across the module. "
+    ) * 4
+    sess.send(repeated, sandbox_root=tmp_path)
+    reply2 = sess.send(repeated, sandbox_root=tmp_path)
+
+    saved = _json.loads(sess.session_path.read_text(encoding="utf-8"))
+    saved_dict = saved["dict_table"]
+    assert saved_dict
+    assert "src/llama_mcp_bridge/chat_lite.py" in saved_dict.values()
+    assert "hygiene::check_hygiene" in saved_dict.values()
+    assert "⟦F1⟧" not in reply2
+    assert "⟦Q1⟧" not in reply2
+    assert "src/llama_mcp_bridge/chat_lite.py" in reply2
+    assert saved["messages"][-1]["role"] == "assistant"
+    assert "⟦F1⟧" not in saved["messages"][-1]["content"]
