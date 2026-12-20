@@ -4,6 +4,9 @@ For shipped milestones (`v0.1.0`–`v1.2.1`), see [SHIPPED.md](SHIPPED.md) and [
 
 ## Current Release
 
+### `v1.15.3` — Chat Lite Session Hygiene, Dict De-Interning & Dependency Updates
+- Deduplicated `inspect_mode` history entries, kept `@file` `<file_slice>` expansions outbound-only, added lossless `deintern_text()` output expansion and broader `dict_interner` candidate matching, persisted `sandbox_root` with resume UX and `/delete` active-session reset, migrated `pyproject.toml` to PEP 639 license metadata, and upgraded `fastmcp` (`4.2.10`) and `ruff` (`0.17.8`).
+
 ### `v1.15.2` — CodeQL Dry-Run Redaction Boundary & Release Scan Coverage
 - Hardened `_render_systemd_unit` `dry_run` preview formatting so `cfg.api_key` never enters the printed preview renderer, and enabled CodeQL `push` scans on both `dev` and `main`.
 

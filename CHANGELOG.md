@@ -2,6 +2,16 @@
 
 ## [Unreleased]
 
+## [1.15.3] - 2026-12-20
+- **Chat Lite & Dict Interner (`chat_lite.py`, `dict_interner.py`):**
+  - Removed duplicate `role="tool"` `[inspect_mode]` history entry in `chat_lite.py` so each turn stores a single `assistant` entry.
+  - Moved `@file` `<file_slice>` expansion to the outbound-only prompt payload while keeping compact raw `@path` prompts in session history.
+  - Added `deintern_text()` in `dict_interner.py` to expand internal `⟦F<n>⟧` / `⟦S<n>⟧` / `⟦Q<n>⟧` markers losslessly on output, and extended `_extract_candidates()` to compress Windows paths, `<file_slice path="...">` paths, `:N-M` spans, and repeated `snake_case`/dotted identifiers.
+  - Persisted `sandbox_root` in session metadata, added a resume notice when loading an existing session with messages (skipping preset re-prompt when runnable), and fixed `/delete <current id>` to clear active in-memory session state without recreating the deleted file.
+- **Packaging & Dependencies:**
+  - Migrated `pyproject.toml` `project.license` to PEP 639 (`license = "MIT"` + `license-files = ["LICENSE"]`).
+  - Upgraded `fastmcp` / `fastmcp-slim` (`4.2.7` -> `4.2.10`) and `ruff` (`0.17.6` -> `0.17.8`).
+
 ## [1.15.2] - 2026-12-16
 - **Security & CI:**
   - Hardened `_render_systemd_unit` `dry_run` redaction boundary via `_format_systemd_unit_text` so `cfg.api_key` never enters the preview renderer (resolving CodeQL `py/clear-text-logging-sensitive-data`).
