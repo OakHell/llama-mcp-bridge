@@ -1931,8 +1931,27 @@ def run_interactive_tui(
                         console.print("[yellow]Usage: /delete <session_id>[/yellow]")
                         break
                     try:
-                        ok = delete_session(session.workspace, arg)
-                        console.print(f"Deleted '{arg}': {ok}")
+                        target_id = validate_session_id(arg)
+                        ok = delete_session(session.workspace, target_id)
+                        if target_id == session.session_id:
+                            session.messages = []
+                            session.dict_table = {}
+                            session.last_dict_saved_tokens = 0
+                            session.total_compacted_tokens = 0
+                            session.autocompact_target = None
+                            session.ctx_override = None
+                            session.sandbox_root = ""
+                            pending_inline_refs.clear()
+                            if ok:
+                                console.print(
+                                    f"[green]Deleted active session '{target_id}' and reset in-memory state.[/green]"
+                                )
+                            else:
+                                console.print(
+                                    f"[green]Active session '{target_id}' was not saved on disk; cleared in-memory state.[/green]"
+                                )
+                        else:
+                            console.print(f"Deleted '{target_id}': {ok}")
                     except ValueError as exc:
                         console.print(f"[red]Error: {exc}[/red]")
                         break

@@ -1118,3 +1118,65 @@ def test_main_resuming_existing_session_skips_preset_prompt_and_shows_notice(
     assert rc == 0
     assert captured_nudge and "Resuming existing session 'default'" in captured_nudge[0]
     assert "2 messages" in captured_nudge[0]
+
+
+def test_tui_delete_active_session_clears_memory_and_does_not_recreate_file(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    """Running /delete <current_id> unlinks the file, clears in-memory state, and waits until a new turn to save."""
+    from llama_mcp_bridge.chat_lite import run_interactive_tui
+
+    sess = ChatSession(
+        workspace=tmp_path,
+        session_id="alpha",
+        preset="digest",
+        dict_table={"F1": "src/llama_mcp_bridge/chat_lite.py"},
+        last_dict_saved_tokens=42,
+        total_compacted_tokens=128,
+        autocompact_target=4096,
+        ctx_override=4096,
+        sandbox_root=str(tmp_path),
+        messages=[
+            ChatMessage(role="user", content="old question"),
+            ChatMessage(role="assistant", content="old answer"),
+        ],
+    )
+    sess.save()
+    assert sess.session_path.is_file()
+
+    # Phase 1: /delete alpha then /quit -> file unlinked, in-memory state cleared, file NOT recreated
+    commands_1 = iter(["/delete alpha", "/quit"])
+    monkeypatch.setattr("builtins.input", lambda _prompt="": next(commands_1))
+    run_interactive_tui(sess, sandbox_root=tmp_path)
+
+    assert not sess.session_path.exists()
+    assert sess.messages == []
+    assert sess.dict_table == {}
+    assert sess.last_dict_saved_tokens == 0
+    assert sess.total_compacted_tokens == 0
+    assert sess.autocompact_target is None
+    assert sess.ctx_override is None
+    assert sess.sandbox_root == ""
+    out_1 = capsys.readouterr().out
+    assert "Deleted active session 'alpha' and reset in-memory state." in out_1
+
+    # Phase 2: /delete alpha again when already absent on disk, then send a new turn -> file recreated with new turn
+    monkeypatch.setattr("llama_mcp_bridge.supervisor.LlamaSupervisor.ensure_running", lambda self, *a, **kw: True)
+    monkeypatch.setattr(
+        ChatSession,
+        "_complete",
+        lambda self, *a, **kw: "fresh reply",
+    )
+    commands_2 = iter(["/delete alpha", "fresh hello", "/quit"])
+    monkeypatch.setattr("builtins.input", lambda _prompt="": next(commands_2))
+    run_interactive_tui(sess, sandbox_root=tmp_path)
+
+    assert sess.session_path.is_file()
+    assert [(m.role, m.content) for m in sess.messages] == [
+        ("user", "fresh hello"),
+        ("assistant", "fresh reply"),
+    ]
+    out_2 = capsys.readouterr().out
+    assert "Active session 'alpha' was not saved on disk; cleared in-memory state." in out_2
