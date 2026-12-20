@@ -27,7 +27,8 @@ def test_wf_chat_lite_multi_turn_and_inspect_mode(tmp_path: Path, monkeypatch: p
     with patch("requests.post", side_effect=[r1, r2]):
         reply1 = sess.send("Explore workspace", server_url="http://127.0.0.1:8080", inspect_mode=True, sandbox_root=tmp_path)
         assert "Found src_file.py" in reply1
-    assert any(m.role == "tool" and "[inspect_mode]" in m.content for m in sess.messages)
+    assert not any(m.role == "tool" for m in sess.messages)
+    assert sess.messages[-1].role == "assistant"
 
     # Turn 2: normal turn
     r3 = MagicMock(status_code=200)

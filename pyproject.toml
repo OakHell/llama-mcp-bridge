@@ -7,13 +7,13 @@ name = "llama-mcp-bridge"
 version = "1.15.2"
 description = "Hardware-aware MCP bridge for llama.cpp with multimodal, hybrid search, and token-budgeted context."
 readme = "README.md"
-license = { text = "MIT" }
+license = "MIT"
+license-files = ["LICENSE"]
 requires-python = ">=3.11"
 dependencies = ["fastmcp", "pathspec", "prompt_toolkit>=3.0", "requests", "rich"]
 classifiers = [
     "Development Status :: 5 - Production/Stable",
     "Intended Audience :: Developers",
-    "License :: OSI Approved :: MIT License",
     "Operating System :: OS Independent",
     "Programming Language :: Python :: 3",
     "Programming Language :: Python :: 3.11",

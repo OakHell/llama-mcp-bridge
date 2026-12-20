@@ -1022,3 +1022,99 @@ def test_tui_shell_command_cross_os_pager_and_timeout(
     rc_to = _run_tui_shell_command("sleep 10", console, timeout_s=1.0, platform_override="linux", env_override={})
     assert rc_to == 124
     assert any("timed out" in m for m in printed)
+
+
+def test_send_inspect_no_duplicate_tool_and_outbound_file_slice_and_deintern(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Verify inspect_mode stores one assistant entry, outbound_prompt stays out of history, and replies de-intern."""
+    ws = tmp_path / "ws"
+    ws.mkdir()
+    sess = ChatSession(workspace=ws, session_id="s1", preset="digest")
+    sess.dict_table = {"F1": "src/llama_mcp_bridge/chat_lite.py"}
+
+    captured_outbound: list[str] = []
+
+    def _fake_complete(messages, **_kw):
+        captured_outbound.append(messages[-1].content)
+        return "Checked ⟦F1⟧ successfully."
+
+    monkeypatch.setattr(sess, "_complete", _fake_complete)
+
+    # 1. outbound_prompt is sent to model while raw @path stays in persisted history, and reply is de-interned
+    reply = sess.send(
+        "Review @foo.py",
+        server_url="http://127.0.0.1:8080",
+        sandbox_root=tmp_path,
+        outbound_prompt='<file_slice path="foo.py">print(1)</file_slice>\n\nReview @foo.py',
+    )
+    assert reply == "Checked src/llama_mcp_bridge/chat_lite.py successfully."
+    assert "<file_slice" in captured_outbound[0]
+    assert sess.messages[0].content == "Review @foo.py"
+    assert sess.messages[-1].role == "assistant"
+    assert sess.messages[-1].content == "Checked src/llama_mcp_bridge/chat_lite.py successfully."
+    assert sess.sandbox_root == str(tmp_path.resolve())
+
+    # 2. inspect_mode does not duplicate assistant reply as a role="tool" entry
+    monkeypatch.setattr(
+        "llama_mcp_bridge.inspector.run_bounded_inspection",
+        lambda *_a, **_kw: "Inspection summary for ⟦F1⟧.",
+    )
+    reply2 = sess.send(
+        "Inspect workspace",
+        server_url="http://127.0.0.1:8080",
+        inspect_mode=True,
+        sandbox_root=tmp_path,
+    )
+    assert reply2 == "Inspection summary for src/llama_mcp_bridge/chat_lite.py."
+    assert not any(m.role == "tool" for m in sess.messages)
+    assert sess.messages[-1].role == "assistant"
+
+
+def test_main_resuming_existing_session_skips_preset_prompt_and_shows_notice(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Verify launching chat_lite in a new dir notices existing session resume and skips preset re-prompt."""
+    ws = tmp_path / "ws"
+    ws.mkdir()
+    other_dir = tmp_path / "other_project"
+    other_dir.mkdir()
+    models_ini = ws / "models.ini"
+    models_ini.write_text(
+        "[*]\n\n[digest]\nmodel = d.gguf\n\n[coder]\nmodel = c.gguf\n",
+        encoding="utf-8",
+    )
+    (ws / "d.gguf").write_bytes(b"g")
+    (ws / "c.gguf").write_bytes(b"g")
+
+    existing = ChatSession(
+        workspace=ws,
+        session_id="default",
+        preset="coder",
+        sandbox_root=str(ws),
+        messages=[ChatMessage(role="user", content="hi"), ChatMessage(role="assistant", content="hello")],
+    )
+    existing.save()
+
+    from types import SimpleNamespace
+
+    from llama_mcp_bridge import chat_lite
+
+    cfg = SimpleNamespace(workspace=str(ws), models_ini=str(models_ini), default_preset="", api_key="")
+    monkeypatch.setattr(chat_lite, "load_config", lambda: cfg)
+    monkeypatch.setattr(chat_lite, "load_tui_folder_state", lambda *_a, **_kw: {})
+    monkeypatch.setattr("sys.stdin.isatty", lambda: True)
+    monkeypatch.chdir(other_dir)
+    monkeypatch.setattr("builtins.input", lambda *_a, **_kw: (_ for _ in ()).throw(AssertionError("should not prompt")))
+
+    captured_nudge: list[str] = []
+
+    def _fake_tui(_sess, **kwargs):
+        captured_nudge.append(str(kwargs.get("workspace_nudge", "")))
+        return 0
+
+    monkeypatch.setattr(chat_lite, "run_interactive_tui", _fake_tui)
+    rc = chat_lite.main([])
+    assert rc == 0
+    assert captured_nudge and "Resuming existing session 'default'" in captured_nudge[0]
+    assert "2 messages" in captured_nudge[0]

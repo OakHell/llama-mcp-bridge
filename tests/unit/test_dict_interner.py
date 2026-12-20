@@ -146,3 +146,28 @@ def test_t46_kv_prefix_invariance_and_sublinear_repo_traversal() -> None:
     interned_chars = sum(len(m["content"]) for m in res2.messages)
     assert interned_chars < raw_chars
     assert res2.saved_tokens > 0
+
+
+def test_deintern_text_and_extended_candidate_extraction() -> None:
+    from llama_mcp_bridge.dict_interner import deintern_text
+
+    interner = SessionDictInterner()
+    line = (
+        "Inspect src/llama_mcp_bridge/chat_lite.py:1000-2000 and "
+        "llama_mcp_bridge.dict_interner plus C:\\workspace\\project\\alpha_module.py."
+    )
+    msgs = [
+        {"role": "user", "content": " ".join([line] * 6)},
+        {"role": "assistant", "content": " ".join([line] * 6)},
+    ]
+    res = interner.intern_messages(msgs)
+    vals = set(res.dict_table.values())
+    assert "src/llama_mcp_bridge/chat_lite.py" in vals
+    assert ":1000-2000" in vals
+    assert "llama_mcp_bridge.dict_interner" in vals
+    assert "C:\\workspace\\project\\alpha_module.py" in vals
+
+    # Round-trip deintern_text expands symbols and unescapes \⟦F1⟧
+    table = {"F1": "src/llama_mcp_bridge/chat_lite.py", "Q1": "llama_mcp_bridge.dict_interner"}
+    rendered = deintern_text(r"Fixed ⟦F1⟧ using ⟦Q1⟧ (literal \⟦F1⟧ and unknown ⟦F99⟧).", table)
+    assert rendered == "Fixed src/llama_mcp_bridge/chat_lite.py using llama_mcp_bridge.dict_interner (literal ⟦F1⟧ and unknown ⟦F99⟧)."

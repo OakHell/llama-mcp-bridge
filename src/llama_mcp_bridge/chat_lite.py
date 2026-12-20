@@ -239,6 +239,7 @@ class ChatSession:
     autocompact_target: int | None = None
     ctx_override: int | None = None
     dict_table: dict[str, str] = field(default_factory=dict)
+    sandbox_root: str = ""
     last_dict_saved_tokens: int = 0
     total_compacted_tokens: int = 0
     messages: list[ChatMessage] = field(default_factory=list)
@@ -281,6 +282,7 @@ class ChatSession:
             loaded_dict = {str(k): str(v) for k, v in raw_dict.items()} if isinstance(raw_dict, dict) else {}
             raw_compacted = data.get("total_compacted_tokens", 0)
             loaded_compacted = int(raw_compacted) if isinstance(raw_compacted, int) and raw_compacted >= 0 else 0
+            loaded_sandbox = str(data.get("sandbox_root", "") or "")
             return cls(
                 workspace=workspace,
                 session_id=session_id,
@@ -290,6 +292,7 @@ class ChatSession:
                 autocompact_target=loaded_ac,
                 ctx_override=loaded_ctx_ov,
                 dict_table=loaded_dict,
+                sandbox_root=loaded_sandbox,
                 total_compacted_tokens=loaded_compacted,
                 messages=msgs,
             )
@@ -325,6 +328,7 @@ class ChatSession:
             "autocompact_target": self.autocompact_target,
             "ctx_override": self.ctx_override,
             "dict_table": self.dict_table,
+            "sandbox_root": self.sandbox_root,
             "total_compacted_tokens": self.total_compacted_tokens,
             "messages": [asdict(m) for m in sanitised_msgs],
         }
@@ -514,9 +518,12 @@ class ChatSession:
         allowed_tools: list[str] | None = None,
         tools_ini: Path | str | None = None,
         max_tool_rounds: int = 4,
+        outbound_prompt: str | None = None,
     ) -> str:
         """Append user turn, shrink context to budget, optionally run bounded inspection, query llama-server, and persist."""
         active_preset = preset or self.preset
+        if sandbox_root is not None:
+            self.sandbox_root = str(Path(sandbox_root).expanduser().resolve())
         pre_turn_messages = list(self.messages)
         if not any(m.role == "user" for m in self.messages) and user_prompt:
             self.messages.append(ChatMessage(role="user", content=user_prompt, pinned=True))
@@ -525,6 +532,12 @@ class ChatSession:
 
         budget = max(64, self.ctx_size - self.reserve_tokens)
         self.messages = shrink_messages_to_budget(self.messages, max_tokens=budget)
+        effective_prompt = outbound_prompt if outbound_prompt is not None else user_prompt
+        outbound_messages = (
+            self.messages[:-1] + [ChatMessage(role="user", content=effective_prompt)]
+            if outbound_prompt is not None and self.messages
+            else self.messages
+        )
 
         if server_url is None:
             cfg = load_config()
@@ -553,7 +566,7 @@ class ChatSession:
 
                 dirs, files = _list_single_level(sb)
                 root_hint = "Root directory entries: " + ", ".join([*(f"{d}/" for d in dirs[:20]), *files[:30]])
-                inspect_prompt = f"{root_hint}\n\n{user_prompt}" if (dirs or files) else user_prompt
+                inspect_prompt = f"{root_hint}\n\n{effective_prompt}" if (dirs or files) else effective_prompt
 
                 clean_reply = run_bounded_inspection(
                     inspect_prompt,
@@ -566,7 +579,6 @@ class ChatSession:
                     max_steps=max_inspect_steps,
                     use_embeddings=use_embeddings,
                 )
-                self.messages.append(ChatMessage(role="tool", content=f"[inspect_mode] {clean_reply[:240]}"))
             else:
                 if enable_tools:
                     t_ini = Path(tools_ini) if tools_ini is not None else (
@@ -581,7 +593,7 @@ class ChatSession:
                     )
                     if registry.tools:
                         clean_reply = self._complete_with_tools(
-                            self.messages,
+                            outbound_messages,
                             active_preset=active_preset,
                             server_url=server_url,
                             api_key=api_key,
@@ -591,7 +603,7 @@ class ChatSession:
                         )
                     else:
                         clean_reply = self._complete(
-                            self.messages,
+                            outbound_messages,
                             active_preset=active_preset,
                             server_url=server_url,
                             api_key=api_key,
@@ -599,7 +611,7 @@ class ChatSession:
                         )
                 else:
                     clean_reply = self._complete(
-                        self.messages,
+                        outbound_messages,
                         active_preset=active_preset,
                         server_url=server_url,
                         api_key=api_key,
@@ -612,6 +624,11 @@ class ChatSession:
         if clean_reply.startswith("Error:"):
             self.messages = list(pre_turn_messages)
             return clean_reply
+
+        if self.dict_table:
+            from llama_mcp_bridge.dict_interner import deintern_text
+
+            clean_reply = deintern_text(clean_reply, self.dict_table)
 
         self.messages.append(ChatMessage(role="assistant", content=clean_reply))
         if self.autocompact_target is not None:
@@ -1924,37 +1941,39 @@ def run_interactive_tui(
                     break
             continue
 
-        prompt_to_send = line
+        raw_prompt = line
         if pending_inline_refs:
-            prompt_to_send = " ".join(pending_inline_refs) + f"\n\n{line}"
+            raw_prompt = " ".join(pending_inline_refs) + f"\n\n{line}"
             pending_inline_refs.clear()
-        prompt_to_send = _expand_inline_at_refs(prompt_to_send, active_sandbox)
+        prompt_to_send = _expand_inline_at_refs(raw_prompt, active_sandbox)
 
         before_turn_toks = sum(estimate_message_tokens(m) for m in session.messages)
         if sys.stdout.isatty():
             with console.status(f"Thinking ({session.preset})..."):
                 reply = session.send(
-                    prompt_to_send,
+                    raw_prompt,
                     preset=session.preset,
                     inspect_mode=active_inspect,
-                    sandbox_root=active_sandbox if active_inspect else None,
+                    sandbox_root=active_sandbox,
                     max_inspect_steps=max_inspect_steps,
                     use_embeddings=active_embeddings,
                     models_ini=models_ini,
                     enable_tools=active_tools,
                     allowed_tools=active_allowed_tools,
+                    outbound_prompt=prompt_to_send if prompt_to_send != raw_prompt else None,
                 )
         else:
             reply = session.send(
-                prompt_to_send,
+                raw_prompt,
                 preset=session.preset,
                 inspect_mode=active_inspect,
-                sandbox_root=active_sandbox if active_inspect else None,
+                sandbox_root=active_sandbox,
                 max_inspect_steps=max_inspect_steps,
                 use_embeddings=active_embeddings,
                 models_ini=models_ini,
                 enable_tools=active_tools,
                 allowed_tools=active_allowed_tools,
+                outbound_prompt=prompt_to_send if prompt_to_send != raw_prompt else None,
             )
         last_delta_tokens = max(0, sum(estimate_message_tokens(m) for m in session.messages) - before_turn_toks)
         console.print(Markdown(reply))
@@ -2071,7 +2090,15 @@ def main(argv: list[str] | None = None) -> int:
 
     if not prompt_text:
         if sys.stdin.isatty():
-            if args.preset is None and not folder_state.get("preset") and len(runnable_presets) > 1 and not getattr(cfg, "default_preset", ""):
+            resuming_existing = existing_path.is_file() and bool(sess.messages)
+            has_valid_existing_preset = resuming_existing and existing_preset in runnable_presets
+            if (
+                args.preset is None
+                and not folder_state.get("preset")
+                and not has_valid_existing_preset
+                and len(runnable_presets) > 1
+                and not getattr(cfg, "default_preset", "")
+            ):
                 from rich.table import Table
 
                 tbl = Table(title="Select a preset")
@@ -2091,7 +2118,14 @@ def main(argv: list[str] | None = None) -> int:
 
             sandbox = Path(args.sandbox_root).expanduser() if args.sandbox_root else Path.cwd()
             nudge = ""
-            if not args.workspace and Path.cwd().resolve() != ws.resolve():
+            if resuming_existing:
+                last_sb = sess.sandbox_root or str(ws)
+                nudge = (
+                    f"Resuming existing session '{sess.session_id}' ({len(sess.messages)} messages, "
+                    f"last sandbox: {last_sb}; current dir: {sandbox}). "
+                    "Use /new <name> or --session <name> to start fresh."
+                )
+            elif not args.workspace and Path.cwd().resolve() != ws.resolve():
                 nudge = f"Note: Sessions are stored in {ws / 'sessions'}. Use '--workspace .' or '/workspace .' to isolate this directory."
             return run_interactive_tui(
                 sess,

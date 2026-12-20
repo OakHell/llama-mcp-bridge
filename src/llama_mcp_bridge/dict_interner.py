@@ -16,7 +16,10 @@ from pathlib import Path
 
 _CODE_SEGMENT_RE = re.compile(r"(```[\s\S]*?```|`[^`\n]+`)")
 _FILE_PATH_RE = re.compile(r"(?<![A-Za-z0-9_./-])(?:[A-Za-z0-9_.-]+/)+[A-Za-z0-9_.-]+(?:\.[A-Za-z0-9]+)?")
-_SLICE_SPAN_RE = re.compile(r"\blines?\s+\d+\s*[-–]\s*\d+\b")
+_WIN_PATH_RE = re.compile(r"(?<![A-Za-z0-9_\\-])(?:[A-Za-z]:\\(?:[A-Za-z0-9_.-]+\\)*|(?:[A-Za-z0-9_.-]+\\)+)[A-Za-z0-9_.-]+(?:\.[A-Za-z0-9]+)?")
+_FILE_SLICE_PATH_RE = re.compile(r'<file_slice\s+[^>]*path="([^"]+)"')
+_SLICE_SPAN_RE = re.compile(r"(?:\blines?\s+\d+\s*[-–]\s*\d+\b|:\d+-\d+\b)")
+_IDENT_RE = re.compile(r"(?<![A-Za-z0-9_./\\-])(?:[a-z][a-z0-9_]*\.[a-zA-Z_][a-zA-Z0-9_.]*|[a-z][a-z0-9]*(?:_[a-z0-9]+){2,})(?![A-Za-z0-9_./\\-])")
 _STEM_RE = re.compile(r"(?:[A-Z][a-z]+(?:\s+[a-z0-9_.-]+){3,}|[a-z]+(?:\s+[a-z0-9_.-]+){4,})")
 _ANY_SYMBOL_RE = re.compile(r"⟦([FSQ]\d+)⟧")
 _ESCAPED_SYMBOL_RE = re.compile(r"\\⟦([FSQ]\d+)⟧")
@@ -56,13 +59,25 @@ def _extract_candidates(prose_segments: list[str]) -> list[tuple[str, str, int]]
     counts: Counter[tuple[str, str]] = Counter()
     for seg in prose_segments:
         for m in _FILE_PATH_RE.finditer(seg):
-            val = m.group(0)
+            val = m.group(0).rstrip(".")
+            if len(val) >= 12:
+                counts[("F", val)] += 1
+        for m in _WIN_PATH_RE.finditer(seg):
+            val = m.group(0).rstrip(".")
+            if len(val) >= 12:
+                counts[("F", val)] += 1
+        for m in _FILE_SLICE_PATH_RE.finditer(seg):
+            val = m.group(1)
             if len(val) >= 12:
                 counts[("F", val)] += 1
         for m in _SLICE_SPAN_RE.finditer(seg):
             val = m.group(0)
-            if len(val) >= 10:
+            if len(val) >= 5:
                 counts[("S", val)] += 1
+        for m in _IDENT_RE.finditer(seg):
+            val = m.group(0)
+            if len(val) >= 16:
+                counts[("Q", val)] += 1
         for m in _STEM_RE.finditer(seg):
             val = m.group(0).strip()
             if len(val) >= 24:
@@ -232,6 +247,21 @@ class SessionDictInterner:
                 del self.dict_table[sym]
                 evicted.append(sym)
         return evicted
+
+
+def deintern_text(text: str, dict_table: dict[str, str]) -> str:
+    """Expand interned ``⟦F<n>⟧``/``⟦S<n>⟧``/``⟦Q<n>⟧`` markers and unescape ``\\⟦...⟧``."""
+    if not text or ("⟦" not in text):
+        return text
+
+    def _replace(match: re.Match[str]) -> str:
+        full = match.group(0)
+        if full.startswith("\\"):
+            return full[1:]
+        sym = match.group(1)
+        return dict_table.get(sym, full)
+
+    return re.sub(r"\\?⟦([FSQ]\d+)⟧", _replace, text)
 
 
 def compute_file_revision_fingerprint(path: Path) -> str:
