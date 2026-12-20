@@ -1032,7 +1032,7 @@ wheels = [
 
 [[package]]
 name = "llama-mcp-bridge"
-version = "1.15.3"
+version = "1.15.4"
 source = { editable = "." }
 dependencies = [
     { name = "fastmcp" },

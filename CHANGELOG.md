@@ -2,6 +2,14 @@
 
 ## [Unreleased]
 
+## [1.15.4] - 2026-12-20
+- **Chat Lite & Dict Interner (`chat_lite.py`, `dict_interner.py`):**
+  - Changed CLI `--delete` to require an explicit `<session-id>` (`metavar="SESSION_ID"`), failing fast on omitted/invalid values or stray positional prompts instead of guessing a restored per-folder session.
+  - Added `[y/N]` warning and confirmation to live TUI `/delete <session-id>` when targeting the active session, unlinking and resetting in-memory state (`messages`, `dict_table`, cached token counts, `sandbox_root`, `pending_inline_refs`) without calling `save()`.
+  - Extended `SessionDictInterner` `_IDENT_RE` to match `::`-delimited identifiers (e.g., `rules::coverage`, `hygiene::check_hygiene`) with a 12-char minimum length, and added a 2-turn `dict_table` persistence + de-interning test.
+- **Dependencies:**
+  - Upgraded `mypy` from `2.4.1` to `2.5.0`.
+
 ## [1.15.3] - 2026-12-20
 - **Chat Lite & Dict Interner (`chat_lite.py`, `dict_interner.py`):**
   - Removed duplicate `role="tool"` `[inspect_mode]` history entry in `chat_lite.py` so each turn stores a single `assistant` entry.

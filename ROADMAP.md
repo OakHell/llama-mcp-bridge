@@ -4,6 +4,9 @@ For shipped milestones (`v0.1.0`–`v1.2.1`), see [SHIPPED.md](SHIPPED.md) and [
 
 ## Current Release
 
+### `v1.15.4` — Explicit Session Deletion UX, `::` Dict Interning & `mypy 2.5.0`
+- Required explicit `--delete <session-id>` on the CLI, added `[y/N]` active-session confirmation and in-memory reset to TUI `/delete <session-id>`, extended `SessionDictInterner` `_IDENT_RE` for `::`-delimited identifiers, and upgraded `mypy` (`2.5.0`).
+
 ### `v1.15.3` — Chat Lite Session Hygiene, Dict De-Interning & Dependency Updates
 - Deduplicated `inspect_mode` history entries, kept `@file` `<file_slice>` expansions outbound-only, added lossless `deintern_text()` output expansion and broader `dict_interner` candidate matching, persisted `sandbox_root` with resume UX and `/delete` active-session reset, migrated `pyproject.toml` to PEP 639 license metadata, and upgraded `fastmcp` (`4.2.10`) and `ruff` (`0.17.8`).
 
